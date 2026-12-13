@@ -212,3 +212,19 @@ class GerundsTest {
         assertEquals("Combobulating", Gerunds.at(4L * Gerunds.words.size))
     }
 }
+
+class AppIconsTest {
+    @Test fun enablesTheChoiceFirstThenDisablesTheRest() {
+        val p = dev.nullsect0r.aetheris.ui.AppIcons.plan(dev.nullsect0r.aetheris.ui.AppIcon.LINE)
+        assertEquals(dev.nullsect0r.aetheris.ui.AppIcon.LINE to true, p.first())
+        assertEquals(1, p.count { it.second })
+        assertEquals(dev.nullsect0r.aetheris.ui.AppIcon.entries.size, p.map { it.first }.toSet().size)
+    }
+
+    @Test fun parsesSavedChoiceAndAliasNames() {
+        assertEquals(dev.nullsect0r.aetheris.ui.AppIcon.DEFAULT, dev.nullsect0r.aetheris.ui.AppIcon.parse(null))
+        assertEquals(dev.nullsect0r.aetheris.ui.AppIcon.DEFAULT, dev.nullsect0r.aetheris.ui.AppIcon.parse("GONE"))
+        assertEquals(dev.nullsect0r.aetheris.ui.AppIcon.LINE, dev.nullsect0r.aetheris.ui.AppIcon.parse("LINE"))
+        assertEquals("dev.nullsect0r.aetheris.LauncherLine", dev.nullsect0r.aetheris.ui.AppIcon.LINE.className("dev.nullsect0r.aetheris"))
+    }
+}

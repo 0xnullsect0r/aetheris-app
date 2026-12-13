@@ -10,11 +10,13 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import dev.nullsect0r.aetheris.data.Repo
 import dev.nullsect0r.aetheris.notify.CheckWorker
 import dev.nullsect0r.aetheris.notify.Notifier
+import dev.nullsect0r.aetheris.ui.AppIcons
 
 class AetherisApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Notifier.createChannels(this)
+        AppIcons.reconcile(this)
         val repo = Repo.init(this)
         // The live stream runs while the app is in front; in the background the periodic check
         // (CheckWorker) looks for questions and replies instead.

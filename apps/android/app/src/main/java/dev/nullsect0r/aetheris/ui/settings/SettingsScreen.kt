@@ -3,6 +3,21 @@
 
 package dev.nullsect0r.aetheris.ui.settings
 
+import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import dev.nullsect0r.aetheris.ui.AppIcon
+import dev.nullsect0r.aetheris.ui.AppIcons
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -109,6 +124,26 @@ fun SettingsScreen(onBack: () -> Unit) {
             Text("These settings are kept on your instance and shared with the website.", style = AeType.small, color = Ae.c.label, modifier = Modifier.padding(top = 4.dp))
 
             Spacer(Modifier.height(32.dp))
+            LabelRule("App icon")
+            Spacer(Modifier.height(8.dp))
+            var icon by remember { mutableStateOf(AppIcons.current(ctx)) }
+            Column(Modifier.selectableGroup()) {
+                AppIcon.entries.forEach { choice ->
+                    IconChoice(choice, selected = icon == choice) {
+                        if (icon != choice) {
+                            icon = choice
+                            AppIcons.set(ctx, choice)
+                            Toast.makeText(ctx, "Icon changed. Your launcher may take a moment to show it.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            Text(
+                "Both follow themed icons on Android 13 and later.",
+                style = AeType.small, color = Ae.c.label, modifier = Modifier.padding(top = 4.dp),
+            )
+
+            Spacer(Modifier.height(32.dp))
             LabelRule("About")
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -143,5 +178,31 @@ private fun LinkRow(text: String, icon: ImageVector, onClick: () -> Unit) {
     ) {
         Text(text, style = AeType.body, color = Ae.c.accentBright, modifier = Modifier.weight(1f))
         Icon(icon, null, Modifier.size(18.dp), tint = Ae.c.label)
+    }
+}
+
+/** One app icon option: a preview of the adaptive icon (the visible middle of its 108 dp canvas), its name and a radio. */
+@Composable
+private fun IconChoice(choice: AppIcon, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 72.dp)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(56.dp).border(1.dp, if (selected) Ae.c.accentBright else Ae.c.line).padding(1.dp)
+                .clipToBounds().background(Color(choice.background)),
+            contentAlignment = Alignment.Center,
+        ) {
+            // The launcher shows the middle 72 of the 108 dp: draw the foreground 1.5 × the tile.
+            Image(painterResource(choice.foreground), null, Modifier.requiredSize(81.dp))
+        }
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(choice.title + if (choice == AppIcon.DEFAULT) " (default)" else "", style = AeType.bodyStrong, color = Ae.c.bone)
+            Text(choice.detail, style = AeType.small, color = Ae.c.paper)
+        }
+        RadioButton(selected, null, colors = RadioButtonDefaults.colors(selectedColor = Ae.c.accentBright, unselectedColor = Ae.c.lineStrong))
     }
 }

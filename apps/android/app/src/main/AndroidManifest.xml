@@ -34,10 +34,9 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+            <!-- Not a launcher entry itself: the launcher icon is one of the aliases below
+                 (Settings → App icon). Notifications and the pairing link open this activity
+                 directly, so they work whichever alias is enabled. -->
             <!-- Pairing link (QR on the website's Settings → Devices) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -46,5 +45,35 @@
                 <data android:scheme="aetheris" android:host="pair" />
             </intent-filter>
         </activity>
+
+        <!-- App icons (Settings → App icon, ui/AppIcons.kt): exactly one alias is enabled. Each is
+             only a launcher entry pointing at MainActivity. Their names are also the Arcticons
+             appfilter components (store/arcticons/). -->
+        <activity-alias
+            android:name=".LauncherDefault"
+            android:targetActivity=".MainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:label="Aetheris">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherLine"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_line"
+            android:roundIcon="@mipmap/ic_launcher_line_round"
+            android:label="Aetheris">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

@@ -61,6 +61,37 @@ A debug-signed release installs, but can't update a release-signed install, and 
 | `voice/` | Voice replies (`POST /api/a/tts`) and dictation (`SpeechRecognizer`) |
 | `ui/` | Setup (instance → pair by code, QR or `aetheris://pair` link), threads, chat, settings; `ui/theme` holds the tokens, icons and components |
 
+## App icons
+
+Settings → App icon switches the launcher icon between **Aetheris** (default: the mark in blue on
+ink) and **Line** (the mark as white outlines on black, in the style of the Arcticons icon pack).
+Each is an `<activity-alias>` of `MainActivity` (`.LauncherDefault`, `.LauncherLine`) with the
+MAIN/LAUNCHER filter; `ui/AppIcons.kt` enables the chosen one first, then disables the other
+(`PackageManager.setComponentEnabledSetting`, `DONT_KILL_APP`), so there is never no launcher
+entry, and re-applies the saved choice on start. `MainActivity` itself keeps the pairing-link filter
+and no launcher entry; notifications open it by class, so they work with either icon. Both adaptive
+icons have a `<monochrome>` layer for Android 13+ themed icons.
+
+The Line icon's source is `store/icon-line.svg` (48-unit grid, 1-unit round strokes, no fills,
+drawn from nullsector-brand `logos/aetheris/mark.svg`). Its vector layers are
+`res/drawable/ic_launcher_line_{foreground,monochrome}.xml` (the grid placed in the 66 dp safe
+zone).
+
+### Contributing to Arcticons
+
+`store/arcticons/aetheris.svg` is the icon in Arcticons' own format (48 × 48, `stroke:#fff`,
+round caps and joins, default 1-unit stroke, no fills) and `store/arcticons/appfilter.xml` has the
+appfilter lines, one per alias:
+
+```xml
+<item component="ComponentInfo{dev.nullsect0r.aetheris/dev.nullsect0r.aetheris.LauncherDefault}" drawable="aetheris" />
+<item component="ComponentInfo{dev.nullsect0r.aetheris/dev.nullsect0r.aetheris.LauncherLine}" drawable="aetheris" />
+```
+
+To contribute: copy the SVG to `newicons/aetheris.svg` in the Arcticons repository, add the lines
+to `newicons/appfilter.xml`, and open a pull request there (their CONTRIBUTING guide has the
+details). The alias names are part of that contract: don't rename them.
+
 ## Trying it without a backend
 
 Run the web app with the mock backend (`apps/web/scripts/mock-backend.mjs`), sign in, make a

@@ -1,0 +1,5 @@
+<!-- Aetheris for Arcticons (https://github.com/Arcticons-Team/Arcticons): the lines to add to
+     newicons/appfilter.xml, with aetheris.svg as newicons/aetheris.svg. One line per launcher
+     alias (Settings → App icon), so the pack themes whichever one is enabled. -->
+<item component="ComponentInfo{dev.nullsect0r.aetheris/dev.nullsect0r.aetheris.LauncherDefault}" drawable="aetheris" />
+<item component="ComponentInfo{dev.nullsect0r.aetheris/dev.nullsect0r.aetheris.LauncherLine}" drawable="aetheris" />
