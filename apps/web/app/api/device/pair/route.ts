@@ -18,7 +18,7 @@ export async function POST(req: Request) {
   const p = Body.safeParse(await req.json().catch(() => null));
   if (!p.success) return NextResponse.json({ error: "Enter the 8-character code." }, { status: 400 });
   const r = redeemPairCode(p.data.code, p.data.name);
-  if (!r) return NextResponse.json({ error: "That code is wrong or expired. Make a new one in Settings → Devices." }, { status: 401 });
+  if (!r) return NextResponse.json({ error: "That code is wrong or expired. Make a new one in Settings → Phones." }, { status: 401 });
   audit("device.paired", r.device.name, ip);
   return NextResponse.json({ token: r.token, device: { id: r.device.id, name: r.device.name }, instance: { name: instanceName(), url: publicUrl(req) } });
 }
