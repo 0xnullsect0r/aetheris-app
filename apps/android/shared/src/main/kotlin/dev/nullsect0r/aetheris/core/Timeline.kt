@@ -398,6 +398,7 @@ object Timeline {
 object WorkerWords {
     fun state(s: String?): String = when (s) {
         "running" -> "Running"
+        "background" -> "Waiting"
         "idle" -> "Idle"
         "suspended" -> "Suspended"
         "exited" -> "Exited"

@@ -45,7 +45,15 @@ data class WorkerInfo(
     val activity: String? = null,
     val task: String? = null,
     val project: String? = null,
+    /** Background shell jobs (state "background"): how many, and up to 3 short command names. */
+    val background: BackgroundInfo? = null,
+    /** Unix seconds of the worker's last activity. */
+    @SerialName("last_activity") val lastActivity: Double? = null,
 )
+
+/** worker.background (docs/protocol.md, "Threads"). */
+@Serializable
+data class BackgroundInfo(val jobs: Int = 0, @SerialName("waiting_on") val waitingOn: List<String>? = null)
 
 @Serializable
 data class LastInfo(val ts: Double = 0.0, val preview: String? = null, @SerialName("event_id") val eventId: Long? = null)
@@ -69,8 +77,10 @@ data class ThreadInfo(
 ) {
     val isMain get() = id == "main"
     val running get() = worker?.state == "running"
-    /** The chip's state: paused wins over the worker's own state. */
-    val chipState: String? get() = if (archived) "archived" else if (paused) "paused" else worker?.state
+    /** Busy: a turn in flight or background work (counts of agents "working"). */
+    val working get() = dev.nullsect0r.aetheris.core.WorkerStatus.working(worker?.state)
+    /** The chip's state: paused wins over the worker's own state; an unknown state reads as idle. */
+    val chipState: String? get() = if (archived) "archived" else if (paused) "paused" else dev.nullsect0r.aetheris.core.WorkerStatus.normalize(worker?.state)
 }
 
 /** The thread list split for the screen: archived projects leave the main list (pure, unit-tested). */

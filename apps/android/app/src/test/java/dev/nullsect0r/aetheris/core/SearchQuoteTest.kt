@@ -135,5 +135,11 @@ class TableAndWidgetTest {
         assertNull("no question waiting: none shown", quiet.newest)
         assertEquals("No questions", WidgetModel.questions(quiet))
         assertEquals("Nothing running", WidgetModel.running(quiet))
+        // Background work counts as working; an unknown state does not.
+        val bg = listOf(
+            ThreadInfo("project:ci", title = "ci", worker = WorkerInfo(state = "background")),
+            ThreadInfo("project:new", title = "new", worker = WorkerInfo(state = "from-the-future")),
+        )
+        assertEquals(listOf("ci"), WidgetModel.from(bg, null, null, 1L).running)
     }
 }

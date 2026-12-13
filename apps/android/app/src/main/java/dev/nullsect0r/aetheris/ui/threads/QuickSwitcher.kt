@@ -51,7 +51,6 @@ import dev.nullsect0r.aetheris.net.ThreadInfo
 import dev.nullsect0r.aetheris.ui.theme.Ae
 import dev.nullsect0r.aetheris.ui.theme.AeIcons
 import dev.nullsect0r.aetheris.ui.theme.AeType
-import dev.nullsect0r.aetheris.ui.theme.Chip
 import dev.nullsect0r.aetheris.ui.theme.Hairline
 import dev.nullsect0r.aetheris.ui.theme.IconAction
 
@@ -107,7 +106,7 @@ private fun SwitchRow(t: ThreadInfo, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = AeType.name.copy(fontSize = AeType.body.fontSize), color = if (t.archived) Ae.c.paper else Ae.c.bone, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        if (state != null) { Spacer(Modifier.width(8.dp)); Chip(WorkerWords.state(state), color = stateColor(state), dot = stateColor(state)) }
+        if (state != null) { Spacer(Modifier.width(8.dp)); StateChip(state, pulse = false) }
         Spacer(Modifier.weight(1f))
         if (t.pendingQuestions > 0) Box(Modifier.background(Ae.c.accent).padding(horizontal = 7.dp, vertical = 2.dp)) {
             Text("${t.pendingQuestions}?", style = AeType.labelBold, color = Ae.c.ink)

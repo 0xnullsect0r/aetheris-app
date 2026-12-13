@@ -48,7 +48,8 @@ object WidgetModel {
         return WidgetData(
             paired = true,
             questions = live.sumOf { it.pendingQuestions },
-            running = live.filter { it.running }.map { it.title.ifBlank { it.project ?: it.id.removePrefix("project:") } },
+            // Working: a turn in flight or background work (docs/protocol.md, worker.state).
+            running = live.filter { it.working }.map { it.title.ifBlank { it.project ?: it.id.removePrefix("project:") } },
             newest = newest.takeIf { live.any { it.pendingQuestions > 0 } },
             updatedAt = now,
             newestFor = newestFor,

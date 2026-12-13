@@ -11,6 +11,7 @@ import dev.nullsect0r.aetheris.net.ApiError
 import dev.nullsect0r.aetheris.net.AppSettings
 import dev.nullsect0r.aetheris.net.Backend
 import dev.nullsect0r.aetheris.net.BackendInfo
+import dev.nullsect0r.aetheris.net.BackgroundInfo
 import dev.nullsect0r.aetheris.net.EventPage
 import dev.nullsect0r.aetheris.net.LastInfo
 import dev.nullsect0r.aetheris.net.OkText
@@ -40,6 +41,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  * The offline demo (setup → Try the demo): the whole app API answered in this process with
  * scripted data, ported from apps/web/scripts/mock-backend.mjs. It never opens a socket. State
  * lives in memory and starts over each time the demo is entered.
+ *
+ * Worker states as on a real instance: lapboard waits on background jobs ("background"), infra is
+ * "running" with no open turn in its history (the turn began before the replay window), and a worker
+ * whose turn just ended stays "background" for [RECENT_S] of recent activity, then reads "idle".
  */
 object DemoBackend : Backend {
     private class T(
@@ -70,6 +75,18 @@ object DemoBackend : Backend {
     private var seeded = false
 
     private fun now() = System.currentTimeMillis() / 1000.0
+
+    /** Recent activity that still counts as background (docs/protocol.md, worker.state). */
+    const val RECENT_S = 180.0
+
+    /** A worker as the API reports it: recent activity ages into idle, its activity line follows. */
+    fun view(w: WorkerInfo?, nowS: Double = now()): WorkerInfo? {
+        if (w == null || w.state != "background" || (w.background?.jobs ?: 0) > 0) return w
+        val age = nowS - (w.lastActivity ?: 0.0)
+        if (age > RECENT_S) return w.copy(state = "idle", activity = "")
+        val m = (age / 60).toLong()
+        return w.copy(activity = if (m < 1) "Active just now" else "Active $m min ago")
+    }
 
     /** Start over (entering or leaving the demo). */
     fun reset() {
@@ -119,7 +136,9 @@ object DemoBackend : Backend {
         seeded = true
         threads["main"] = T("main", "main", "Aetheris", null, null, false)
         threads["project:lapboard"] = T("project:lapboard", "project", "lapboard", "lapboard",
-            WorkerInfo("w1a2b", "builder", "idle", 12, 340, "", "Navigate review fixes", "lapboard"), false)
+            WorkerInfo("w1a2b", "builder", "idle", 12, 340, "", "Navigate review fixes", "lapboard", BackgroundInfo(0, emptyList())), false)
+        threads["project:infra"] = T("project:infra", "project", "infra", "infra",
+            WorkerInfo("w4b5c", "builder", "idle", 7, 212, "", "Build the VM image", "infra", BackgroundInfo(0, emptyList())), false)
         threads["project:aetheris-app"] = T("project:aetheris-app", "project", "aetheris-app", "aetheris-app",
             WorkerInfo("w7c3d", "builder", "idle", 3, 88, "", "Build the Aetheris app", "aetheris-app"), false)
         threads["project:route-planner"] = T("project:route-planner", "project", "route-planner", "route-planner",
@@ -146,9 +165,11 @@ object DemoBackend : Backend {
             "Share sheet against the new tokens:\n\n| Surface | Token | Contrast |\n| --- | --- | ---: |\n" +
                 "| Background | ink | 19.8 |\n| Title | bone | 14.2 |\n| Link | accent-bright | 9.6 |\n| Hairline between rows | line-strong | 3.1 |\n\n" +
                 "All match; nothing to change.", "worker"))
-        past("project:lapboard", "worker_state", buildJsonObject { put("worker_id", "w1a2b"); put("project", "lapboard"); put("state", "exited") })
-        threads.getValue("project:lapboard").worker = threads.getValue("project:lapboard").worker?.copy(state = "exited")
-        past("project:lapboard", "notice", buildJsonObject { put("text", "worker w1a2b exited (0). Send a message to resume it."); put("level", "warn") })
+        past("project:lapboard", "notice", buildJsonObject { put("text", "Pushed v0.18.1; watching CI and running the full test suite."); put("level", "info") })
+        ts += 1800
+        // infra: a finished turn, then the current one, whose turn_start is older than the replay.
+        past("project:infra", "message", msg("user", "Rebuild the VM image with the new kernel.", "aetheris"))
+        pastTurn("project:infra", "Rebuild the VM image", "worker")
         ts += 1800
         past("project:old-site", "message", msg("user", "Redirect every old page to the new site, then shut it down.", "app"))
         pastTurn("project:old-site", "Redirect every old page", "worker")
@@ -176,6 +197,24 @@ object DemoBackend : Backend {
         }
         past("project:aetheris-app", "question", qd)
         past("main", "question", qd)
+
+        // Now: lapboard's turn ended but its CI watch and test run go on; infra is mid-turn.
+        val n = now()
+        threads.getValue("project:lapboard").worker = threads.getValue("project:lapboard").worker?.copy(
+            state = "background", activity = "Waiting on cargo test, gh run watch",
+            background = BackgroundInfo(2, listOf("cargo test", "gh run watch")), lastActivity = n - 40,
+        )
+        threads.getValue("project:infra").worker = threads.getValue("project:infra").worker?.copy(
+            state = "running", activity = "14 steps this turn, last activity 0 min ago: `Bash` cargo build --release", lastActivity = n,
+        )
+        for (id in listOf("project:lapboard", "project:infra")) {
+            val w = threads.getValue(id).worker!!
+            emit(id, "worker_state", buildJsonObject {
+                put("worker_id", w.id); put("project", w.project); put("state", w.state); put("activity", w.activity)
+                put("background", buildJsonObject { put("jobs", w.background?.jobs ?: 0); put("waiting_on", JsonArray(w.background?.waitingOn.orEmpty().map { JsonPrimitive(it) })) })
+                put("last_activity", w.lastActivity)
+            }, null, ts = n)
+        }
     }
 
     /** Plays a scripted turn in real time; worker turns mark the worker running, then idle. */
@@ -186,7 +225,7 @@ object DemoBackend : Backend {
         val turn = steps.first().turn!!
         val job = scope.launch {
             try {
-                if (byWorker) { t.worker = t.worker?.copy(state = "running"); t.paused = false }
+                if (byWorker) { t.worker = t.worker?.copy(state = "running", activity = "", background = BackgroundInfo(0, emptyList()), lastActivity = now()); t.paused = false }
                 for (s in steps) {
                     if (s.delayMs > 0) delay(s.delayMs)
                     emit(thread, s.kind, s.data, s.turn, s.persist)
@@ -200,7 +239,8 @@ object DemoBackend : Backend {
                 throw e
             } finally {
                 synchronized(lock) { if (running[thread]?.first == turn) running.remove(thread) }
-                if (byWorker && t.worker?.state == "running") t.worker = t.worker?.copy(state = "idle")
+                // The turn is over; recent activity reads as background for a while, then idle.
+                if (byWorker && t.worker?.state == "running") t.worker = t.worker?.copy(state = "background", activity = "", lastActivity = now())
                 emit(thread, "threads_changed", JsonObject(emptyMap()), null, persist = false)
             }
         }
@@ -215,7 +255,7 @@ object DemoBackend : Backend {
             val last = events.lastOrNull { it.thread == t.id && it.kind == "message" }
             ThreadInfo(
                 id = t.id, kind = t.kind, title = t.title, project = t.project,
-                cwd = t.project?.let { "~/Projects/$it" }, worker = t.worker, paused = t.paused,
+                cwd = t.project?.let { "~/Projects/$it" }, worker = view(t.worker), paused = t.paused,
                 pendingQuestions = questions.values.count { it.answer == null && "project:${it.project}" == t.id },
                 last = last?.let { LastInfo(it.ts, it.str("text")?.takeIf { x -> x.isNotBlank() }?.take(100) ?: "Image", it.id) },
                 state = t.state.takeIf { t.kind == "project" }, archived = t.state == "done",
@@ -264,8 +304,14 @@ object DemoBackend : Backend {
                 t.state = "active"; "Project restored"
             }
             "interrupt" -> {
-                val job = synchronized(lock) { running[thread] }?.second ?: throw ApiError(409, "Nothing is running")
-                job.cancel(); "Turn interrupted"
+                val job = synchronized(lock) { running[thread] }?.second
+                when {
+                    job != null -> job.cancel()
+                    // infra's turn began before the demo: no script to cancel, just end it.
+                    t.worker?.state == "running" -> t.worker = t.worker?.copy(state = "idle", activity = "", lastActivity = now())
+                    else -> throw ApiError(409, "Nothing is running")
+                }
+                "Turn interrupted"
             }
             else -> throw ApiError(422, "Unknown action")
         }

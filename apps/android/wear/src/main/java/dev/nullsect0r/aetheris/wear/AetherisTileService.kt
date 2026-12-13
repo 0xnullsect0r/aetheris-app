@@ -90,7 +90,7 @@ class AetherisTileService : TileService() {
             counts == null -> col.addContent(text("No connection", 15f, PAPER))
             else -> col.addContent(
                 LayoutElementBuilders.Row.Builder()
-                    .addContent(stat(counts.first, "running", BRIGHT))
+                    .addContent(stat(counts.first, "working", BRIGHT))
                     .addContent(LayoutElementBuilders.Spacer.Builder().setWidth(dp(22f)).build())
                     .addContent(stat(counts.second, if (counts.second == 1) "question" else "questions", if (counts.second > 0) ACCENT else BONE))
                     .build(),

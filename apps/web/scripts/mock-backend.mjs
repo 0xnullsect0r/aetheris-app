@@ -4,6 +4,9 @@
 // A stand-in for the Aetheris backend's app API (docs/protocol.md), for developing and testing
 // the web and Android clients without a real brain. It answers every message with a scripted
 // turn: streamed thinking, a few tool calls (one bash), streamed text, then the reply.
+// Worker states: lapboard waits on background jobs (state "background"), infra is "running" with no
+// open turn in the replay (its turn began before the replay window), and a worker whose turn just
+// ended stays "background" for 3 minutes of recent activity before it reads "idle".
 //
 //   MOCK_PORT=8787 AETHERIS_APP_TOKEN=dev-token node scripts/mock-backend.mjs
 import { readFileSync } from "node:fs";
@@ -22,11 +25,35 @@ const rid = (p) => p + Math.random().toString(16).slice(2, 6);
 
 const threads = {
   main: { id: "main", kind: "main", title: "Aetheris", worker: null, paused: false },
-  "project:lapboard": { id: "project:lapboard", kind: "project", title: "lapboard", project: "lapboard", cwd: "~/Projects/lapboard", worker: { id: "w1a2b", kind: "builder", state: "idle", turns: 12, steps: 340, activity: "", task: "Navigate review fixes" }, paused: false },
+  "project:lapboard": { id: "project:lapboard", kind: "project", title: "lapboard", project: "lapboard", cwd: "~/Projects/lapboard", worker: { id: "w1a2b", kind: "builder", state: "background", turns: 12, steps: 340, activity: "Waiting on cargo test, gh run watch", task: "Navigate review fixes", background: { jobs: 2, waiting_on: ["cargo test", "gh run watch"] }, last_activity: now() - 40 }, paused: false },
   "project:aetheris-app": { id: "project:aetheris-app", kind: "project", title: "aetheris-app", project: "aetheris-app", cwd: "~/Projects/aetheris-app", worker: { id: "w7c3d", kind: "builder", state: "running", turns: 3, steps: 88, activity: "", task: "Build the Aetheris app" }, paused: false },
+  "project:infra": { id: "project:infra", kind: "project", title: "infra", project: "infra", cwd: "~/Projects/infra", worker: { id: "w4b5c", kind: "builder", state: "running", turns: 7, steps: 212, activity: "14 steps this turn, last activity 0 min ago: `Bash` cargo build --release", task: "Build VM image", background: { jobs: 0, waiting_on: [] }, last_activity: now() }, paused: false },
   "project:route-planner": { id: "project:route-planner", kind: "project", title: "route-planner", project: "route-planner", cwd: "~/Projects/route-planner", worker: { id: "w9e01", kind: "planner", state: "suspended", turns: 4, steps: 52, activity: "", task: "Plan the route planner" }, paused: true },
 };
 const questions = {};
+for (const t of Object.values(threads)) if (t.worker) t.worker = { background: { jobs: 0, waiting_on: [] }, last_activity: null, ...t.worker };
+const RECENT = 180; // seconds of recent activity that still count as background
+
+/** A worker as the API reports it: recent activity ages into idle, its activity line follows. */
+function workerView(w) {
+  if (!w) return null;
+  const out = { ...w, background: { ...w.background, waiting_on: [...w.background.waiting_on] } };
+  if (w.state === "background" && !w.background.jobs) {
+    const age = now() - (w.last_activity ?? 0);
+    if (age > RECENT) return { ...out, state: "idle", activity: "" };
+    const m = Math.floor(age / 60);
+    out.activity = m < 1 ? "Active just now" : `Active ${m} min ago`;
+  }
+  return out;
+}
+
+function setWorker(thread, patch) {
+  const t = threads[thread];
+  if (!t?.worker) return;
+  Object.assign(t.worker, patch);
+  const v = workerView(t.worker);
+  emit(thread, "worker_state", { worker_id: v.id, project: t.project, state: v.state, activity: v.activity, background: v.background, last_activity: v.last_activity });
+}
 // Archived (done) projects, as the brain's project_state marks them.
 threads["project:multiforge"] = { id: "project:multiforge", kind: "project", title: "multiforge", project: "multiforge", cwd: "~/MultiForge", worker: null, paused: false, state: "done", archived: true };
 const attachments = {};
@@ -73,7 +100,7 @@ async function scriptedTurn(thread, text, actor = "aetheris") {
   const t0 = now();
   const w = threads[thread]?.worker;
   emit(thread, "turn_start", { actor: actor === "aetheris" ? "aetheris" : w?.id, label: actor === "aetheris" ? "" : `${w?.kind} ${w?.id}` }, turn);
-  if (w && actor !== "aetheris") w.state = "running";
+  if (w && actor !== "aetheris") setWorker(thread, { state: "running", activity: "Turn started", background: { jobs: 0, waiting_on: [] }, last_activity: now() });
   emit(thread, "threads_changed", {}, undefined, false);
   const th = `The owner asked: "${text.slice(0, 80)}". I should check what's actually running before answering, rather than relying on memory. Let me look at the worker states and the git log of the repo, then summarize in two or three sentences.`;
   const ts = now();
@@ -104,7 +131,7 @@ async function scriptedTurn(thread, text, actor = "aetheris") {
   }
   const secs = now() - t0;
   emit(thread, "turn_end", { seconds: Math.round(secs * 10) / 10, thinking_seconds: Math.max(1, Math.round((now() - ts) / 3)), tool_calls: tools, bash_calls: bash, status: "done" }, turn);
-  if (w && actor !== "aetheris") w.state = "idle";
+  if (w && actor !== "aetheris") setWorker(thread, { state: "background", activity: "", background: { jobs: 0, waiting_on: [] }, last_activity: now() });
   emit(thread, "threads_changed", {}, undefined, false);
 }
 
@@ -118,14 +145,21 @@ async function scriptedTurn(thread, text, actor = "aetheris") {
   questions[qid] = { qid, worker_id: "w7c3d", project: "aetheris-app", question: "Should the Android app use the same package-name style as Lapboard (dev.nullsect0r.aetheris)?", options: ["Yes, dev.nullsect0r.aetheris", "Use com.aricummings.aetheris"], urgency: "normal" };
   emit("project:aetheris-app", "question", questions[qid]);
   emit("main", "question", questions[qid]);
-  emit("project:lapboard", "notice", { text: "worker w1a2b exited (0). Send a message to resume it.", level: "warn" });
+  emit("project:lapboard", "notice", { text: "Pushed v0.18.1; watching CI and running the full test suite.", level: "info" });
+  // infra: an earlier finished turn, then the current one, whose turn_start is older than any
+  // client's replay: clients see "running" with no open turn.
+  emit("project:infra", "message", { role: "user", text: "Rebuild the VM image with the new kernel.", source: "aetheris" });
+  await scriptedTurn("project:infra", "Rebuild the VM image", "worker");
+  setWorker("project:infra", { state: "running", activity: "14 steps this turn, last activity 0 min ago: `Bash` cargo build --release", last_activity: now() });
+  // lapboard's turn ended a moment ago but its CI watch and test run are still going.
+  setWorker("project:lapboard", { state: "background", activity: "Waiting on cargo test, gh run watch", background: { jobs: 2, waiting_on: ["cargo test", "gh run watch"] }, last_activity: now() - 40 });
 })();
 
 function threadList() {
   return Object.values(threads).map((t) => {
     const last = [...events].reverse().find((e) => e.thread === t.id && e.kind === "message");
     const pend = Object.values(questions).filter((q) => !q.answer && `project:${q.project}` === t.id).length;
-    return { state: t.state ?? (t.paused ? "paused" : "active"), archived: !!t.archived, ...t, pending_questions: pend, last: last ? { ts: last.ts, preview: String(last.data.text).slice(0, 100), event_id: last.id } : null };
+    return { state: t.state ?? (t.paused ? "paused" : "active"), archived: !!t.archived, ...t, worker: workerView(t.worker), pending_questions: pend, last: last ? { ts: last.ts, preview: String(last.data.text).slice(0, 100), event_id: last.id } : null };
   });
 }
 
@@ -152,7 +186,7 @@ http
     const p = u.pathname.replace(/^\/app\/v1\//, "");
     const seg = p.split("/").map(decodeURIComponent);
     if (p === "info") return json(res, 200, { name: "Aetheris", version: "mock", owner: "Ari", voice: { tts: false, provider: "" }, discord: true });
-    if (p === "status") return json(res, 200, { availability: "dm (normal)", budget: "API spend today $0.42/$10", workers: Object.values(threads).filter((t) => t.worker).map((t) => ({ ...t.worker, project: t.project })) });
+    if (p === "status") return json(res, 200, { availability: "dm (normal)", budget: "API spend today $0.42/$10", workers: Object.values(threads).filter((t) => t.worker).map((t) => ({ ...workerView(t.worker), project: t.project })) });
     if (p === "threads") return json(res, 200, { threads: threadList() });
     if (seg[0] === "threads" && seg[2] === "events") {
       const before = Number(u.searchParams.get("before") || Infinity);
@@ -177,7 +211,7 @@ http
       if (!t || t.kind === "main") return json(res, 409, { error: "not for main" });
       if (b.action === "pause") t.paused = true;
       if (b.action === "resume") t.paused = false;
-      if (b.action === "stop" && t.worker) t.worker.state = "stopped";
+      if (b.action === "stop" && t.worker) setWorker(seg[1], { state: "stopped", activity: "", background: { jobs: 0, waiting_on: [] } });
       if (b.action === "archive") { t.archived = true; t.state = "done"; }
       if (b.action === "unarchive") { t.archived = false; t.state = "active"; }
       emit(seg[1], "notice", { text: `${b.action} by the owner`, level: "info" });

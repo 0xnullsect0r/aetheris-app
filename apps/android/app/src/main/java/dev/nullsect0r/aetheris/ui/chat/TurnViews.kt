@@ -282,3 +282,50 @@ private fun Clipped(text: String, content: @Composable (String) -> Unit) {
         )
     }
 }
+
+/**
+ * The working row without a turn: the worker is running but the timeline holds no open turn (it
+ * began before the replay window, or turn_start was missed). Spinner, a gerund and the worker's own
+ * activity line; the real turn replaces it as soon as its events arrive.
+ */
+@Composable
+fun LiveWorkingRow(activity: String, label: String?) {
+    val seenAt = remember { System.currentTimeMillis() }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
+    val word = Gerunds.at((now - seenAt) / 1000)
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            .semantics(mergeDescendants = true) { contentDescription = "Working" + (activity.takeIf { it.isNotBlank() }?.let { ", $it" } ?: "") },
+    ) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            TurnSpinner(size = 16.dp)
+            Spacer(Modifier.width(12.dp))
+            Text("$word…", style = AeType.name.copy(fontSize = AeType.mono.fontSize * 1.1f), color = Ae.c.accentBright)
+            if (!label.isNullOrBlank()) {
+                Spacer(Modifier.width(10.dp))
+                Text(label, style = AeType.monoSmall, color = Ae.c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (activity.isNotBlank()) {
+            Row(Modifier.padding(start = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("⎿", style = AeType.mono, color = Ae.c.label)
+                Spacer(Modifier.width(10.dp))
+                Text(activity, style = AeType.monoSmall, color = Ae.c.paper, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** The quiet last line while the worker waits on background work ("Waiting on background work: cargo test"). */
+@Composable
+fun BackgroundFooter(text: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        dev.nullsect0r.aetheris.ui.theme.PulseDot(Ae.c.accent, pulse = true, size = 6.dp, slow = true)
+        Spacer(Modifier.width(10.dp))
+        Text(text, style = AeType.monoSmall, color = Ae.c.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}

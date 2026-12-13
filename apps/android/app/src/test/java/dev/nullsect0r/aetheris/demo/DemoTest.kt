@@ -97,12 +97,35 @@ class DemoBackendTest {
 
     @Test fun seededThreadsAndHistory() {
         val t = DemoBackend.threads()
-        assertEquals(listOf("main", "project:lapboard", "project:aetheris-app", "project:route-planner", "project:old-site"), t.map { it.id })
+        assertEquals(listOf("main", "project:lapboard", "project:infra", "project:aetheris-app", "project:route-planner", "project:old-site"), t.map { it.id })
         assertEquals(1, t.first { it.id == "project:aetheris-app" }.pendingQuestions)
         assertTrue(t.first { it.id == "project:route-planner" }.paused)
         val main = ThreadStore("main").apply { addPage(DemoBackend.events("main").events, more = false) }
         assertTrue(main.timeline.any { it is TurnItem && !it.running })
         assertTrue("the question is in main too", main.timeline.any { it is QuestionItem })
+    }
+
+    @Test fun seededWorkerStates() {
+        val t = DemoBackend.threads()
+        val lap = t.first { it.id == "project:lapboard" }.worker!!
+        assertEquals("background", lap.state)
+        assertEquals(listOf("cargo test", "gh run watch"), lap.background?.waitingOn)
+        // infra runs, but its history holds no open turn: the clients show the working row anyway.
+        val infra = t.first { it.id == "project:infra" }
+        assertEquals("running", infra.worker?.state)
+        val store = ThreadStore("project:infra").apply { addPage(DemoBackend.events("project:infra").events, more = false) }
+        assertTrue(dev.nullsect0r.aetheris.core.WorkerStatus.needsLiveRow(infra.worker, store.timeline))
+        // Interrupting it ends the turn although no script is playing.
+        DemoBackend.control("project:infra", "interrupt")
+        assertEquals("idle", DemoBackend.threads().first { it.id == "project:infra" }.worker?.state)
+    }
+
+    @Test fun recentActivityAgesIntoIdle() {
+        val w = dev.nullsect0r.aetheris.net.WorkerInfo("w", state = "background", lastActivity = 1000.0, background = dev.nullsect0r.aetheris.net.BackgroundInfo(0, emptyList()))
+        assertEquals("Active 1 min ago", DemoBackend.view(w, 1000.0 + 70)?.activity)
+        assertEquals("idle", DemoBackend.view(w, 1000.0 + 181)?.state)
+        val jobs = w.copy(background = dev.nullsect0r.aetheris.net.BackgroundInfo(1, listOf("sleep 600")))
+        assertEquals("background", DemoBackend.view(jobs, 1000.0 + 5000)?.state)
     }
 
     @Test fun answeringOnceThenConflict() {

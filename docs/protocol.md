@@ -28,14 +28,38 @@ A thread is one conversation the owner can read and write to.
 {"id": "project:lapboard", "kind": "project", "title": "lapboard", "project": "lapboard",
  "cwd": "~/Projects/lapboard",
  "worker": {"id": "w1a2b", "kind": "builder", "state": "running", "turns": 12, "steps": 340,
-            "activity": "9 steps this turn, last activity 0 min ago: `Bash` pnpm test", "task": "…"},
+            "activity": "9 steps this turn, last activity 0 min ago: `Bash` pnpm test", "task": "…",
+            "background": {"jobs": 0, "waiting_on": []}, "last_activity": 1765600000.0},
  "paused": false, "pending_questions": 1,
  "last": {"ts": 1765600000.0, "preview": "Tests pass; pushing v0.18.0", "event_id": 991}}
 ```
 
-`worker.state`: `running` (a turn in flight) · `idle` (process up, between turns) · `suspended`
-(no process, resumes on the next message) · `exited` · `stopped` · `new`. `worker` is `null` for
-`main` and for a project without a worker record.
+`worker.state`: `running` (a turn in flight) · `background` (process up, no turn in flight, but the
+worker has background shell jobs running — CI watches, a build, sleep/poll loops — or had activity in
+the last 3 minutes) · `idle` (process up, truly nothing in flight) · `suspended` (no process, resumes
+on the next message) · `exited` · `stopped` · `new`. Clients treat a state they don't know like
+`idle` (never an error). `worker` is `null` for `main` and for a project without a worker record.
+
+Every worker object (the thread list, the thread snapshot, `GET status` and the `worker_state` event)
+also carries:
+
+- `background`: `{"jobs": <int>, "waiting_on": ["cargo test", "gh run watch"]}`: the background shell
+  jobs still running (`jobs` may be 0 when the state is `background` only for recent activity) and up
+  to 3 short command names.
+- `last_activity`: unix seconds (float) of the worker's last activity.
+- `activity`: a line for people. Running: ``"9 steps this turn, last activity 0 min ago: `Bash` pnpm
+  test"``; background: `"Waiting on cargo test, gh run watch"` or `"Active 1 min ago"`.
+
+What clients show, the same on every screen (web, phone, watch):
+
+| state | list row | thread header | conversation |
+|---|---|---|---|
+| `running` | the working indicator + `activity` | `RUNNING` | the open turn's spinner; with no open turn in the timeline (it began before the replay window, or `turn_start` was missed) a working row anyway ("Combobulating…" + `activity`), replaced by the real turn when its events arrive and gone when the state leaves `running` |
+| `background` | a calm label, "In background · waiting on cargo test" (secondary colour, a slow dot, no spinner) | `WAITING` | a quiet footer: "Waiting on background work: cargo test, gh run watch" (or "Active 1 min ago") |
+| `idle` / unknown | "Idle" | `IDLE` | nothing extra |
+
+Counts of agents "working" (watch tile and complication, phone widget) include `running` and
+`background`.
 
 **Archived projects.** Each project thread also has `"state"` (the brain's project state: `active`,
 `waiting`, `paused` or `done`; `active` when unset) and `"archived": true` when its state is `done`
@@ -70,7 +94,7 @@ belong to no turn, including the `user`/`system` message that started it (it pre
 | `turn_end` | yes | `seconds`, `thinking_seconds`, `tool_calls` (non-bash), `bash_calls`, `status`: `done` · `error` · `interrupted`, `cost_usd` (workers: the session's running total) |
 | `question` | yes | `qid`, `worker_id`, `project`, `question`, `options` (strings, may be empty), `urgency`. Sent to the project thread **and** to `main` (same `qid`), as is `question_answered`. |
 | `question_answered` | yes | `qid`, `answer`, `by` (`owner` · `aetheris`) |
-| `worker_state` | yes | `worker_id`, `project`, `state`, `activity` |
+| `worker_state` | yes | `worker_id`, `project`, `state`, `activity`, `background`, `last_activity` (as on the worker object, "Threads") |
 | `notice` | yes | `text`, `level`: `info` · `warn` · `error`; `source`: `worker_note` (a worker's milestone note via `tell_owner`, then also `urgency`: `low` · `normal` · `urgent` · `critical`), absent on the backend's own notices |
 | `threads_changed` | no | `{}`: refetch the thread list (sent with `thread: "main"`; it concerns all threads) |
 

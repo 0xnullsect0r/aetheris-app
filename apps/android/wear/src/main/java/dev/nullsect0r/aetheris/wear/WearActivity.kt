@@ -421,6 +421,7 @@ private fun Dot(color: Color) {
 
 private fun stateColor(s: String?): Color = when (s) {
     "running" -> C.bright
+    "background" -> C.accent
     "idle" -> C.ok
     "exited", "stopped" -> C.danger
     else -> C.paper
@@ -494,7 +495,7 @@ private fun ProjectButton(t: ThreadInfo, onLong: () -> Unit, onClick: () -> Unit
         modifier = Modifier.fillMaxWidth().semantics { contentDescription = listOfNotNull(t.title.ifBlank { t.project ?: t.id }, state, step?.let { "now: $it" }, questions).joinToString(", ") },
         icon = { Dot(stateColor(t.chipState)) },
         label = { Text(t.title.ifBlank { t.project ?: t.id }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        secondaryLabel = if (extra.isEmpty()) null else ({ Text(extra, color = if (t.chipState == "running") C.bright else C.paper, maxLines = 2, overflow = TextOverflow.Ellipsis) }),
+        secondaryLabel = if (extra.isEmpty()) null else ({ Text(extra, color = when (t.chipState) { "running" -> C.bright; "background" -> C.label; else -> C.paper }, maxLines = 2, overflow = TextOverflow.Ellipsis) }),
     )
 }
 
@@ -533,8 +534,9 @@ private fun ThreadScreen(id: String, onQuestion: (String) -> Unit, onDictated: (
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     // The running line ticks every second, but not in ambient (the ambient layer has its own minute clock).
     LaunchedEffect(ambient == null) { while (ambient == null) { delay(1000); now = System.currentTimeMillis() } }
-    val status = WearModel.status(th.items, now / 1000.0)
-    val step = WearModel.runningStep(th.items)
+    val status = WearModel.status(th.items, now / 1000.0, info?.worker?.takeIf { info.chipState == "running" })
+    val step = WearModel.runningStep(th.items, info?.worker?.takeIf { info.chipState == "running" })
+    val waiting = WearModel.backgroundNote(info?.worker?.takeIf { info.chipState == "background" }, now / 1000.0)
     val note = freshnessNote(th.savedAt, th.error == null)
     val state = rememberScalingLazyListState()
     val scope = rememberCoroutineScope()
@@ -544,8 +546,8 @@ private fun ThreadScreen(id: String, onQuestion: (String) -> Unit, onDictated: (
     }
     // Item indices: header, the older-history row, the open question, the rows, the status line.
     val first = 2 + (if (question != null) 1 else 0)
-    val newest = first + rows.size - 1 + (if (status != null) 1 else 0)
-    val newestKey = rows.lastOrNull()?.key + (if (status != null) "+status" else "")
+    val newest = first + rows.size - 1 + (if (status != null) 1 else 0) + (if (waiting != null) 1 else 0)
+    val newestKey = rows.lastOrNull()?.key + (if (status != null) "+status" else "") + (if (waiting != null) "+waiting" else "")
     // Follow the newest row while the owner is at the bottom (or on the first load); scrolling up to
     // read, or loading older history, leaves the view where it is.
     val seen = remember(id) { arrayOfNulls<String>(1) }
@@ -553,7 +555,7 @@ private fun ThreadScreen(id: String, onQuestion: (String) -> Unit, onDictated: (
     LaunchedEffect(newestKey) {
         val before = seen[0]
         seen[0] = newestKey
-        if (rows.isEmpty() && status == null) return@LaunchedEffect
+        if (rows.isEmpty() && status == null && waiting == null) return@LaunchedEffect
         val last = state.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1
         if (before == null || !settled) state.showNewest(newest, animate = false)
         else if (last >= newest - 2) state.showNewest(newest, animate = true)
@@ -615,6 +617,13 @@ private fun ThreadScreen(id: String, onQuestion: (String) -> Unit, onDictated: (
                         Text(status, color = C.bright, fontSize = 15.sp, textAlign = TextAlign.Center)
                         if (step != null) Text(step, color = C.paper, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                     }
+                }
+                // Waiting on background work: a quiet line, not the spinner.
+                if (waiting != null) item(key = "waiting") {
+                    Text(
+                        waiting, color = C.label, fontSize = 12.sp, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
                 items(quick, key = { "quick:$it" }) { q ->
                     val isOption = question != null && q in question.options
@@ -1075,6 +1084,7 @@ private fun AmbientScreen(mode: Ambient.Mode, thread: String?, paired: Boolean) 
                 }
                 val question = remember(th.items) { WearModel.openQuestions(th.items).firstOrNull() }
                 val running = remember(th.items) { th.items.filterIsInstance<TurnItem>().lastOrNull { it.running } }
+                val workerState = info?.chipState
                 Spacer(Modifier.size(10.dp))
                 when {
                     question != null -> Box(Modifier.border(1.dp, bright, Card).padding(horizontal = 12.dp, vertical = 6.dp)) {
@@ -1085,6 +1095,14 @@ private fun AmbientScreen(mode: Ambient.Mode, thread: String?, paired: Boolean) 
                         val mins = ((now / 1000.0 - running.ts) / 60).toLong().coerceAtLeast(0)
                         Text(if (mins < 1) "Working" else "Working · $mins min", color = bright, fontSize = 14.sp)
                         WearModel.runningStep(th.items)?.let { Text(it, color = dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                    // Running with no open turn here, or waiting on background work: say so, as the home list does.
+                    workerState == "running" -> {
+                        Text("Working", color = bright, fontSize = 14.sp)
+                        WearModel.runningStep(th.items, info?.worker)?.let { Text(it, color = dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                    workerState == "background" -> WearModel.projectStep(info!!, now / 1000.0)?.let {
+                        Text(it, color = dim, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                     }
                 }
             }

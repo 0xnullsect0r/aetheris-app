@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJson } from "@/components/api";
+import type { WorkerBackground } from "@/lib/worker-status";
 import { addPending, apply, cloneThread, emptyThread, markFailed, type AeEvent, type Attachment, type ThreadState } from "@/lib/timeline";
 
 export interface WorkerInfo {
@@ -14,6 +15,9 @@ export interface WorkerInfo {
   steps: number;
   activity: string;
   task: string;
+  /** Background shell jobs (state `background`); docs/protocol.md. */
+  background?: WorkerBackground | null;
+  last_activity?: number | null;
 }
 export interface ThreadInfo {
   id: string;

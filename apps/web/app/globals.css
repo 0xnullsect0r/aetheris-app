@@ -397,3 +397,19 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .rail__archived summary::-webkit-details-marker { display: none; }
 .rail__archived[open] summary .activity__chev { transform: rotate(90deg); }
 .tlink--archived .tlink__name { color: var(--label); }
+
+/* Worker in the background (docs/protocol.md, worker.state "background"): calm, not the spinner. */
+.state[data-state="background"] { color: var(--paper); }
+.state[data-state="background"]::before { background: var(--accent); animation: breathe 2.4s ease-in-out infinite; }
+.state[data-state="stopped"]::before { background: var(--danger); }
+@keyframes breathe { 50% { opacity: 0.3; } }
+.tlink__status { grid-column: 1 / -1; font-size: 0.8125rem; color: var(--label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tlink__status[data-state="running"] { color: var(--accent-bright); }
+.bar__sub { display: flex; gap: var(--space-2); align-items: center; }
+.bar__sub > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.activity__now { margin: 2px 0 0 calc(1ch + var(--space-2)); font-family: var(--mono); font-size: 0.75rem; color: var(--paper); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bg-footer { display: flex; gap: var(--space-2); align-items: center; margin: var(--space-2) 0 0; font-family: var(--mono); font-size: 0.75rem; color: var(--label); }
+.bg-footer__dot { width: 6px; height: 6px; flex: none; background: var(--accent); animation: breathe 2.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .state[data-state="background"]::before, .bg-footer__dot { animation: none; }
+}

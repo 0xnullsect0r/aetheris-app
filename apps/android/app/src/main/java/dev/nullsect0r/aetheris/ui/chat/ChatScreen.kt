@@ -111,14 +111,13 @@ import dev.nullsect0r.aetheris.core.MessageItem
 import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.SystemItem
 import dev.nullsect0r.aetheris.core.TurnItem
-import dev.nullsect0r.aetheris.core.WorkerWords
+import dev.nullsect0r.aetheris.core.WorkerStatus
 import dev.nullsect0r.aetheris.data.Repo
 import dev.nullsect0r.aetheris.data.ThreadUi
 import dev.nullsect0r.aetheris.net.ApiError
 import dev.nullsect0r.aetheris.ui.theme.Ae
 import dev.nullsect0r.aetheris.ui.theme.AeIcons
 import dev.nullsect0r.aetheris.ui.theme.AeType
-import dev.nullsect0r.aetheris.ui.theme.Chip
 import dev.nullsect0r.aetheris.ui.theme.ConfirmDialog
 import dev.nullsect0r.aetheris.ui.theme.Hairline
 import dev.nullsect0r.aetheris.ui.theme.IconAction
@@ -129,7 +128,7 @@ import dev.nullsect0r.aetheris.ui.theme.SecondaryButton
 import dev.nullsect0r.aetheris.ui.theme.Square
 import dev.nullsect0r.aetheris.ui.theme.TextAction
 import dev.nullsect0r.aetheris.ui.theme.TurnSpinner
-import dev.nullsect0r.aetheris.ui.threads.stateColor
+import dev.nullsect0r.aetheris.ui.threads.StateChip
 import dev.nullsect0r.aetheris.voice.Dictation
 import dev.nullsect0r.aetheris.voice.VoicePlayer
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -141,10 +140,14 @@ private sealed interface Row_ {
     val key: String
     data class Of(val item: Item) : Row_ { override val key get() = item.key }
     data class Streaming(val turn: String, val text: String) : Row_ { override val key get() = "live:$turn" }
+    /** The worker runs but no turn is open here: the working row anyway (docs/protocol.md). */
+    data class LiveWork(val activity: String, val label: String?) : Row_ { override val key get() = "live-work" }
+    /** The worker waits on background work: a quiet last line. */
+    data class Background(val text: String) : Row_ { override val key get() = "bg-footer" }
 }
 
 /** Timeline items, with each running turn's streamed reply placed after that turn's last item. */
-private fun rows(ui: ThreadUi): List<Row_> {
+private fun rows(ui: ThreadUi, info: dev.nullsect0r.aetheris.net.ThreadInfo?): List<Row_> {
     val out = ui.items.map { Row_.Of(it) as Row_ }.toMutableList()
     for ((turn, live) in ui.live) {
         val text = live.replyText
@@ -153,6 +156,11 @@ private fun rows(ui: ThreadUi): List<Row_> {
             r is Row_.Of && ((r.item is TurnItem && (r.item as TurnItem).turn == turn) || (r.item is MessageItem && (r.item as MessageItem).turn == turn))
         }
         if (at >= 0) out.add(at + 1, Row_.Streaming(turn, text)) else out += Row_.Streaming(turn, text)
+    }
+    val w = info?.worker
+    if (info != null && !info.isMain && ui.loaded) when (info.chipState) {
+        "running" -> if (WorkerStatus.needsLiveRow(w, ui.items)) out += Row_.LiveWork(WorkerStatus.plain(w?.activity), listOfNotNull(w?.kind, w?.id.takeIf { !it.isNullOrBlank() }).joinToString(" ").ifBlank { null })
+        "background" -> out += Row_.Background(WorkerStatus.footer(w, System.currentTimeMillis() / 1000.0))
     }
     return out
 }
@@ -170,7 +178,7 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
     val list = rememberLazyListState()
-    val all = remember(ui) { rows(ui) }
+    val all = remember(ui, info) { rows(ui, info) }
     val reversed = remember(all) { all.asReversed() }
     val playing by VoicePlayer.playing.collectAsState()
     val reading by ReadAloud.speaking.collectAsState()
@@ -271,9 +279,11 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(reversed, key = { it.key }, contentType = { r -> if (r is Row_.Of) r.item::class.simpleName else "live" }) { r ->
+                        items(reversed, key = { it.key }, contentType = { r -> if (r is Row_.Of) r.item::class.simpleName else r::class.simpleName }) { r ->
                             when (r) {
                                 is Row_.Streaming -> StreamingReply(r.text)
+                                is Row_.LiveWork -> LiveWorkingRow(r.activity, r.label)
+                                is Row_.Background -> BackgroundFooter(r.text)
                                 is Row_.Of -> ItemView(r.item, ui, isMain, settings.showThinking, threadId, highlight)
                             }
                         }
@@ -344,7 +354,7 @@ private fun TopBar(
             if (!isMain) {
                 val state = info?.chipState
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (state != null) Chip(WorkerWords.state(state), color = stateColor(state), dot = stateColor(state), pulse = state == "running")
+                    if (state != null) StateChip(state)
                     val sub = info?.worker?.kind ?: info?.cwd
                     if (sub != null) {
                         Spacer(Modifier.width(8.dp))

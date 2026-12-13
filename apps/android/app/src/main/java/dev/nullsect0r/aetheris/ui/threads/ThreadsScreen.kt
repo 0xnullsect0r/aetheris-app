@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nullsect0r.aetheris.core.Format
+import dev.nullsect0r.aetheris.core.WorkerStatus
 import dev.nullsect0r.aetheris.core.WorkerWords
 import dev.nullsect0r.aetheris.data.Conn
 import dev.nullsect0r.aetheris.data.Repo
@@ -182,10 +183,18 @@ private fun ConnLine(conn: Conn) {
 @Composable
 fun stateColor(state: String?): Color = when (state) {
     "running" -> Ae.c.accentBright
+    "background" -> Ae.c.paper
     "idle" -> Ae.c.ok
     "paused", "suspended" -> Ae.c.paper
     "exited", "stopped" -> Ae.c.danger
     else -> Ae.c.label
+}
+
+/** A state's chip: running pulses in the bright accent; background is calm (paper text, a slow accent dot). */
+@Composable
+fun StateChip(state: String, pulse: Boolean = true) {
+    val dot = if (state == "background") Ae.c.accent else stateColor(state)
+    Chip(WorkerWords.state(state), color = stateColor(state), dot = dot, pulse = pulse && (state == "running" || state == "background"), slow = state == "background")
 }
 
 @Composable
@@ -193,7 +202,10 @@ private fun ThreadRow(t: ThreadInfo, now: Long, onClick: () -> Unit) {
     val title = if (t.isMain) "Aetheris" else t.title.ifBlank { t.project ?: t.id }
     val state = t.chipState
     val time = t.last?.ts?.let { Format.relative(it, now) }.orEmpty()
-    val preview = t.last?.preview?.takeIf { it.isNotBlank() }
+    // Running or in the background: what it's doing, in place of the last message.
+    val status = if (t.isMain || t.archived || t.paused) null else WorkerStatus.rowLine(t.worker, now / 1000.0)
+    val preview = status
+        ?: t.last?.preview?.takeIf { it.isNotBlank() }
         ?: t.worker?.activity?.takeIf { it.isNotBlank() }
         ?: if (t.isMain) "Your conversation with Aetheris" else "No messages yet"
     val spoken = buildString {
@@ -218,7 +230,7 @@ private fun ThreadRow(t: ThreadInfo, now: Long, onClick: () -> Unit) {
                         Text(title, style = AeType.name, color = Ae.c.bone, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                         if (!t.isMain && state != null) {
                             Spacer(Modifier.width(8.dp))
-                            Chip(WorkerWords.state(state), color = stateColor(state), dot = stateColor(state), pulse = state == "running")
+                            StateChip(state)
                         }
                     }
                     if (time.isNotEmpty()) { Spacer(Modifier.width(8.dp)); Text(time, style = AeType.monoSmall, color = Ae.c.label) }
@@ -226,7 +238,8 @@ private fun ThreadRow(t: ThreadInfo, now: Long, onClick: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        preview.lineSequence().firstOrNull().orEmpty(), style = AeType.small, color = Ae.c.paper,
+                        preview.lineSequence().firstOrNull().orEmpty(), style = AeType.small,
+                        color = when (state) { "running" -> if (status != null) Ae.c.accentBright else Ae.c.paper; "background" -> if (status != null) Ae.c.label else Ae.c.paper; else -> Ae.c.paper },
                         maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
                     if (t.pendingQuestions > 0) {

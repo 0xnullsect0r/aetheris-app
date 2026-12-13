@@ -21,7 +21,9 @@ import dev.nullsect0r.aetheris.core.PairCode
 import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.TurnItem
 import dev.nullsect0r.aetheris.core.TurnSummary
+import dev.nullsect0r.aetheris.core.WorkerStatus
 import dev.nullsect0r.aetheris.net.ThreadInfo
+import dev.nullsect0r.aetheris.net.WorkerInfo
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -111,16 +113,28 @@ object WearModel {
         return head + tail + status
     }
 
-    /** The calm status line of the running turn ("Pondering… 12 s"), or null when nothing runs. */
-    fun status(items: List<Item>, nowS: Double): String? {
-        val t = items.filterIsInstance<TurnItem>().lastOrNull { it.running } ?: return null
+    /**
+     * The calm status line of the running turn ("Pondering… 12 s"), or null when nothing runs. A
+     * [worker] that runs with no open turn here (it began before the replay window) still gets the
+     * working line ("Combobulating…"), so the header and the conversation agree.
+     */
+    fun status(items: List<Item>, nowS: Double, worker: WorkerInfo? = null): String? {
+        val t = items.filterIsInstance<TurnItem>().lastOrNull { it.running }
+            ?: return if (WorkerStatus.needsLiveRow(worker, items)) "${Gerunds.at(0)}…" else null
         val elapsed = (nowS - t.ts).toLong().coerceAtLeast(0)
         return "${Gerunds.at(elapsed)}… ${TurnSummary.duration(elapsed.toDouble())}"
     }
 
-    /** What the running turn is doing now: its newest tool call's summary ("pnpm test"). */
-    fun runningStep(items: List<Item>): String? =
-        items.filterIsInstance<TurnItem>().lastOrNull { it.running }?.lastCall()?.let { c -> c.summary.ifBlank { c.name } }
+    /** What the running turn is doing now: its newest tool call's summary ("pnpm test"), else the worker's own step. */
+    fun runningStep(items: List<Item>, worker: WorkerInfo? = null): String? {
+        val t = items.filterIsInstance<TurnItem>().lastOrNull { it.running }
+        if (t != null) return t.lastCall()?.let { c -> c.summary.ifBlank { c.name } }
+        return if (WorkerStatus.needsLiveRow(worker, items)) activityStep(worker?.activity) else null
+    }
+
+    /** The quiet last line while the worker waits on background work, or null. */
+    fun backgroundNote(worker: WorkerInfo?, nowS: Double): String? =
+        if (WorkerStatus.normalize(worker?.state) == "background") WorkerStatus.footer(worker, nowS) else null
 
     /** One line of a finished turn's timeline: what kind of step, and what it did (no output). */
     data class StepLine(val kind: String, val text: String, val failed: Boolean = false, val depth: Int = 0)
@@ -146,10 +160,20 @@ object WearModel {
      * A running worker's current step for the home list, from its activity line
      * ("9 steps this turn, last activity 0 min ago: `Bash` pnpm test" → "pnpm test…"), or null.
      */
-    fun projectStep(t: ThreadInfo): String? {
+    fun projectStep(t: ThreadInfo, nowS: Double = System.currentTimeMillis() / 1000.0): String? {
         val w = t.worker
+        // Background: "In background · cargo test, gh run watch" (calm, not a step in flight).
+        if (WorkerStatus.normalize(w?.state) == "background") {
+            val waiting = WorkerStatus.waitingOn(w)
+            return "In background · " + (if (waiting.isNotEmpty()) waiting.joinToString(", ") else WorkerStatus.backgroundLine(w, nowS).replaceFirstChar { it.lowercase() })
+        }
         if (w?.state != "running") return null
-        val a = w.activity?.trim().orEmpty()
+        return activityStep(w.activity)
+    }
+
+    /** "9 steps this turn, last activity 0 min ago: `Bash` pnpm test" → "pnpm test…", or null. */
+    fun activityStep(activity: String?): String? {
+        val a = activity?.trim().orEmpty()
         if (a.isEmpty()) return null
         val tail = a.substringAfterLast(": ", a).trim()
         val m = Regex("^`([^`]+)`\\s*(.*)$").matchEntire(tail)
@@ -205,7 +229,7 @@ object WearModel {
 
     /** Agents working and questions waiting. */
     fun counts(all: List<ThreadInfo>): Pair<Int, Int> =
-        all.count { it.worker?.state == "running" && !it.archived } to all.filter { !it.archived }.sumOf { it.pendingQuestions }
+        all.count { it.working && !it.archived } to all.filter { !it.archived }.sumOf { it.pendingQuestions }
 
     /** The home header: "2 agents working · 1 question", or "All quiet". */
     fun summary(all: List<ThreadInfo>): String {
@@ -220,6 +244,7 @@ object WearModel {
     fun state(t: ThreadInfo): String? = when (val s = t.chipState) {
         null -> null
         "running" -> "Running"
+        "background" -> "Waiting"
         "idle" -> "Idle"
         "paused" -> "Paused"
         "suspended" -> "Asleep"

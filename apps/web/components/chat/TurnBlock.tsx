@@ -155,4 +155,27 @@ export function TurnBlock({ turn, messages, showThinking, who }: { turn: Turn; m
   );
 }
 
+/**
+ * The working row without a turn: the worker is running but this timeline holds no open turn (it
+ * started before the replay window, or turn_start was missed). Spinner and the worker's own
+ * activity line; the real turn replaces it as soon as its events arrive.
+ */
+export function LiveWorkingRow({ activity, label }: { activity: string; label: string }) {
+  const tick = useTicker(true, 120);
+  const [since] = useState(() => Date.now() / 1000);
+  const elapsed = Math.max(0, Date.now() / 1000 - since);
+  return (
+    <div className="turn" data-live-row>
+      <div className="activity">
+        <div className="activity__row" role="status" aria-label={`Working${activity ? `: ${activity}` : ""}`}>
+          <span className="spin" aria-hidden>{FRAMES[tick % FRAMES.length]}</span>
+          <span className="working">{gerundAt(elapsed)}…</span>
+          {label ? <span className="working__time">({label})</span> : null}
+        </div>
+        {activity ? <p className="activity__now">{activity}</p> : null}
+      </div>
+    </div>
+  );
+}
+
 export const clock = (ts: number) => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });

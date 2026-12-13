@@ -9,11 +9,12 @@ import { Composer } from "@/components/chat/Composer";
 import { ImageStrip } from "@/components/chat/Images";
 import { Markdown } from "@/components/chat/Markdown";
 import { QuestionCard } from "@/components/chat/QuestionCard";
-import { clock, TurnBlock } from "@/components/chat/TurnBlock";
+import { clock, LiveWorkingRow, TurnBlock } from "@/components/chat/TurnBlock";
 import { useAetheris, type ThreadInfo } from "@/components/chat/useAetheris";
 import { ArchiveIcon, BackIcon, GearIcon, InterruptIcon, PauseIcon, PlayIcon, SpeakerIcon, StopIcon } from "@/components/icons";
 import { Mark } from "@/components/Mark";
 import type { AeEvent, Item, ThreadState } from "@/lib/timeline";
+import { backgroundFooter, badgeState, needsLiveRow, plainActivity, rowLine } from "@/lib/worker-status";
 
 const ago = (ts: number) => {
   const s = Math.max(0, Date.now() / 1000 - ts);
@@ -27,9 +28,12 @@ const ago = (ts: number) => {
 export const plain = (md: string) => md.replace(/```[\s\S]*?```/g, " ").replace(/[*_`#>|]+/g, "").replace(/^\s*[-+]\s+/gm, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
 
 function threadState(t: ThreadInfo): string {
-  if (t.paused) return "paused";
-  return t.worker?.state ?? (t.kind === "main" ? "" : "none");
+  if (t.kind === "main") return "";
+  return badgeState(t) ?? "none";
 }
+
+/** The state word on a badge: "background" reads "waiting" (it waits on background work). */
+const stateWord = (st: string) => (st === "background" ? "waiting" : st);
 
 function Rail({ threads, current, connected }: { threads: ThreadInfo[] | null; current: string | null; connected: boolean }) {
   return (
@@ -43,16 +47,21 @@ function Rail({ threads, current, connected }: { threads: ThreadInfo[] | null; c
         {threads == null ? <p className="eyebrow px-4 py-3">Loading…</p> : null}
         {threads?.filter((t) => !t.archived).map((t, i) => {
           const st = threadState(t);
+          const line = st === "running" || st === "background" ? rowLine(t.worker, Date.now() / 1000) : null;
           return (
             <div key={t.id}>
               {i === 1 ? <p className="eyebrow px-4 pt-4 pb-1">Projects</p> : null}
               <Link className="tlink" href={`/chat/${encodeURIComponent(t.id)}`} aria-current={current === t.id ? "page" : undefined}>
                 <span className="tlink__name">{t.kind === "main" ? "Aetheris" : t.title}</span>
                 <span className="tlink__time">{t.last ? ago(t.last.ts) : ""}</span>
-                {t.last?.preview ? <span className="tlink__preview">{plain(t.last.preview)}</span> : null}
+                {line ? (
+                  <span className="tlink__status" data-state={st}>{line}</span>
+                ) : t.last?.preview ? (
+                  <span className="tlink__preview">{plain(t.last.preview)}</span>
+                ) : null}
                 {st || t.pending_questions ? (
                   <span className="tlink__meta">
-                    {st && st !== "none" ? <span className="state" data-state={st}>{st}</span> : null}
+                    {st && st !== "none" ? <span className="state" data-state={st}>{stateWord(st)}</span> : null}
                     {t.pending_questions ? <span className="badge" aria-label={`${t.pending_questions} open questions`}>{t.pending_questions}?</span> : null}
                   </span>
                 ) : null}
@@ -145,7 +154,7 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
   // Stay pinned to the bottom while new content arrives, unless the owner scrolled up.
   // Only new content scrolls (not opening a turn's timeline).
   const last = state?.items.at(-1);
-  const signature = `${state?.items.length ?? 0}:${last?.key ?? ""}:${last?.type === "turn" ? `${last.turn.steps.length}:${last.turn.liveText.length}:${last.turn.liveThinking.length}:${last.messages.length}:${!!last.turn.end}` : ""}`;
+  const signature = `${state?.items.length ?? 0}:${last?.key ?? ""}:${last?.type === "turn" ? `${last.turn.steps.length}:${last.turn.liveText.length}:${last.turn.liveThinking.length}:${last.messages.length}:${!!last.turn.end}` : ""}:${info?.worker?.state ?? ""}`;
   const lastSig = useRef("");
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -181,7 +190,12 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
     });
   }, [settings?.voiceReplies, app, id]);
 
-  const running = !!state && Object.values(state.turns).some((t) => !t.end) ;
+  const running = !!state && Object.values(state.turns).some((t) => !t.end);
+  const badge = info ? threadState(info) : "";
+  // The header says running but no turn is open here (it began before this page loaded, or its
+  // turn_start was missed): show the working row anyway, until real turn events replace it.
+  const liveRow = project && !!state && needsLiveRow(info?.worker, running);
+  const footer = project && !!state && badge === "background" ? backgroundFooter(info?.worker, Date.now() / 1000) : null;
   const ctl = async (action: "interrupt" | "stop" | "pause" | "resume" | "archive" | "unarchive") => {
     if (action === "stop" && !confirm("Stop this worker? Its session is kept; a new message resumes it.")) return;
     if (action === "archive" && !confirm("Archive this project? It leaves the list (find it under Archived) and Aetheris treats it as done. You can restore it.")) return;
@@ -199,8 +213,10 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
         <div className="min-w-0">
           <p className="bar__title">{info ? (info.kind === "main" ? "Aetheris" : info.title) : "…"}</p>
           <p className="bar__sub">
-            {info?.archived ? "Archived · " : ""}
-            {info?.kind === "main" ? "Your main conversation" : info?.worker ? `${info.worker.kind} ${info.worker.id} · ${info.paused ? "paused" : info.worker.state}${info.cwd ? ` · ${info.cwd}` : ""}` : info?.cwd ?? ""}
+            {project && badge && badge !== "none" ? <span className="state" data-state={badge}>{stateWord(badge)}</span> : null}
+            <span>
+              {info?.kind === "main" ? "Your main conversation" : info?.worker ? `${info.worker.kind} ${info.worker.id}${info.cwd ? ` · ${info.cwd}` : ""}` : info?.cwd ?? ""}
+            </span>
           </p>
         </div>
         <div className="bar__actions">
@@ -230,7 +246,7 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
         <div className="convo">
           {state?.more && items.length ? <p className="notice">Scroll up for older messages</p> : null}
           {!state ? <p className="notice">Loading…</p> : null}
-          {state && !items.length ? (
+          {state && !items.length && !liveRow ? (
             <div className="empty">
               <p className="eyebrow">{project ? "Project thread" : "Main conversation"}</p>
               <p className="text-paper">
@@ -243,6 +259,8 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
           {items.map((it) => (
             <ItemView key={it.key} item={it} showThinking={!!settings?.showThinking} who={who} onAnswer={app.answer} />
           ))}
+          {liveRow ? <LiveWorkingRow activity={plainActivity(info?.worker?.activity)} label={who} /> : null}
+          {footer ? <p className="bg-footer" role="status"><span className="bg-footer__dot" aria-hidden />{footer}</p> : null}
         </div>
       </div>
       <Composer

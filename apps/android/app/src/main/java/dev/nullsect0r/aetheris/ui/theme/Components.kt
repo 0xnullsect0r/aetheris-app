@@ -172,13 +172,13 @@ fun Hairline(modifier: Modifier = Modifier, color: Color = Ae.c.line) {
 
 /** A status word in a 1 px box. [dot]: a leading state dot; [pulse] animates it (running). */
 @Composable
-fun Chip(text: String, modifier: Modifier = Modifier, color: Color = Ae.c.paper, dot: Color? = null, pulse: Boolean = false) {
+fun Chip(text: String, modifier: Modifier = Modifier, color: Color = Ae.c.paper, dot: Color? = null, pulse: Boolean = false, slow: Boolean = false) {
     Row(
         modifier.border(1.dp, Ae.c.line).padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (dot != null) {
-            PulseDot(dot, pulse)
+            PulseDot(dot, pulse, slow = slow)
             Spacer(Modifier.width(6.dp))
         }
         Text(text.uppercase(), style = AeType.label, color = color)
@@ -186,11 +186,12 @@ fun Chip(text: String, modifier: Modifier = Modifier, color: Color = Ae.c.paper,
 }
 
 @Composable
-fun PulseDot(color: Color, pulse: Boolean, size: Dp = 7.dp) {
+fun PulseDot(color: Color, pulse: Boolean, size: Dp = 7.dp, slow: Boolean = false) {
     val still = reducedMotion() || !pulse
     val alpha = if (still) 1f else {
         val t = rememberInfiniteTransition(label = "dot")
-        t.animateFloat(1f, 0.25f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "a").value
+        // slow: a calm breath (background work), not the running blink.
+        t.animateFloat(1f, if (slow) 0.35f else 0.25f, infiniteRepeatable(tween(if (slow) 1600 else 800), RepeatMode.Reverse), label = "a").value
     }
     Canvas(Modifier.size(size)) { drawRect(color.copy(alpha = alpha)) }
 }

@@ -140,3 +140,42 @@ class WearModelTest {
         assertNull(WearModel.spokenCode("abc"))
     }
 }
+
+class WearWorkerStateTest {
+    private val bg = WorkerInfo("w1", state = "background", activity = "Waiting on cargo test, gh run watch",
+        background = dev.nullsect0r.aetheris.net.BackgroundInfo(2, listOf("cargo test", "gh run watch")))
+
+    @Test fun backgroundCountsAsWorking() {
+        val all = listOf(
+            ThreadInfo("project:a", worker = WorkerInfo("w1", state = "running")),
+            ThreadInfo("project:b", worker = bg),
+            ThreadInfo("project:c", worker = WorkerInfo("w3", state = "idle")),
+            ThreadInfo("project:d", worker = WorkerInfo("w4", state = "unheard-of")),
+        )
+        assertEquals(2, WearModel.counts(all).first)
+        assertEquals("2 agents working", WearModel.summary(all))
+        assertEquals("2 working", WearModel.longText(WearModel.counts(all)))
+    }
+
+    @Test fun statesAndHomeLines() {
+        assertEquals("Waiting", WearModel.state(ThreadInfo("project:b", worker = bg)))
+        assertEquals("Idle", WearModel.state(ThreadInfo("project:d", worker = WorkerInfo(state = "unheard-of"))))
+        assertEquals("In background · cargo test, gh run watch", WearModel.projectStep(ThreadInfo("project:b", worker = bg)))
+        val recent = WorkerInfo(state = "background", activity = "Active 1 min ago")
+        assertEquals("In background · active 1 min ago", WearModel.projectStep(ThreadInfo("project:r", worker = recent)))
+    }
+
+    @Test fun runningWithoutAnOpenTurnStillShowsWorking() {
+        val finished = Timeline.build(listOf(
+            ev(1, "turn_start", """{"actor":"w1"}""", turn = "t1"),
+            ev(2, "turn_end", """{"seconds":3,"status":"done"}""", turn = "t1"),
+        ))
+        val w = WorkerInfo("w1", state = "running", activity = "14 steps this turn, last activity 0 min ago: `Bash` cargo build --release")
+        assertEquals("Combobulating…", WearModel.status(finished, 200.0, w))
+        assertEquals("cargo build --release…", WearModel.runningStep(finished, w))
+        assertNull(WearModel.status(finished, 200.0, null))
+        assertNull(WearModel.status(finished, 200.0, WorkerInfo(state = "idle")))
+        assertEquals("Waiting on background work: cargo test, gh run watch", WearModel.backgroundNote(bg, 200.0))
+        assertNull(WearModel.backgroundNote(w, 200.0))
+    }
+}
