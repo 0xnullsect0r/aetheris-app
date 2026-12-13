@@ -62,6 +62,10 @@ object AppEvents {
     val shared = MutableStateFlow<List<android.net.Uri>?>(null)
     /** Images handed to a thread's composer (thread id → uris), taken by that composer. */
     val compose = MutableStateFlow<Pair<String, List<android.net.Uri>>?>(null)
+    /** "Reply with quote" from a message's menu: thread id → the message's text, taken by that thread's composer. */
+    val quote = MutableStateFlow<Pair<String, String>?>(null)
+    /** The "Jump to thread" quick switcher is open. */
+    val switcher = MutableStateFlow(false)
     /** The full-screen image viewer: a message's images and the one tapped. */
     val viewer = MutableStateFlow<Pair<List<dev.nullsect0r.aetheris.core.Attachment>, Int>?>(null)
 }
@@ -133,6 +137,11 @@ private fun Screens() {
                 AppEvents.openThread.value = id
             }, onDismiss = { AppEvents.shared.value = null })
         }
+        val switching by AppEvents.switcher.collectAsState()
+        if (switching) dev.nullsect0r.aetheris.ui.threads.QuickSwitcher(threads, onPick = { id ->
+            AppEvents.switcher.value = false
+            AppEvents.openThread.value = id
+        }, onDismiss = { AppEvents.switcher.value = false })
         val nav = rememberNavController()
         val open by AppEvents.openThread.collectAsState()
         LaunchedEffect(open) {

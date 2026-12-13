@@ -63,17 +63,33 @@ You need a computer with `adb` (Android platform tools) on the same Wi-Fi as the
 ## Using it
 
 - **Home**: a summary ("2 agents working · 1 question"), open questions first, then Aetheris and
-  your projects with their state. Archived projects are hidden.
+  your projects with their state; a running project shows what it's doing now ("pnpm test…").
+  Archived projects are hidden. **Touch and hold a project** for Pause / Resume / Interrupt (each
+  asks to confirm).
+- **Opens at once, also offline**: the watch keeps the last thread list and each conversation's
+  recent messages. Without a connection they still show, with "Offline · Updated 2 min ago"; they
+  refresh by themselves when the watch is back online.
 - **Talk**: tap the big mic, speak, then **Send** (or turn on *Send dictation immediately* in the
   watch's Settings). Quick replies sit above the mic: a question's options first, then your own
   list (edit it in the watch's Settings).
+- **Reading a conversation**: turn the crown (or swipe) up to the top for older messages; they load
+  as you get there. **↓ Latest** jumps back. **Touch and hold a message** for **Read aloud** (the
+  watch's text-to-speech) or **Reply to this** (your reply quotes its first line). Tap a "Worked
+  2 min · 5 steps" line for the turn's steps, one line each.
+- **Always-on**: with the watch's always-on screen enabled, a conversation stays up when the watch
+  dims: its newest message and "Working · 3 min" or "Question waiting", in grey on black, updated
+  once a minute. Raise or tap to get the full screen back where you were.
 - **Questions**: large option buttons, a voice answer, or **Open on phone** for long ones.
-- **Tile**: swipe to the tiles and add *Aetheris*: running agents, waiting questions and the newest
-  question; tap to open it. **Complication**: add *Aetheris* to a watch face for the number of
-  waiting questions.
-- **Notifications** from the phone (questions, messages, milestones) appear on the watch with
-  **Answer** and **Reply** buttons.
-
+- **Tiles**: swipe to the tiles and add *Aetheris* (running agents, waiting questions and the newest
+  question; tap to open it) and *Ask Aetheris* (one big mic: speak, and it goes to Aetheris).
+  **Complication**: add *Aetheris questions* to a watch face: the number of waiting questions, or
+  on a long slot "1 question · 2 working".
+- **Notifications**: from the phone (questions, messages, milestones) they appear on the watch with
+  **Answer** and **Reply** buttons. When the phone isn't nearby the watch notifies you itself
+  (Settings → **Notifications**, on by default): instantly if a UnifiedPush app such as ntfy is
+  installed on the watch (Settings offers it), otherwise it checks for new questions every 15
+  minutes. You never get the same one twice: while a phone signed in to the same instance is
+  connected, the watch leaves it to the phone.
 ## If something doesn't work
 
 - *"Set up watch" isn't in the phone's Settings*: the phone app is the GitHub build or older than

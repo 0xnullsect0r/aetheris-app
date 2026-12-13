@@ -62,18 +62,19 @@ import dev.nullsect0r.aetheris.ui.theme.IconAction
 import dev.nullsect0r.aetheris.ui.theme.PlexMono
 import kotlinx.coroutines.launch
 
-/** A reply as rich text (core/Markdown.kt → Compose). */
+/** A reply as rich text (core/Markdown.kt → Compose). [highlight]: a search to mark in the text. */
 @Composable
-fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color = Ae.c.bone, style: TextStyle = AeType.body) {
+fun MarkdownText(text: String, modifier: Modifier = Modifier, color: Color = Ae.c.bone, style: TextStyle = AeType.body, highlight: String? = null) {
     val blocks = remember(text) { Markdown.parse(text) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        blocks.forEach { MdBlockView(it, color, style) }
+        blocks.forEach { MdBlockView(it, color, style, highlight) }
     }
 }
 
 @Composable
-private fun MdBlockView(b: MdBlock, color: Color, style: TextStyle) {
+private fun MdBlockView(b: MdBlock, color: Color, style: TextStyle, hl: String?) {
     val c = Ae.c
+    fun inline(text: String, c: AeColors) = inline(text, c, hl)
     when (b) {
         is MdHeading -> Text(
             inline(b.text, c),
@@ -100,12 +101,26 @@ private fun MdBlockView(b: MdBlock, color: Color, style: TextStyle) {
             Text(inline(b.text, c), style = style, color = c.paper)
         }
         MdRule -> Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
-        is MdTable -> Table(b)
+        is MdTable -> Table(b, hl)
     }
 }
 
-/** Inline spans → an AnnotatedString with clickable links. */
-fun inline(text: String, c: AeColors): AnnotatedString = buildAnnotatedString {
+/** [text] with every match of [query] marked (search results, a message opened from search). */
+fun highlighted(text: AnnotatedString, query: String?, c: AeColors): AnnotatedString {
+    if (query.isNullOrBlank()) return text
+    val ranges = dev.nullsect0r.aetheris.core.TextSearch.ranges(text.text, query)
+    if (ranges.isEmpty()) return text
+    return androidx.compose.ui.text.AnnotatedString.Builder(text).apply {
+        ranges.forEach { addStyle(SpanStyle(background = c.accent.copy(alpha = 0.4f), color = c.bone), it.first, it.last + 1) }
+    }.toAnnotatedString()
+}
+
+fun highlighted(text: String, query: String?, c: AeColors) = highlighted(AnnotatedString(text), query, c)
+
+/** Inline spans → an AnnotatedString with clickable links (and [highlight] marked). */
+fun inline(text: String, c: AeColors, highlight: String? = null): AnnotatedString = highlighted(inlineSpans(text, c), highlight, c)
+
+private fun inlineSpans(text: String, c: AeColors): AnnotatedString = buildAnnotatedString {
     for (s in Markdown.inline(text)) {
         val span = SpanStyle(
             fontWeight = if (s.bold) FontWeight.Bold else null,
@@ -147,22 +162,54 @@ fun CodeBlock(code: String, lang: String = "", terminal: Boolean = false, color:
     }
 }
 
+/**
+ * A pipe table: each column as wide as its content needs (within limits), cells of a row the same
+ * height so the grid lines meet, numbers right-aligned, the header on ink3; scrolls sideways when
+ * wider than the screen.
+ */
 @Composable
-private fun Table(t: MdTable) {
+private fun Table(t: MdTable, hl: String?) {
     val c = Ae.c
+    val cols = maxOf(t.header.size, t.rows.maxOfOrNull { it.size } ?: 0)
+    if (cols == 0) return
+    val rows = (listOf(t.header) + t.rows).map { r -> List(cols) { i -> r.getOrNull(i).orEmpty() } }
+    val widths = remember(t) { TableLayout.widths(rows) }
+    val numeric = remember(t) { TableLayout.numeric(t.rows, cols) }
     Box(Modifier.horizontalScroll(rememberScrollState())) {
-        Column(Modifier.border(1.dp, c.line)) {
-            val rows = listOf(t.header) + t.rows
+        Column(Modifier.width(IntrinsicSize.Max).border(1.dp, c.lineStrong)) {
             rows.forEachIndexed { i, row ->
-                Row(Modifier.background(if (i == 0) c.ink3 else c.ink)) {
-                    row.forEach { cell ->
+                Row(Modifier.height(IntrinsicSize.Min).background(if (i == 0) c.ink3 else if (i % 2 == 0) c.ink2 else c.ink)) {
+                    row.forEachIndexed { j, cell ->
+                        if (j > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(c.line))
                         Text(
-                            inline(cell, c), style = if (i == 0) AeType.smallStrong else AeType.small, color = c.bone,
-                            modifier = Modifier.width(150.dp).border(0.5.dp, c.line).padding(horizontal = 10.dp, vertical = 8.dp),
+                            inline(cell, c, hl), style = if (i == 0) AeType.smallStrong else AeType.small, color = c.bone,
+                            textAlign = if (numeric[j] && i > 0) androidx.compose.ui.text.style.TextAlign.End else androidx.compose.ui.text.style.TextAlign.Start,
+                            modifier = Modifier.width(widths[j].dp).fillMaxHeight().padding(horizontal = 10.dp, vertical = 8.dp),
                         )
                     }
                 }
+                if (i < rows.size - 1) Box(Modifier.fillMaxWidth().height(1.dp).background(if (i == 0) c.lineStrong else c.line))
             }
         }
     }
+}
+
+/** Column widths and alignment for [Table] (pure, unit-tested). */
+object TableLayout {
+    /** dp per column: about 7.5 dp a character plus padding, at least 56, at most 260. */
+    fun widths(rows: List<List<String>>): List<Int> {
+        val cols = rows.maxOfOrNull { it.size } ?: 0
+        return List(cols) { j ->
+            val longest = rows.maxOfOrNull { r -> plainLength(r.getOrNull(j).orEmpty()) } ?: 0
+            (longest * 7.5 + 22).toInt().coerceIn(56, 260)
+        }
+    }
+
+    /** Columns whose body cells are all numbers (or empty): right-aligned. */
+    fun numeric(body: List<List<String>>, cols: Int): List<Boolean> = List(cols) { j ->
+        val cells = body.mapNotNull { it.getOrNull(j)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+        cells.isNotEmpty() && cells.all { Regex("^[-+]?[$€£]?[\\d.,]+\\s?(%|ms|s|kb|mb|gb|x)?$", RegexOption.IGNORE_CASE).matches(it) }
+    }
+
+    private fun plainLength(cell: String) = Markdown.inline(cell).sumOf { it.text.length }
 }

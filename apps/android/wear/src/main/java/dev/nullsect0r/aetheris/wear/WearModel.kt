@@ -78,8 +78,8 @@ object WearModel {
     data class Msg(val b: Bubble) : Row { override val key get() = b.key }
     data class Turn(override val key: String, val line: String) : Row
 
-    /** Messages and finished turns, oldest first, the last [n]. */
-    fun rows(items: List<Item>, n: Int = 30): List<Row> = items.mapNotNull { i ->
+    /** Messages and finished turns, oldest first, the last [n] (all loaded ones by default). */
+    fun rows(items: List<Item>, n: Int = Int.MAX_VALUE): List<Row> = items.mapNotNull { i ->
         when (i) {
             is MessageItem -> if (i.role == "system") null else Msg(bubble(i))
             is TurnItem -> if (i.running) null else Turn(i.key, turnLine(i))
@@ -121,6 +121,72 @@ object WearModel {
     /** What the running turn is doing now: its newest tool call's summary ("pnpm test"). */
     fun runningStep(items: List<Item>): String? =
         items.filterIsInstance<TurnItem>().lastOrNull { it.running }?.lastCall()?.let { c -> c.summary.ifBlank { c.name } }
+
+    /** One line of a finished turn's timeline: what kind of step, and what it did (no output). */
+    data class StepLine(val kind: String, val text: String, val failed: Boolean = false, val depth: Int = 0)
+
+    /** A turn as a short list of step summaries: thinking, each tool call (sub-agents' indented). */
+    fun steps(t: TurnItem): List<StepLine> {
+        val out = ArrayList<StepLine>()
+        fun call(c: dev.nullsect0r.aetheris.core.ToolStep, depth: Int) {
+            val kind = when (c.kind) { "bash" -> "Shell"; "agent" -> "Agent"; "mcp" -> "Tool"; else -> c.name.ifBlank { "Tool" } }
+            val text = c.summary.ifBlank { c.command?.lineSequence()?.firstOrNull() ?: c.name }.let { if (it.length > 90) it.take(89).trimEnd() + "…" else it }
+            out += StepLine(kind, text, c.result?.isError == true, depth)
+            c.children.forEach { call(it, depth + 1) }
+        }
+        for (s in t.steps) when (s) {
+            is dev.nullsect0r.aetheris.core.ThinkingStep -> out += StepLine("Thought", if (s.seconds > 0) "for ${TurnSummary.duration(s.seconds)}" else "a moment")
+            is dev.nullsect0r.aetheris.core.ToolStep -> call(s, 0)
+            else -> {}
+        }
+        return out
+    }
+
+    /**
+     * A running worker's current step for the home list, from its activity line
+     * ("9 steps this turn, last activity 0 min ago: `Bash` pnpm test" → "pnpm test…"), or null.
+     */
+    fun projectStep(t: ThreadInfo): String? {
+        val w = t.worker
+        if (w?.state != "running") return null
+        val a = w.activity?.trim().orEmpty()
+        if (a.isEmpty()) return null
+        val tail = a.substringAfterLast(": ", a).trim()
+        val m = Regex("^`([^`]+)`\\s*(.*)$").matchEntire(tail)
+        val what = (if (m != null) m.groupValues[2].ifBlank { m.groupValues[1] } else tail).replace("`", "").lineSequence().firstOrNull().orEmpty().trim()
+        if (what.isEmpty() || Regex("^\\d+ steps?( this turn)?$").matches(what)) return null
+        return (if (what.length > 36) what.take(35).trimEnd() else what) + "…"
+    }
+
+    /** The complication's long text: "1 question · 2 working", or "All quiet". */
+    fun longText(counts: Pair<Int, Int>): String = listOfNotNull(
+        counts.second.takeIf { it > 0 }?.let { "$it ${if (it == 1) "question" else "questions"}" },
+        counts.first.takeIf { it > 0 }?.let { "$it working" },
+    ).joinToString(" · ").ifEmpty { "All quiet" }
+
+    /** The control actions a project offers from the home list (long-press). */
+    fun controls(t: ThreadInfo): List<String> = buildList {
+        if (t.archived) return@buildList
+        if (t.running) add("interrupt")
+        add(if (t.paused) "resume" else "pause")
+    }
+
+    fun controlLabel(action: String) = when (action) {
+        "interrupt" -> "Interrupt"
+        "pause" -> "Pause"
+        "resume" -> "Resume"
+        else -> action.replaceFirstChar { it.uppercase() }
+    }
+
+    /** The confirm dialog: a title that asks ("Pause lapboard?") and what it will do. */
+    fun controlTitle(action: String, title: String) = "${controlLabel(action)} $title?"
+
+    fun controlConfirm(action: String) = when (action) {
+        "interrupt" -> "The current turn ends. The session stays and picks up with your next message."
+        "pause" -> "Aetheris leaves it alone until you resume it."
+        "resume" -> "Aetheris and its worker pick it up again."
+        else -> ""
+    }
 
     /** Unanswered questions in a thread, newest first. */
     fun openQuestions(items: List<Item>): List<QuestionItem> = items.filterIsInstance<QuestionItem>().filter { !it.answered }.reversed()

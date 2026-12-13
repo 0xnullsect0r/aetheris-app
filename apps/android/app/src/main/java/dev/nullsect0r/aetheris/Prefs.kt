@@ -90,6 +90,12 @@ class Prefs(context: Context) {
     fun composeTarget(thread: String): String = p.getString("to:$thread", "worker") ?: "worker"
     fun setComposeTarget(thread: String, to: String) = p.edit().putString("to:$thread", to).apply()
 
+    /** The composer's unsent text per thread (kept across restarts; cleared on send and unpair). */
+    fun draft(thread: String): String = p.getString("draft:$thread", "") ?: ""
+    fun setDraft(thread: String, text: String) {
+        if (text.isBlank()) p.edit().remove("draft:$thread").apply() else p.edit().putString("draft:$thread", text).apply()
+    }
+
     fun unpair() {
         p.edit().clear().apply()
     }

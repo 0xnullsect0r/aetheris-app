@@ -108,6 +108,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:$lifecycle")
     implementation("androidx.lifecycle:lifecycle-process:$lifecycle")
     implementation("androidx.work:work-runtime-ktx:2.10.5")
+    // The home-screen widget (Glance).
+    implementation("androidx.glance:glance-appwidget:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     // Networking: plain OkHttp; the SSE reader is our own (net/Sse.kt) so it can track Last-Event-ID.

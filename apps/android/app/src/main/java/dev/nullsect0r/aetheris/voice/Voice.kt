@@ -78,6 +78,61 @@ object VoicePlayer {
     }
 }
 
+/**
+ * Read aloud (a message's long-press menu): the instance's voice when voice replies are on
+ * (POST /api/a/tts, [VoicePlayer]); otherwise the phone's own text-to-speech.
+ */
+object ReadAloud {
+    val speaking = MutableStateFlow(false)
+    private var tts: android.speech.tts.TextToSpeech? = null
+    private var ready = false
+    private var queued: String? = null
+
+    fun read(ctx: Context, markdown: String) {
+        if (Repo.settings.value.voiceReplies) { stopLocal(); VoicePlayer.speak(ctx, markdown); return }
+        VoicePlayer.stop()
+        val say = VoicePlayer.speakable(markdown)
+        if (say.isEmpty()) return
+        speaking.value = true
+        val t = tts
+        if (t != null && ready) { t.speak(say, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "read"); return }
+        queued = say
+        if (t != null) return
+        tts = android.speech.tts.TextToSpeech(ctx.applicationContext) { status ->
+            val engine = tts ?: return@TextToSpeech
+            if (status != android.speech.tts.TextToSpeech.SUCCESS) {
+                VoicePlayer.error.value = "No text-to-speech on this phone"
+                speaking.value = false; engine.shutdown(); tts = null
+                return@TextToSpeech
+            }
+            ready = true
+            engine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(id: String?) { speaking.value = true }
+                override fun onDone(id: String?) { speaking.value = false }
+                @Deprecated("Deprecated in Java")
+                override fun onError(id: String?) { speaking.value = false }
+            })
+            queued?.let { engine.speak(it, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "read") }
+            queued = null
+        }
+    }
+
+    private fun stopLocal() {
+        queued = null
+        runCatching { tts?.stop() }
+        speaking.value = false
+    }
+
+    fun stop() { stopLocal(); VoicePlayer.stop() }
+
+    fun shutdown() {
+        stop()
+        runCatching { tts?.shutdown() }
+        tts = null
+        ready = false
+    }
+}
+
 /** Dictation into the composer with the phone's speech recogniser (Settings → Dictation). */
 class Dictation(private val ctx: Context, private val onText: (partial: String, final: Boolean) -> Unit, private val onEnd: (error: String?) -> Unit) {
     private var rec: SpeechRecognizer? = null

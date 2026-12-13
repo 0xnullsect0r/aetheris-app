@@ -9,5 +9,7 @@ import android.content.Context
 object WatchSetup {
     const val available = false
     suspend fun watches(ctx: Context): List<String> = emptyList()
+    suspend fun announce(ctx: Context) {}
+    suspend fun withdraw(ctx: Context) {}
     suspend fun setUp(ctx: Context): Result<List<String>> = Result.failure(UnsupportedOperationException("Not in this build"))
 }

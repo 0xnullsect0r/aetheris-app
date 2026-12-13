@@ -131,6 +131,7 @@ object Repo {
         CheckWorker.schedule(app)
         if (foreground.value) startStream()
         scope.launch { refreshThreads(); refreshSettings() }
+        scope.launch { dev.nullsect0r.aetheris.WatchSetup.announce(app) }
     }
 
     /** Setup → Try the demo. */
@@ -161,6 +162,8 @@ object Repo {
         demo.value = false
         CheckWorker.cancel(app)
         prefs.unpair()
+        scope.launch { dev.nullsect0r.aetheris.WatchSetup.withdraw(app) }
+        dev.nullsect0r.aetheris.widget.AetherisWidget.clear(app)
         scope.launch(serial) {
             stores.clear()
             uis.values.forEach { it.value = ThreadUi() }
@@ -197,6 +200,8 @@ object Repo {
             val t = withContext(Dispatchers.IO) { api().threads() }
             _threads.value = t
             listState.value = ListState(loading = false, error = null, loadedOnce = true)
+            // The home-screen widget shows these numbers (and the newest question).
+            dev.nullsect0r.aetheris.widget.AetherisWidget.refresh(app, t)
         } catch (e: Exception) {
             noteError(e)
             listState.value = listState.value.copy(loading = false, error = describe(e))

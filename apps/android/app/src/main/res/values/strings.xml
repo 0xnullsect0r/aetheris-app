@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aetheris — Copyright (C) 2026 Ari Cummings
+     SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3) -->
+<resources>
+    <string name="widget_description">Open questions, the newest one, and the agents working</string>
+</resources>

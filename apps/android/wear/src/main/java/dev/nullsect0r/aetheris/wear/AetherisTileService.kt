@@ -42,10 +42,12 @@ class AetherisTileService : TileService() {
                 WearModel.counts(threads) to WearModel.newestQuestion(byThread)
             }.getOrNull()
         }
+        // Offline: the cached numbers, with their age.
+        val cached = if (repo.paired.value && data == null) WearCache.loadHome() else null
         TileBuilders.Tile.Builder()
             .setResourcesVersion("1")
             .setFreshnessIntervalMillis(15 * 60 * 1000)
-            .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(layout(repo.paired.value, data?.first, data?.second)))
+            .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(layout(repo.paired.value, data?.first ?: cached?.let { WearModel.counts(it.threads) }, data?.second, cached?.let { dev.nullsect0r.aetheris.core.Freshness.label(it.savedAt, System.currentTimeMillis()) })))
             .build()
     }
 
@@ -70,7 +72,7 @@ class AetherisTileService : TileService() {
         .addContent(text(label, 13f, PAPER))
         .build()
 
-    private fun layout(paired: Boolean, counts: Pair<Int, Int>?, question: Pair<String, dev.nullsect0r.aetheris.core.QuestionItem>?): LayoutElementBuilders.LayoutElement {
+    private fun layout(paired: Boolean, counts: Pair<Int, Int>?, question: Pair<String, dev.nullsect0r.aetheris.core.QuestionItem>?, age: String? = null): LayoutElementBuilders.LayoutElement {
         val activity = ActionBuilders.AndroidActivity.Builder().setPackageName(packageName).setClassName(WearActivity::class.java.name)
         if (question != null) {
             activity.addKeyToExtraMapping(WearActivity.EXTRA_THREAD, ActionBuilders.AndroidStringExtra.Builder().setValue(question.first).build())
@@ -93,6 +95,10 @@ class AetherisTileService : TileService() {
                     .addContent(stat(counts.second, if (counts.second == 1) "question" else "questions", if (counts.second > 0) ACCENT else BONE))
                     .build(),
             ).also {
+                if (age != null) {
+                    col.addContent(LayoutElementBuilders.Spacer.Builder().setHeight(dp(6f)).build())
+                    col.addContent(text(age, 12f, LABEL))
+                }
                 if (question != null) {
                     col.addContent(LayoutElementBuilders.Spacer.Builder().setHeight(dp(8f)).build())
                     // A fixed width, so the line wraps inside the round screen.
@@ -107,9 +113,15 @@ class AetherisTileService : TileService() {
                 }
             }
         }
+        val spoken = when {
+            !paired -> "Aetheris: set up from your phone"
+            counts == null -> "Aetheris: no connection"
+            else -> "Aetheris: ${WearModel.longText(counts)}" + (question?.let { ". Newest question: " + WearModel.firstLine(it.second.question, 80) } ?: "")
+        }
         return LayoutElementBuilders.Box.Builder()
             .setWidth(expand()).setHeight(expand())
-            .setModifiers(ModifiersBuilders.Modifiers.Builder().setClickable(open).build())
+            .setModifiers(ModifiersBuilders.Modifiers.Builder().setClickable(open)
+                .setSemantics(ModifiersBuilders.Semantics.Builder().setContentDescription(spoken).build()).build())
             .addContent(col.build())
             .build()
     }

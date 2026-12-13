@@ -22,6 +22,10 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- Read aloud without the instance's voice: the phone's text-to-speech engine -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
 
     <application
@@ -89,6 +93,19 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
+        </receiver>
+
+        <!-- The home-screen widget: open questions and running agents (widget/AetherisWidget.kt) -->
+        <receiver
+            android:name=".widget.AetherisWidgetReceiver"
+            android:exported="false"
+            android:label="Aetheris">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/aetheris_widget_info" />
         </receiver>
 
         <!-- Share an attachment image (Images.share): a cache copy, read-only -->

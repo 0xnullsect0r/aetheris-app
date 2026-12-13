@@ -67,5 +67,9 @@ object AeIcons {
     val Share = icon("share", "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8", "m16 6-4-4-4 4", "M12 2v13")
     val Archive = icon("archive", "M2 3h20v5H2z", "M4 8v13h16V8", "M10 12h4")
     val Restore = icon("restore", "M3 12a9 9 0 1 0 3-6.7L3 8", "M3 3v5h5")
+    val Search = icon("search", circle(11f, 11f, 8f), "m21 21-4.3-4.3")
+    val Quote = icon("quote", "M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z", "M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z")
+    val TextSelect = icon("text-select", "M5 3a2 2 0 0 0-2 2", "M19 3a2 2 0 0 1 2 2", "M21 19a2 2 0 0 1-2 2", "M5 21a2 2 0 0 1-2-2", "M9 3h1", "M9 21h1", "M14 3h1", "M14 21h1", "M3 9v1", "M21 9v1", "M3 14v1", "M21 14v1", "M7 8h10", "M7 12h10", "M7 16h6")
+    val ArrowDown = icon("arrow-down", "M12 5v14", "m19 12-7 7-7-7")
     val Unlink = icon("unlink", "m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71", "m5.17 11.75-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71", "M8 2v3", "M2 8h3", "M16 22v-3", "M22 16h-3")
 }

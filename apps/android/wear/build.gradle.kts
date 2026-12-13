@@ -91,6 +91,17 @@ dependencies {
     implementation("androidx.wear.protolayout:protolayout:1.3.0")
     implementation("androidx.wear.protolayout:protolayout-expression:1.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+    // Always-on (ambient) for the conversation and working screens.
+    implementation("androidx.wear:wear:1.3.0")
+    // Bridged phone notifications: exclude the ones this watch already showed itself (core/Notify.kt).
+    implementation("androidx.wear:wear-phone-interactions:1.1.0")
+    // The watch's own notifications: its own UnifiedPush endpoint, else a 15-minute check.
+    implementation("org.unifiedpush.android:connector:3.3.6")
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
+    // Not used directly: wear-phone-interactions pulls in an old fragment, which the activity-result
+    // API (the Ask tile's dictation) refuses at lint. Pin a current one.
+    implementation("androidx.fragment:fragment:1.8.9")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     testImplementation("junit:junit:4.13.2")

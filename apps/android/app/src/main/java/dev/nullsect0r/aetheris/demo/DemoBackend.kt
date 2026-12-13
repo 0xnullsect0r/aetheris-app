@@ -142,6 +142,10 @@ object DemoBackend : Backend {
         ts += 1800
         past("project:lapboard", "message", msg("user", "Brief: re-sync the vendored brand package and check the share sheet still matches the new tokens.", "aetheris"))
         pastTurn("project:lapboard", "re-sync the vendored brand package", "worker")
+        past("project:lapboard", "message", msg("assistant",
+            "Share sheet against the new tokens:\n\n| Surface | Token | Contrast |\n| --- | --- | ---: |\n" +
+                "| Background | ink | 19.8 |\n| Title | bone | 14.2 |\n| Link | accent-bright | 9.6 |\n| Hairline between rows | line-strong | 3.1 |\n\n" +
+                "All match; nothing to change.", "worker"))
         past("project:lapboard", "worker_state", buildJsonObject { put("worker_id", "w1a2b"); put("project", "lapboard"); put("state", "exited") })
         threads.getValue("project:lapboard").worker = threads.getValue("project:lapboard").worker?.copy(state = "exited")
         past("project:lapboard", "notice", buildJsonObject { put("text", "worker w1a2b exited (0). Send a message to resume it."); put("level", "warn") })

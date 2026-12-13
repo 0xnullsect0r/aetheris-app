@@ -107,9 +107,42 @@ running agents and waiting questions.
   open question's options first (editable on the watch); a full-screen question with "Open on
   phone" (`aetheris://open?thread=…`, which the phone app handles). Tile: counts and the newest
   question (tap opens it), refreshed when the app sees the numbers change and every 15 minutes.
-  Complication: waiting questions (SHORT_TEXT).
+  Complication: waiting questions (SHORT_TEXT) or the summary (LONG_TEXT).
 - Phone notifications carry **Answer** (a question's options as choices) and **Reply** (quick
   replies) actions, so they can be answered from the watch's bridged notifications too.
+- **Offline cache** (`WearCache`): the last thread list and each opened thread's newest 80 events
+  as JSON in no-backup storage (the token stays Keystore-sealed in preferences); shown at once, with
+  "Offline · Updated 2 min ago" (`core/Freshness.kt`) until the network answers. Cleared on unpair.
+- **Conversation**: the crown (or a swipe) at the top loads older pages; "↓ Latest"; long-press a
+  message → Read aloud (`WearSpeech`, the watch's TTS) or Reply to this (`core/Quotes.kt`: quotes
+  its first line); tap a finished turn → its steps (`WearModel.steps`, summaries only). Projects on
+  home show the running step from `worker.activity`; long-press → Pause / Resume / Interrupt with an
+  `AlertDialog` confirm. Ambient (`Ambient.kt`, `AmbientLifecycleObserver`): a black, text-only,
+  once-a-minute layer over the app, which stays composed underneath.
+- **The watch's own notifications** (`Notifications.kt`, Settings → Notifications, default on): its
+  own UnifiedPush endpoint when a distributor is installed on the watch (`PUT /api/device/push` with
+  the watch's token), else `WatchCheckWorker` every 15 minutes (network, battery not low; new
+  questions only). Never twice: one key per thing (`core/Notify.kt`: `q:<qid>`, `ev:<event id>`);
+  the phone puts it in each notification's Wear bridge tag and dismissal id; the watch excludes the
+  bridge tags of what it showed itself (`BridgingManager`), and stays quiet while a phone that
+  announced the same instance (Data Layer item `/aetheris/phone`, Play builds) is connected.
+  Debug builds: `adb shell am broadcast -n dev.nullsect0r.aetheris/dev.nullsect0r.aetheris.wear.DebugNotifyReceiver --es kind question --es qid q1 --es body …`.
+- **Ask Aetheris tile** (`AskTile.kt`): one mic → `DictationActivity` → the main conversation.
+  Complication: SHORT_TEXT and LONG_TEXT.
+
+## Phone extras
+
+- **Message menu** (long-press): Copy text, Share, Read aloud (`voice/ReadAloud`: the instance's
+  voice when voice replies are on, else the phone's TTS), Reply with quote, Select text. Code
+  blocks keep their copy button.
+- **Search** (top bar): filters the loaded messages (`core/Search.kt`, case- and accent-blind),
+  excerpts with matches marked; tapping one shows it in the thread, still marked. **Jump to thread**
+  (thread list and chat menus): `QuickSwitch.filter`.
+- **Widget** (Glance, `widget/`): open questions, the newest one (tap → its thread) and who's
+  working; small, tall and wide layouts. Settings → Home-screen widget → Add to home screen.
+- Haptic on send, a scroll-to-newest button with the count that arrived meanwhile, drafts per
+  thread kept across restarts (`Prefs.draft`), proper Markdown tables (column widths from content,
+  aligned rows, numbers right-aligned).
 
 ## Images, archive and notifications
 

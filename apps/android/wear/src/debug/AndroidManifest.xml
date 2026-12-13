@@ -7,5 +7,11 @@
         <receiver
             android:name=".DebugPairReceiver"
             android:exported="true" />
+        <!-- Debug builds only: offer a notification through the watch's own path (policy, dedupe):
+             adb shell am broadcast -n dev.nullsect0r.aetheris/dev.nullsect0r.aetheris.wear.DebugNotifyReceiver \
+               -\-es kind question -\-es thread project:lapboard -\-es title "Question · lapboard" -\-es body "Ship it?" -\-es qid q1 -\-el event 1 -->
+        <receiver
+            android:name=".DebugNotifyReceiver"
+            android:exported="true" />
     </application>
 </manifest>

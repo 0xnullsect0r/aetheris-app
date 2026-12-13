@@ -100,6 +100,7 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
                 Text(Repo.prefs.instanceName, style = AeType.name, color = Ae.c.bone, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 ConnLine(conn)
             }
+            IconAction(AeIcons.Search, "Jump to thread", { dev.nullsect0r.aetheris.ui.AppEvents.switcher.value = true })
             IconAction(AeIcons.Settings, "Settings", onSettings)
         }
         Hairline(color = Ae.c.lineStrong)

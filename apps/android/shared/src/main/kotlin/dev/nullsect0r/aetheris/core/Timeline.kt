@@ -238,6 +238,9 @@ class ThreadStore(val threadId: String) {
 
     fun pendingCount() = pending.size
 
+    /** The newest [n] persisted events, oldest first (what an offline cache keeps). */
+    fun recent(n: Int): List<Event> = events.values.toList().takeLast(n)
+
     /** Persisted events retire live text and pending sends. */
     private fun settle(e: Event) {
         val t = e.turn

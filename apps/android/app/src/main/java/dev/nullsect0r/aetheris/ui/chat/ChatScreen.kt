@@ -11,6 +11,21 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import dev.nullsect0r.aetheris.core.Quotes
+import dev.nullsect0r.aetheris.core.TextSearch
+import dev.nullsect0r.aetheris.core.ThreadSearch
+import dev.nullsect0r.aetheris.voice.ReadAloud
 import androidx.compose.runtime.mutableStateListOf
 import dev.nullsect0r.aetheris.core.Attachment
 import dev.nullsect0r.aetheris.core.Uploads
@@ -41,6 +56,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -157,6 +173,14 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
     val all = remember(ui) { rows(ui) }
     val reversed = remember(all) { all.asReversed() }
     val playing by VoicePlayer.playing.collectAsState()
+    val reading by ReadAloud.speaking.collectAsState()
+    // Search within the thread: the bar replaces the title; results list the loaded messages that
+    // match. Opening one keeps its matches marked in the thread ([highlight]) until a new search.
+    var searching by rememberSaveable(threadId) { mutableStateOf(false) }
+    var query by rememberSaveable(threadId) { mutableStateOf("") }
+    var highlight by rememberSaveable(threadId) { mutableStateOf<String?>(null) }
+    var unread by remember(threadId) { mutableIntStateOf(0) }
+    val atBottom by remember { derivedStateOf { list.firstVisibleItemIndex <= 1 } }
 
     // Stick to the newest: a lazy list keeps its first visible item in place, so rows added at
     // the bottom (index 0 of the reversed list) would land off screen. When the owner was at the
@@ -168,6 +192,12 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
         seen[0] = newestKey
         if (follow && newestKey != null) LaunchedEffect(newestKey) { list.scrollToItem(0) }
     }
+    // Reading further up while something new arrives: count it on the scroll-to-bottom button.
+    LaunchedEffect(newestKey) {
+        val r = reversed.firstOrNull() as? Row_.Of ?: return@LaunchedEffect
+        if (list.firstVisibleItemIndex > 1 && r.item is MessageItem && !(r.item as MessageItem).mine) unread++
+    }
+    LaunchedEffect(atBottom) { if (atBottom) unread = 0 }
 
     // Older history when the top comes into view.
     LaunchedEffect(list, ui.more) {
@@ -185,11 +215,15 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
         Repo.visibleThread.value = threadId
         onDispose {
             VoicePlayer.stop()
+            ReadAloud.stop()
             if (Repo.visibleThread.value == threadId) Repo.visibleThread.value = null
         }
     }
     val voiceError by VoicePlayer.error.collectAsState()
     LaunchedEffect(voiceError) { voiceError?.let { snack.showSnackbar("Voice reply: $it"); VoicePlayer.error.value = null } }
+
+    // Back closes the search first.
+    androidx.activity.compose.BackHandler(enabled = searching) { searching = false; query = "" }
 
     fun control(action: String) {
         scope.launch {
@@ -212,10 +246,17 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-            TopBar(title, isMain, info, playing, onBack, ::control, { confirmStop = true }, { confirmArchive = true })
+            if (searching) SearchBar(query, { query = it }, onClose = { searching = false; query = ""; highlight = null })
+            else TopBar(title, isMain, info, playing || reading, onBack, ::control, { confirmStop = true }, { confirmArchive = true }, onSearch = { searching = true; highlight = null })
             Hairline(color = Ae.c.lineStrong)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
+                    searching -> SearchResults(ui, query, isMain) { key ->
+                        val at = reversed.indexOfFirst { it.key == key }
+                        highlight = query.takeIf { it.isNotBlank() }
+                        searching = false
+                        if (at >= 0) scope.launch { list.scrollToItem(at) }
+                    }
                     !ui.loaded && ui.loading && all.isEmpty() -> Centered { TurnSpinner(size = 20.dp) }
                     !ui.loaded && ui.error != null && all.isEmpty() -> Centered {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
@@ -233,7 +274,7 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
                         items(reversed, key = { it.key }, contentType = { r -> if (r is Row_.Of) r.item::class.simpleName else "live" }) { r ->
                             when (r) {
                                 is Row_.Streaming -> StreamingReply(r.text)
-                                is Row_.Of -> ItemView(r.item, ui, isMain, settings.showThinking, threadId)
+                                is Row_.Of -> ItemView(r.item, ui, isMain, settings.showThinking, threadId, highlight)
                             }
                         }
                         item("top") {
@@ -245,6 +286,10 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
                             }
                         }
                     }
+                }
+                // Back to the newest, with how many new messages arrived while reading above.
+                if (!searching && !atBottom && all.isNotEmpty()) ScrollDownButton(unread, Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+                    scope.launch { list.animateScrollToItem(0) }
                 }
             }
             // Jump to the newest when sending.
@@ -289,6 +334,7 @@ private fun TopBar(
     control: (String) -> Unit,
     askStop: () -> Unit,
     askArchive: () -> Unit,
+    onSearch: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -307,12 +353,22 @@ private fun TopBar(
                 }
             } else Text("Main conversation", style = AeType.monoSmall, color = Ae.c.label)
         }
-        if (playing) IconAction(AeIcons.VolumeOff, "Stop the voice reply", { VoicePlayer.stop() }, tint = Ae.c.accentBright)
+        if (playing) IconAction(AeIcons.VolumeOff, "Stop reading aloud", { ReadAloud.stop() }, tint = Ae.c.accentBright)
+        IconAction(AeIcons.Search, "Search this conversation", onSearch, tint = Ae.c.paper)
+        if (isMain) {
+            Box {
+                IconAction(AeIcons.More, "More", { menu = true })
+                DropdownMenu(menu, { menu = false }, shape = Square, containerColor = Ae.c.ink2, modifier = Modifier.border(1.dp, Ae.c.lineStrong)) {
+                    MenuItem("Jump to thread…", AeIcons.Search) { menu = false; AppEvents.switcher.value = true }
+                }
+            }
+        }
         if (!isMain) {
             if (info?.running == true) IconAction(AeIcons.Interrupt, "Interrupt the current turn", { control("interrupt") }, tint = Ae.c.accentBright)
             Box {
                 IconAction(AeIcons.More, "Worker controls", { menu = true })
                 DropdownMenu(menu, { menu = false }, shape = Square, containerColor = Ae.c.ink2, modifier = Modifier.border(1.dp, Ae.c.lineStrong)) {
+                    MenuItem("Jump to thread…", AeIcons.Search) { menu = false; AppEvents.switcher.value = true }
                     if (info?.running == true) MenuItem("Interrupt turn", AeIcons.Interrupt) { menu = false; control("interrupt") }
                     if (info?.paused == true) MenuItem("Resume project", AeIcons.Play) { menu = false; control("resume") }
                     else MenuItem("Pause project", AeIcons.Pause) { menu = false; control("pause") }
@@ -335,13 +391,13 @@ private fun MenuItem(text: String, icon: androidx.compose.ui.graphics.vector.Ima
 }
 
 @Composable
-private fun ItemView(item: Item, ui: ThreadUi, isMain: Boolean, showThinking: Boolean, threadId: String) {
+private fun ItemView(item: Item, ui: ThreadUi, isMain: Boolean, showThinking: Boolean, threadId: String, highlight: String?) {
     when (item) {
         is MessageItem -> when {
             // What Aetheris writes to a worker (a brief, a follow-up) is user/aetheris: not the owner.
-            item.role == "user" && item.source == "aetheris" -> AetherisToWorker(item)
-            item.role == "user" -> OwnerBubble(item, threadId)
-            item.role == "assistant" -> AssistantMessage(item, isMain)
+            item.role == "user" && item.source == "aetheris" -> AetherisToWorker(item, threadId, highlight)
+            item.role == "user" -> OwnerBubble(item, threadId, highlight)
+            item.role == "assistant" -> AssistantMessage(item, isMain, threadId, highlight)
             item.source == "events" -> EventsInput(item)
             else -> SystemLine(item.text, "info")
         }
@@ -351,28 +407,29 @@ private fun ItemView(item: Item, ui: ThreadUi, isMain: Boolean, showThinking: Bo
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun OwnerBubble(m: MessageItem, threadId: String) {
-    val clip = LocalClipboard.current
-    val clipScope = androidx.compose.runtime.rememberCoroutineScope()
-    val ctx = LocalContext.current
+private fun OwnerBubble(m: MessageItem, threadId: String, highlight: String?) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(max = maxWidth * 0.86f)) {
             if (m.attachments.isNotEmpty()) {
                 AttachmentImages(m.attachments, Modifier.padding(bottom = if (m.text.isBlank()) 0.dp else 6.dp).alpha(if (m.pending && !m.failed) 0.7f else 1f), alignEnd = true)
             }
-            if (m.text.isNotBlank()) Box(
-                Modifier
-                    .border(1.dp, if (m.failed) Ae.c.danger else Ae.c.lineStrong)
-                    .background(Ae.c.ink3)
-                    .combinedClickable(onClick = {}, onLongClickLabel = "Copy", onLongClick = {
-                        clipScope.launch { clip.setClipEntry(ClipEntry(ClipData.newPlainText("text", m.text))) }; Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show()
-                    })
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                    .alpha(if (m.pending && !m.failed) 0.7f else 1f),
+            if (m.text.isNotBlank()) MessageActions(m.text, threadId, Modifier
+                .border(1.dp, if (m.failed) Ae.c.danger else Ae.c.lineStrong)
+                .background(Ae.c.ink3)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .alpha(if (m.pending && !m.failed) 0.7f else 1f),
             ) {
-                Text(m.text, style = AeType.body, color = Ae.c.bone)
+                // A reply that quotes a message: the quote quiet, behind a bar, then the reply.
+                val (quote, rest) = remember(m.text) { Quotes.split(m.text) }
+                Column {
+                    if (quote != null) Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min).padding(bottom = if (rest.isEmpty()) 0.dp else 8.dp)) {
+                        Box(Modifier.width(2.dp).fillMaxHeight().background(Ae.c.lineStrong))
+                        Spacer(Modifier.width(10.dp))
+                        Text(highlighted(quote, highlight, Ae.c), style = AeType.small, color = Ae.c.paper, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (rest.isNotEmpty()) Text(highlighted(rest, highlight, Ae.c), style = AeType.body, color = Ae.c.bone)
+                }
             }
             val meta = when {
                 m.failed -> null
@@ -396,13 +453,13 @@ private fun OwnerBubble(m: MessageItem, threadId: String) {
 }
 
 @Composable
-private fun AssistantMessage(m: MessageItem, isMain: Boolean) {
+private fun AssistantMessage(m: MessageItem, isMain: Boolean, threadId: String, highlight: String?) {
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         if (!isMain || m.source == "worker") {
             val who = if (m.source == "worker") "WORKER" else "AETHERIS"
             Text(who, style = AeType.labelBold, color = Ae.c.label, modifier = Modifier.padding(bottom = 6.dp))
         }
-        if (m.text.isNotBlank()) SelectionContainer { MarkdownText(m.text) }
+        if (m.text.isNotBlank()) MessageActions(m.text, threadId, Modifier.fillMaxWidth()) { MarkdownText(m.text, highlight = highlight) }
         AttachmentImages(m.attachments, Modifier.padding(top = if (m.text.isBlank()) 0.dp else 10.dp))
         Text(Format.clock(m.ts), style = AeType.monoSmall, color = Ae.c.label, modifier = Modifier.padding(top = 6.dp))
     }
@@ -518,13 +575,36 @@ private fun Composer(threadId: String, isMain: Boolean, dictationOn: Boolean, on
     LaunchedEffect(threadId) {
         AppEvents.compose.collect { c -> if (c != null && c.first == threadId) { AppEvents.compose.value = null; add(c.second) } }
     }
-    var text by rememberSaveable(threadId) { mutableStateOf("") }
+    // The unsent text survives leaving the thread and restarting the app (Prefs drafts).
+    var field by rememberSaveable(threadId, stateSaver = TextFieldValue.Saver) {
+        val d = Repo.prefs.draft(threadId)
+        mutableStateOf(TextFieldValue(d, TextRange(d.length)))
+    }
+    val text = field.text
+    fun setText(t: String) { field = TextFieldValue(t, TextRange(t.length)) }
+    LaunchedEffect(threadId, field.text) { kotlinx.coroutines.delay(400); Repo.prefs.setDraft(threadId, field.text) }
+    val latest by rememberUpdatedState(field.text)
+    DisposableEffect(threadId) { onDispose { Repo.prefs.setDraft(threadId, latest) } }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    // "Reply with quote" from a message's menu: the quote goes first, the cursor after it.
+    LaunchedEffect(threadId) {
+        AppEvents.quote.collect { q ->
+            if (q != null && q.first == threadId) {
+                AppEvents.quote.value = null
+                setText(Quotes.prefix(q.second) + field.text.trimStart())
+                runCatching { focus.requestFocus() }
+                keyboard?.show()
+            }
+        }
+    }
+    val view = LocalView.current
     var to by rememberSaveable(threadId) { mutableStateOf(Repo.prefs.composeTarget(threadId)) }
     var listening by remember { mutableStateOf(false) }
     var base by remember { mutableStateOf("") }
     var dictError by remember { mutableStateOf<String?>(null) }
     val dictation = remember {
-        Dictation(ctx, onText = { t, _ -> text = (base + " " + t).trim() }, onEnd = { err -> listening = false; dictError = err })
+        Dictation(ctx, onText = { t, _ -> setText((base + " " + t).trim()) }, onEnd = { err -> listening = false; dictError = err })
     }
     DisposableEffect(Unit) { onDispose { dictation.stop() } }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -538,13 +618,16 @@ private fun Composer(threadId: String, isMain: Boolean, dictationOn: Boolean, on
         } else askMic.launch(Manifest.permission.RECORD_AUDIO)
     }
     val ready by remember { derivedStateOf { picks.all { it.attachment != null } } }
-    val canSend by remember { derivedStateOf { (text.isNotBlank() || picks.isNotEmpty()) && ready } }
+    val canSend by remember { derivedStateOf { (field.text.isNotBlank() || picks.isNotEmpty()) && ready } }
     fun send() {
         val t = text.trim()
         if (!canSend) return
         if (listening) { dictation.stop(); listening = false }
         onSend(t, if (isMain) null else to, picks.mapNotNull { it.attachment })
-        text = ""
+        // A short confirming buzz, as on the watch.
+        view.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM else android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+        setText("")
+        Repo.prefs.setDraft(threadId, "")
         picks.clear()
     }
 
@@ -587,8 +670,8 @@ private fun Composer(threadId: String, isMain: Boolean, dictationOn: Boolean, on
                     else -> "Message the worker"
                 }
                 BasicTextField(
-                    text, { text = it },
-                    Modifier.fillMaxWidth().semantics { contentDescription = placeholder },
+                    field, { field = it },
+                    Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = placeholder },
                     textStyle = AeType.body.copy(color = Ae.c.bone),
                     cursorBrush = SolidColor(Ae.c.accentBright),
                     maxLines = 7,
@@ -631,7 +714,7 @@ private fun Segment(text: String, on: Boolean, onClick: () -> Unit) {
 
 /** user/aetheris in a project thread: Aetheris briefing or following up with the worker. */
 @Composable
-private fun AetherisToWorker(m: MessageItem) {
+private fun AetherisToWorker(m: MessageItem, threadId: String, highlight: String?) {
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
             Mark(14.dp)
@@ -644,7 +727,7 @@ private fun AetherisToWorker(m: MessageItem) {
             Box(Modifier.width(2.dp).fillMaxHeight().background(Ae.c.lineStrong))
             Spacer(Modifier.width(12.dp))
             Column {
-                if (m.text.isNotBlank()) SelectionContainer { MarkdownText(m.text, color = Ae.c.paper, style = AeType.small) }
+                if (m.text.isNotBlank()) MessageActions(m.text, threadId, Modifier.fillMaxWidth()) { MarkdownText(m.text, color = Ae.c.paper, style = AeType.small, highlight = highlight) }
                 AttachmentImages(m.attachments, Modifier.padding(top = 8.dp), small = true)
             }
         }
@@ -705,6 +788,132 @@ private fun PickThumb(p: Pick, onRemove: () -> Unit, onRetry: () -> Unit) {
             Box(Modifier.size(24.dp).background(Ae.c.ink3).border(1.dp, Ae.c.lineStrong), contentAlignment = Alignment.Center) {
                 Icon(AeIcons.Close, null, Modifier.size(14.dp), tint = Ae.c.bone)
             }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ a message's long-press menu
+
+/**
+ * Long-press a message: Copy text, Share, Read aloud (the instance's voice when voice replies are
+ * on, else the phone's), Reply with quote (its first line, into the composer), Select text (turns
+ * on selection for this message; a tap turns it off). Code blocks keep their own copy button.
+ */
+@Composable
+private fun MessageActions(text: String, threadId: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val ctx = LocalContext.current
+    val clip = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    var menu by remember { mutableStateOf(false) }
+    var selecting by remember(text) { mutableStateOf(false) }
+    Box(
+        modifier.combinedClickable(
+            interactionSource = remember { MutableInteractionSource() }, indication = null,
+            onClickLabel = if (selecting) "Stop selecting" else null,
+            onClick = { if (selecting) selecting = false },
+            onLongClickLabel = "Message actions",
+            onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); menu = true },
+        ),
+    ) {
+        if (selecting) SelectionContainer { content() } else content()
+        DropdownMenu(menu, { menu = false }, shape = Square, containerColor = Ae.c.ink2, modifier = Modifier.border(1.dp, Ae.c.lineStrong)) {
+            MenuItem("Copy text", AeIcons.Copy) {
+                menu = false
+                scope.launch { clip.setClipEntry(ClipEntry(ClipData.newPlainText("text", text))) }
+                Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show()
+            }
+            MenuItem("Share", AeIcons.Share) {
+                menu = false
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text)
+                ctx.startActivity(android.content.Intent.createChooser(send, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            MenuItem("Read aloud", AeIcons.Volume) { menu = false; ReadAloud.read(ctx, text) }
+            MenuItem("Reply with quote", AeIcons.Quote) { menu = false; AppEvents.quote.value = threadId to text }
+            MenuItem("Select text", AeIcons.TextSelect) { menu = false; selecting = true }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ search within the thread
+
+@Composable
+private fun SearchBar(query: String, onChange: (String) -> Unit, onClose: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconAction(AeIcons.Back, "Close search", onClose)
+        Box(Modifier.weight(1f).padding(horizontal = 4.dp), contentAlignment = Alignment.CenterStart) {
+            BasicTextField(
+                query, onChange,
+                Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Search this conversation" },
+                singleLine = true,
+                textStyle = AeType.body.copy(color = Ae.c.bone),
+                cursorBrush = SolidColor(Ae.c.accentBright),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                decorationBox = { inner -> Box { if (query.isEmpty()) Text("Search this conversation", style = AeType.body, color = Ae.c.label); inner() } },
+            )
+        }
+        if (query.isNotEmpty()) IconAction(AeIcons.Close, "Clear", { onChange("") }, tint = Ae.c.paper)
+    }
+}
+
+/** The loaded messages that match, newest first, each an excerpt with the matches marked; tap opens it in the thread. */
+@Composable
+private fun SearchResults(ui: ThreadUi, query: String, isMain: Boolean, onOpen: (String) -> Unit) {
+    val matches = remember(ui.items, query) { ThreadSearch.filter(ui.items, query).asReversed() }
+    val count = remember(matches, query) { ThreadSearch.count(matches, query) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)) {
+        item("summary") {
+            val line = when {
+                query.isBlank() -> "Type to search the messages loaded in this conversation."
+                matches.isEmpty() -> "Nothing matches \u201c${query.trim()}\u201d in the loaded messages."
+                else -> "$count ${if (count == 1) "match" else "matches"} in ${matches.size} ${if (matches.size == 1) "message" else "messages"}"
+            }
+            Text(line, style = AeType.small, color = Ae.c.label, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        items(matches, key = { it.key }) { m ->
+            val who = when {
+                m.role == "user" && m.source == "aetheris" -> "AETHERIS → WORKER"
+                m.role == "user" -> "YOU"
+                m.source == "worker" -> "WORKER"
+                else -> "AETHERIS"
+            }
+            val snippet = remember(m.text, query) { TextSearch.snippet(TextSearch.plain(m.text), query, 70) }
+            Column(
+                Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Show in the conversation") { onOpen(m.key) }
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(who, style = AeType.labelBold, color = Ae.c.label)
+                    Spacer(Modifier.width(8.dp))
+                    Text(Format.relative(m.ts), style = AeType.monoSmall, color = Ae.c.label)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(highlighted(snippet, query, Ae.c), style = AeType.small, color = Ae.c.paper, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            Hairline()
+        }
+        if (ui.more && query.isNotBlank()) item("older") {
+            Text("Older messages aren't loaded yet: scroll up in the conversation to search further back.", style = AeType.small, color = Ae.c.label, modifier = Modifier.padding(20.dp))
+        }
+    }
+}
+
+/** The round-the-corner "to the newest" button, with a count of messages that arrived meanwhile. */
+@Composable
+private fun ScrollDownButton(unread: Int, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier) {
+        Box(
+            Modifier.size(48.dp).border(1.dp, Ae.c.lineStrong).background(Ae.c.ink3)
+                .clickable(role = Role.Button, onClickLabel = "Scroll to the newest") { onClick() }
+                .semantics { contentDescription = if (unread > 0) "$unread new, scroll to the newest" else "Scroll to the newest" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(AeIcons.ArrowDown, null, Modifier.size(20.dp), tint = Ae.c.bone)
+        }
+        if (unread > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp).background(Ae.c.accent).padding(horizontal = 6.dp, vertical = 1.dp)) {
+            Text(if (unread > 99) "99+" else unread.toString(), style = AeType.labelBold, color = Ae.c.ink)
         }
     }
 }

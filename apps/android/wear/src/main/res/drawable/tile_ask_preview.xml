@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aetheris — Copyright (C) 2026 Ari Cummings
+     SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
+     The Ask Aetheris tile in the tile picker: one blue mic button on black. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval"><solid android:color="#FF000000" /><size android:width="192dp" android:height="192dp" /></shape>
+    </item>
+    <item android:gravity="center" android:width="96dp" android:height="96dp">
+        <shape android:shape="oval"><solid android:color="#FF4AA8F5" /></shape>
+    </item>
+    <item android:gravity="center" android:width="44dp" android:height="44dp" android:drawable="@drawable/ic_tile_mic" />
+</layer-list>

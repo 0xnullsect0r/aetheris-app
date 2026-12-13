@@ -23,6 +23,32 @@ object WatchSetup {
     const val available = true
     private const val PATH_PAIR = "/aetheris/pair"
 
+    /**
+     * Tells the Aetheris watch app which instance this phone is paired with (Data Layer item
+     * `/aetheris/phone` {"url"}): a watch on the same instance then leaves notifications to the
+     * phone's bridged ones while the phone is connected (docs/wear.md). Removed on unpair.
+     */
+    suspend fun announce(ctx: Context) {
+        val prefs = Repo.prefs
+        runCatching {
+            val client = Wearable.getDataClient(ctx)
+            if (!prefs.paired || prefs.demo || prefs.instanceUrl.isEmpty()) { withdraw(ctx); return }
+            val req = com.google.android.gms.wearable.PutDataMapRequest.create(PATH_PHONE).apply {
+                dataMap.putString("url", prefs.instanceUrl)
+            }.asPutDataRequest().setUrgent()
+            client.putDataItem(req).await()
+        }
+    }
+
+    suspend fun withdraw(ctx: Context) {
+        runCatching {
+            val uri = android.net.Uri.Builder().scheme("wear").path(PATH_PHONE).build()
+            Wearable.getDataClient(ctx).deleteDataItems(uri).await()
+        }
+    }
+
+    private const val PATH_PHONE = "/aetheris/phone"
+
     /** Connected watches that can run Aetheris, by display name. */
     suspend fun watches(ctx: Context): List<String> = runCatching {
         Wearable.getNodeClient(ctx).connectedNodes.await().map { it.displayName }

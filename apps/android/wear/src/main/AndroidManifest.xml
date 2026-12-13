@@ -6,11 +6,19 @@
     <uses-feature android:name="android.hardware.type.watch" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The watch's own notifications (Settings → Notifications), asked for on first use -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Always-on: the conversation stays on screen while the watch dims -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Dictation: the system speech input (falls back to Wear's input picker without one) -->
     <queries>
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <!-- Read aloud: the system's text-to-speech engine -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 
@@ -22,6 +30,8 @@
         android:label="Aetheris"
         android:networkSecurityConfig="@xml/network_security"
         android:theme="@android:style/Theme.DeviceDefault">
+
+        <uses-library android:name="com.google.android.wearable" android:required="false" />
 
         <!-- Talks to the instance over the watch's own network; set up once from the phone. -->
         <meta-data
@@ -40,6 +50,27 @@
             </intent-filter>
         </activity>
 
+        <!-- The Ask Aetheris tile's mic: speech straight into the main conversation -->
+        <activity
+            android:name=".DictationActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.DeviceDefault" />
+
+        <!-- The watch's own push endpoint (a UnifiedPush distributor installed on the watch) -->
+        <service
+            android:name=".WearPushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+        <!-- Answer from a question notification shown by the watch itself -->
+        <receiver
+            android:name=".AnswerReceiver"
+            android:exported="false" />
+
         <!-- Settings → Set up watch on the phone sends the instance and a token of its own -->
         <service
             android:name=".PairListenerService"
@@ -50,7 +81,7 @@
             </intent-filter>
         </service>
 
-        <!-- Complication: waiting questions (SHORT_TEXT), tap opens the app -->
+        <!-- Complication: waiting questions (SHORT_TEXT) or "1 question · 2 working" (LONG_TEXT), tap opens the app -->
         <service
             android:name=".QuestionsComplicationService"
             android:exported="true"
@@ -62,7 +93,7 @@
             </intent-filter>
             <meta-data
                 android:name="android.support.wearable.complications.SUPPORTED_TYPES"
-                android:value="SHORT_TEXT" />
+                android:value="SHORT_TEXT,LONG_TEXT" />
             <meta-data
                 android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
                 android:value="900" />
@@ -80,6 +111,20 @@
             <meta-data
                 android:name="androidx.wear.tiles.PREVIEW"
                 android:resource="@drawable/tile_preview" />
+        </service>
+
+        <!-- The "Ask Aetheris" tile: one big mic -->
+        <service
+            android:name=".AskTileService"
+            android:exported="true"
+            android:label="Ask Aetheris"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/tile_ask_preview" />
         </service>
     </application>
 </manifest>

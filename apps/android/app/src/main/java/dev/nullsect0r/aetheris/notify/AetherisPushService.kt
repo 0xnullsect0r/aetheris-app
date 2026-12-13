@@ -28,8 +28,8 @@ class AetherisPushService : PushService() {
         val p = PushRules.parse(message.content) ?: return
         if (PushRules.suppressed(p, repo.foreground.value, repo.visibleThread.value)) return
         Notifier.show(applicationContext, p)
-        // Keep the thread list fresh if the app is around.
-        if (repo.foreground.value) Repo.scope.launch(Dispatchers.IO) { repo.refreshThreads() }
+        // Keep the thread list (and the home-screen widget) fresh.
+        if (repo.foreground.value || p.kind == "question") Repo.scope.launch(Dispatchers.IO) { repo.refreshThreads() }
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {

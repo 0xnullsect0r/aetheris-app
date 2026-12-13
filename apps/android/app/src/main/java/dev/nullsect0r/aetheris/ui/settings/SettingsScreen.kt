@@ -179,6 +179,21 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
 
             Spacer(Modifier.height(32.dp))
+            LabelRule("Home-screen widget")
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Open questions, the newest one (tap to answer) and the agents working. Resize it for more.",
+                style = AeType.small, color = Ae.c.paper,
+            )
+            val widgets = remember { android.appwidget.AppWidgetManager.getInstance(ctx) }
+            if (widgets.isRequestPinAppWidgetSupported) {
+                Spacer(Modifier.height(12.dp))
+                SecondaryButton("Add to home screen", {
+                    widgets.requestPinAppWidget(android.content.ComponentName(ctx, dev.nullsect0r.aetheris.widget.AetherisWidgetReceiver::class.java), null, null)
+                }, Modifier.fillMaxWidth())
+            } else Text("Add it from your home screen's widget list.", style = AeType.small, color = Ae.c.label, modifier = Modifier.padding(top = 4.dp))
+
+            Spacer(Modifier.height(32.dp))
             LabelRule("About")
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

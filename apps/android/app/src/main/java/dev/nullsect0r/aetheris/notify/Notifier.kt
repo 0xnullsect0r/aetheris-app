@@ -16,6 +16,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import dev.nullsect0r.aetheris.MainActivity
 import dev.nullsect0r.aetheris.R
+import dev.nullsect0r.aetheris.core.NotifyKeys
 
 /** The two notification channels and the notifications the background check posts. */
 object Notifier {
@@ -75,6 +76,7 @@ object Notifier {
             .setAutoCancel(true)
             .setContentIntent(open(ctx, thread, id))
             .addAction(NotificationActions.answer(ctx, qid, thread, options, null, id))
+            .extend(wear(NotifyKeys.question(qid)))
             .build()
         runCatching { NotificationManagerCompat.from(ctx).notify(id, n) }
     }
@@ -120,13 +122,21 @@ object Notifier {
             .setContentIntent(open(ctx, p.thread, ("${p.thread}#$id").hashCode()))
             .apply {
                 when {
-                    p.kind == "question" && p.qid != null -> addAction(NotificationActions.answer(ctx, p.qid, p.thread, p.options, "ev", id))
+                    p.kind == "question" && p.qid != null -> addAction(NotificationActions.answer(ctx, p.qid!!, p.thread, p.options, "ev", id))
                     p.kind == "message" -> addAction(NotificationActions.reply(ctx, p.thread, if (p.thread == "main") null else "aetheris", "ev", id))
                 }
             }
+            .extend(wear(p.key))
             .build()
         runCatching { NotificationManagerCompat.from(ctx).notify("ev", id, n) }
     }
+
+    /**
+     * The shared key on the watch side of a notification (core/Notify.kt): its bridge tag lets the
+     * Aetheris watch app leave out ones it already showed itself; its dismissal id clears it on
+     * both when dismissed on either.
+     */
+    private fun wear(key: String) = NotificationCompat.WearableExtender().setBridgeTag(NotifyKeys.bridgeTag(key)).setDismissalId(key)
 
     fun clearAll(ctx: Context) = NotificationManagerCompat.from(ctx).cancelAll()
 

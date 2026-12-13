@@ -12,10 +12,23 @@ class WearApp : Application() {
     override fun onCreate() {
         super.onCreate()
         val repo = WearRepo.init(this)
-        // The stream runs only while the app is on screen; the phone's notifications cover the rest.
+        WearNotify.createChannels(this)
+        // The stream runs only while the app is on screen; the rest of the time the phone's bridged
+        // notifications, or the watch's own (push or the 15-minute check), cover it.
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStart(owner: LifecycleOwner) = repo.startStream()
-            override fun onStop(owner: LifecycleOwner) = repo.stopStream()
+            override fun onStart(owner: LifecycleOwner) {
+                repo.onScreen = true
+                repo.startStream()
+                WearNotify.cancelAll(this@WearApp)
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                repo.onScreen = false
+                repo.stopStream()
+                WearSpeech.shutdown()
+            }
         })
+        WatchChecks.sync(this)
+        WearPush.autoEnable(this)
     }
 }

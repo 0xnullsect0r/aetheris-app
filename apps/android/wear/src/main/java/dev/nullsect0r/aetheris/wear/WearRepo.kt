@@ -11,6 +11,7 @@ import android.util.Base64
 import dev.nullsect0r.aetheris.core.Change
 import dev.nullsect0r.aetheris.core.Event
 import dev.nullsect0r.aetheris.core.Item
+import dev.nullsect0r.aetheris.core.SeenKeys
 import dev.nullsect0r.aetheris.core.ThreadStore
 import dev.nullsect0r.aetheris.net.Api
 import dev.nullsect0r.aetheris.net.StreamSignal
@@ -33,13 +34,23 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** A thread on the watch: its chat items and whether it has loaded. */
-data class WearThread(val items: List<Item> = emptyList(), val loaded: Boolean = false, val error: String? = null)
+/**
+ * A thread on the watch: its chat items, whether it has loaded, and where they came from.
+ * [savedAt] > 0 means the items are the offline cache's (saved then) until the network answers.
+ */
+data class WearThread(
+    val items: List<Item> = emptyList(),
+    val loaded: Boolean = false,
+    val error: String? = null,
+    val more: Boolean = false,
+    val loadingOlder: Boolean = false,
+    val savedAt: Long = 0,
+)
 
 /**
  * The watch's connection to the instance: its own device token (set up from the phone), the
- * thread list, the threads opened (a ThreadStore each, from :shared) and the live stream while
- * the app is on screen.
+ * thread list, the threads opened (a ThreadStore each, from :shared), the live stream while
+ * the app is on screen, and the offline cache ([WearCache]) behind all of it.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 object WearRepo {
@@ -50,8 +61,17 @@ object WearRepo {
     val paired = MutableStateFlow(false)
     val threads = MutableStateFlow<List<ThreadInfo>>(emptyList())
     val error = MutableStateFlow<String?>(null)
+    /** The last thread-list load worked (false: showing the cache, or nothing). */
+    val online = MutableStateFlow(true)
+    /** When the thread list on screen was fetched (ms; 0 = never). */
+    val homeSavedAt = MutableStateFlow(0L)
+    /** The app is on screen (its own notifications stay quiet then). */
+    @Volatile var onScreen = false
     private val stores = HashMap<String, ThreadStore>()
     private val flows = HashMap<String, MutableStateFlow<WearThread>>()
+    /** Threads loaded from the network in this session (the others show their cache first). */
+    private val fresh = HashSet<String>()
+    private val saves = HashMap<String, Job>()
     private val incoming = Channel<Event>(Channel.UNLIMITED)
     private var streamJob: Job? = null
 
@@ -61,7 +81,10 @@ object WearRepo {
         if (::p.isInitialized) return this
         app = ctx.applicationContext
         p = app.getSharedPreferences("aetheris-wear", Context.MODE_PRIVATE)
+        WearCache.init(app)
         paired.value = url.isNotEmpty() && token.isNotEmpty()
+        // Open at once: the last thread list (a few KB) is on screen before the network answers.
+        if (paired.value) WearCache.loadHome()?.let { threads.value = it.threads; homeSavedAt.value = it.savedAt }
         scope.launch(serial) { for (e in incoming) handle(e) }
         return this
     }
@@ -76,6 +99,7 @@ object WearRepo {
         paired.value = true
         error.value = null
         scope.launch { refresh() }
+        WatchChecks.sync(app)
     }
 
     // ---- watch settings (kept on the watch)
@@ -84,6 +108,35 @@ object WearRepo {
     var sendImmediately: Boolean
         get() = p.getBoolean("sendImmediately", false)
         set(v) { p.edit().putBoolean("sendImmediately", v).apply(); settingsVersion.value++ }
+
+    /** Settings → Notifications on the watch (when the phone isn't around): on by default. */
+    var notifyOwn: Boolean
+        get() = p.getBoolean("notifyOwn", true)
+        set(v) { p.edit().putBoolean("notifyOwn", v).apply(); settingsVersion.value++; WatchChecks.sync(app) }
+
+    /** The watch's own UnifiedPush endpoint registered with the instance (empty: none). */
+    var pushEndpoint: String
+        get() = p.getString("pushEndpoint", "") ?: ""
+        set(v) { p.edit().putString("pushEndpoint", v).apply(); settingsVersion.value++ }
+
+    var pushError: String
+        get() = p.getString("pushError", "") ?: ""
+        set(v) { p.edit().putString("pushError", v).apply(); settingsVersion.value++ }
+
+    /** Notification keys already shown or seen on screen (core/Notify.kt), so each shows once. */
+    @Synchronized fun firstTime(key: String): Boolean {
+        val seen = SeenKeys.decode(p.getString("seenKeys", null))
+        val first = seen.first(key)
+        if (first) p.edit().putString("seenKeys", seen.encode()).apply()
+        return first
+    }
+
+    /** Keys this watch notified itself (newest last): their bridged copies from the phone are excluded. */
+    @Synchronized fun shownByWatch(key: String? = null): List<String> {
+        val shown = SeenKeys.decode(p.getString("shownKeys", null), 40)
+        if (key != null && shown.first(key)) p.edit().putString("shownKeys", shown.encode()).apply()
+        return shown.toList()
+    }
 
     /** Settings → Quick replies (empty: the defaults). */
     var quickReplies: List<String>
@@ -132,9 +185,14 @@ object WearRepo {
 
     fun unpair() {
         stopStream()
+        // Stop pushing to this watch (best effort: the device may already be gone).
+        if (pushEndpoint.isNotEmpty()) runCatching { WearPush.disable(app) }
+        WatchChecks.cancel(app)
         p.edit().clear().apply()
-        synchronized(stores) { stores.clear(); flows.clear() }
+        WearCache.clear()
+        synchronized(stores) { stores.clear(); flows.clear(); fresh.clear() }
         threads.value = emptyList()
+        homeSavedAt.value = 0
         paired.value = false
     }
 
@@ -144,14 +202,24 @@ object WearRepo {
         if (!paired.value) return
         try {
             val before = WearModel.counts(threads.value)
-            threads.value = withContext(Dispatchers.IO) { api().threads() }
+            val list = withContext(Dispatchers.IO) { api().threads() }
+            threads.value = list
+            val now = System.currentTimeMillis()
+            homeSavedAt.value = now
+            online.value = true
             error.value = null
+            withContext(Dispatchers.IO) { WearCache.saveHome(list, now) }
             // The tile and the complication show these numbers: ask for a redraw when they change.
-            if (WearModel.counts(threads.value) != before) Surfaces.update(app)
+            if (WearModel.counts(list) != before) Surfaces.update(app)
         } catch (e: Exception) {
+            // online: whether we reached the instance at all (a refusal is an error, not "offline").
+            online.value = !offline(e)
             error.value = describe(e)
         }
     }
+
+    /** A network failure (show the cache calmly) rather than the instance refusing us. */
+    fun offline(e: Throwable?) = e is java.io.IOException && e !is dev.nullsect0r.aetheris.net.ApiError
 
     fun describe(e: Throwable): String = when (e) {
         is dev.nullsect0r.aetheris.net.ApiError -> if (e.unauthorized) "This watch was removed. Set it up again from the phone." else e.message ?: "Error"
@@ -162,26 +230,77 @@ object WearRepo {
 
     // ---- threads
 
+    private fun flow(id: String) = synchronized(stores) { flows.getOrPut(id) { MutableStateFlow(WearThread()) } }
+
     fun thread(id: String): StateFlow<WearThread> {
-        val f = synchronized(stores) { flows.getOrPut(id) { MutableStateFlow(WearThread()) } }
-        scope.launch(serial) { if (stores[id] == null) load(id) }
+        val f = flow(id)
+        scope.launch(serial) {
+            if (stores[id] == null) {
+                // The cache first, so the conversation is there at once; then the network.
+                val cached = withContext(Dispatchers.IO) { WearCache.loadThread(id) }
+                if (cached != null && stores[id] == null) {
+                    val s = ThreadStore(id).also { stores[id] = it }
+                    s.addPage(cached.events, cached.more)
+                    f.value = WearThread(s.timeline, true, null, s.more, savedAt = cached.savedAt)
+                }
+            }
+            if (id !in fresh) load(id)
+        }
         return f
     }
 
-    private fun publish(id: String, err: String? = null) {
+    private fun publish(id: String, err: String? = null, save: Boolean = true) {
         val s = stores[id] ?: return
-        val f = synchronized(stores) { flows.getOrPut(id) { MutableStateFlow(WearThread()) } }
-        f.value = WearThread(s.timeline, true, err)
+        val f = flow(id)
+        f.value = WearThread(s.timeline, true, err, s.more, loadingOlder = false, savedAt = if (id in fresh) 0 else f.value.savedAt)
+        // Open questions seen on screen don't need a notification later.
+        if (onScreen) WearModel.openQuestions(s.timeline).forEach { firstTime(dev.nullsect0r.aetheris.core.NotifyKeys.question(it.qid)) }
+        if (save && id in fresh) scheduleSave(id)
+    }
+
+    /** Writes a thread's newest events to the cache a moment after its last change. */
+    private fun scheduleSave(id: String) {
+        synchronized(saves) {
+            saves[id]?.cancel()
+            saves[id] = scope.launch(Dispatchers.IO) {
+                kotlinx.coroutines.delay(3000)
+                val (events, more) = withContext(serial) { stores[id]?.let { it.recent(WearCache.EVENTS) to it.more } ?: return@withContext null to false }
+                if (events != null) WearCache.saveThread(id, events, more)
+            }
+        }
     }
 
     private suspend fun load(id: String) {
         try {
             val page = withContext(Dispatchers.IO) { api().events(id, limit = 60) }
             val s = stores.getOrPut(id) { ThreadStore(id) }
+            // What the cache held may end before a gap: start over from the newest page (pending sends stay).
+            if (id !in fresh) s.clear()
             s.addPage(page.events, page.more)
+            fresh += id
             publish(id)
         } catch (e: Exception) {
-            synchronized(stores) { flows.getOrPut(id) { MutableStateFlow(WearThread()) } }.value = WearThread(error = describe(e))
+            val f = flow(id)
+            f.value = if (f.value.loaded) f.value.copy(error = describe(e)) else WearThread(error = describe(e))
+        }
+    }
+
+    /** Older history (scrolled to the top, with the crown or a swipe). */
+    fun loadOlder(id: String) {
+        scope.launch(serial) {
+            val s = stores[id] ?: return@launch
+            val f = flow(id)
+            val before = s.oldestId ?: return@launch
+            if (!s.more || f.value.loadingOlder) return@launch
+            f.value = f.value.copy(loadingOlder = true)
+            try {
+                val page = withContext(Dispatchers.IO) { api().events(id, before = before, limit = 40) }
+                s.addPage(page.events, page.more, olderPage = true)
+                if (page.events.isEmpty()) s.more = false
+                publish(id, save = false)
+            } catch (e: Exception) {
+                f.value = f.value.copy(loadingOlder = false, error = describe(e))
+            }
         }
     }
 
@@ -189,18 +308,23 @@ object WearRepo {
         val cid = "c-" + UUID.randomUUID()
         scope.launch(serial) {
             stores.getOrPut(id) { ThreadStore(id) }.addPending(text, cid, System.currentTimeMillis() / 1000.0)
-            publish(id)
+            publish(id, save = false)
             try {
                 withContext(Dispatchers.IO) { api().send(id, text, cid, to) }
             } catch (e: Exception) {
                 stores[id]?.failPending(cid)
-                publish(id, describe(e))
+                publish(id, describe(e), save = false)
             }
         }
     }
 
     suspend fun answer(qid: String, text: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching { api().answer(qid, text); Unit }.also { refresh() }
+    }
+
+    /** POST threads/{id}/control (pause, resume, interrupt) → the backend's words. */
+    suspend fun control(id: String, action: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching { api().control(id, action).text?.takeIf { it.isNotBlank() } ?: "Done" }.also { refresh() }
     }
 
     // ---- live stream while the app is on screen
@@ -210,9 +334,10 @@ object WearRepo {
         streamJob = scope.launch(Dispatchers.IO) {
             refresh()
             val since = threads.value.mapNotNull { it.last?.eventId }.maxOrNull()
-            synchronized(stores) { stores.keys.toList() }.forEach { id -> launch(serial) { load(id) } }
+            // Threads opened while the stream was off may have missed events: reload them.
+            withContext(serial) { fresh.clear(); synchronized(stores) { stores.keys.toList() } }.forEach { id -> launch(serial) { load(id) } }
             api().stream(since, onEvent = { incoming.trySend(it) }, onSignal = { s ->
-                if (s is StreamSignal.Reset) scope.launch(serial) { stores.keys.toList().forEach { load(it) }; refresh() }
+                if (s is StreamSignal.Reset) scope.launch(serial) { fresh.clear(); stores.keys.toList().forEach { load(it) }; refresh() }
             })
         }
     }

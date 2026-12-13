@@ -12,6 +12,7 @@ import dev.nullsect0r.aetheris.notify.CheckWorker
 import dev.nullsect0r.aetheris.notify.LiveService
 import dev.nullsect0r.aetheris.notify.Notifier
 import dev.nullsect0r.aetheris.ui.AppIcons
+import kotlinx.coroutines.launch
 
 class AetherisApp : Application() {
     override fun onCreate() {
@@ -34,9 +35,12 @@ class AetherisApp : Application() {
                 AppIcons.reconcile(this@AetherisApp)
                 // With Keep a live connection on, the service keeps the stream (and notifies).
                 if (!repo.liveNotify) repo.stopStream()
+                dev.nullsect0r.aetheris.voice.ReadAloud.shutdown()
             }
         })
         if (repo.prefs.paired) CheckWorker.schedule(this)
+        // A watch on the same instance stays quiet while this phone's notifications bridge to it.
+        dev.nullsect0r.aetheris.data.Repo.scope.launch { WatchSetup.announce(this@AetherisApp) }
         LiveService.sync(this)
     }
 }

@@ -3,6 +3,7 @@
 
 package dev.nullsect0r.aetheris.wear
 
+import android.Manifest
 import android.app.RemoteInput
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -20,6 +21,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +57,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +77,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -74,6 +88,8 @@ import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material3.AlertDialog
+import androidx.wear.compose.material3.AlertDialogDefaults
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
@@ -94,7 +110,10 @@ import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import androidx.wear.input.RemoteInputIntentHelper
 import androidx.wear.remote.interactions.RemoteActivityHelper
 import dev.nullsect0r.aetheris.core.Attachment
+import dev.nullsect0r.aetheris.core.Freshness
 import dev.nullsect0r.aetheris.core.QuestionItem
+import dev.nullsect0r.aetheris.core.Quotes
+import dev.nullsect0r.aetheris.core.TurnItem
 import dev.nullsect0r.aetheris.net.ThreadInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -132,6 +151,7 @@ class WearActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WearRepo.init(this)
+        Ambient.attach(this)
         handle(intent)
         setContent { WearRoot() }
     }
@@ -141,15 +161,19 @@ class WearActivity : ComponentActivity() {
         handle(intent)
     }
 
-    /** The tile (or the complication) can open a question directly. */
+    /** The tile (or the complication, a notification, the Ask tile's dictation) can open a thread, a question or a draft. */
     private fun handle(i: Intent?) {
         val t = i?.getStringExtra(EXTRA_THREAD) ?: return
+        i.getStringExtra(EXTRA_DRAFT)?.let { WearRepo.draft.value = it; open.value = t to DRAFT; return }
         open.value = t to i.getStringExtra(EXTRA_QID)
     }
 
     companion object {
         const val EXTRA_THREAD = "thread"
         const val EXTRA_QID = "qid"
+        const val EXTRA_DRAFT = "draft"
+        /** In [open]: go to the dictation confirm screen rather than a question. */
+        const val DRAFT = "\u0000draft"
         val open = MutableStateFlow<Pair<String, String?>?>(null)
     }
 }
@@ -175,44 +199,76 @@ private object Routes {
     fun thread(id: String) = "thread/" + Uri.encode(id)
     fun question(t: String, q: String) = "question/" + Uri.encode(t) + "/" + Uri.encode(q)
     fun dictate(t: String) = "dictate/" + Uri.encode(t)
+    fun message(t: String, key: String) = "message/" + Uri.encode(t) + "/" + Uri.encode(key)
+    fun turn(t: String, key: String) = "turn/" + Uri.encode(t) + "/" + Uri.encode(key)
+    fun project(t: String) = "project/" + Uri.encode(t)
 }
 
 @Composable
 private fun WearRoot() {
     val paired by WearRepo.paired.collectAsState()
+    val ambient by Ambient.state.collectAsState()
     WearTheme {
-        AppScaffold(timeText = { TimeText() }) {
-            val nav = rememberSwipeDismissableNavController()
-            LaunchedEffect(paired) {
-                nav.navigate(if (paired) Routes.HOME else Routes.SETUP) { popUpTo(0) { inclusive = true } }
+        val nav = rememberSwipeDismissableNavController()
+        Box(Modifier.fillMaxSize()) {
+            AppScaffold(timeText = { TimeText() }) {
+                LaunchedEffect(paired) {
+                    nav.navigate(if (paired) Routes.HOME else Routes.SETUP) { popUpTo(0) { inclusive = true } }
+                }
+                val open by WearActivity.open.collectAsState()
+                LaunchedEffect(open, paired) {
+                    val o = open ?: return@LaunchedEffect
+                    if (!paired) return@LaunchedEffect
+                    nav.navigate(when (o.second) {
+                        null -> Routes.thread(o.first)
+                        WearActivity.DRAFT -> Routes.dictate(o.first)
+                        else -> Routes.question(o.first, o.second!!)
+                    })
+                    WearActivity.open.value = null
+                }
+                SwipeDismissableNavHost(nav, startDestination = if (paired) Routes.HOME else Routes.SETUP) {
+                    composable(Routes.SETUP) { SetupScreen { nav.navigate(Routes.PAIR) } }
+                    composable(Routes.PAIR) { PairScreen() }
+                    composable(Routes.HOME) {
+                        HomeScreen(
+                            onThread = { nav.navigate(Routes.thread(it)) },
+                            onQuestion = { t, q -> nav.navigate(Routes.question(t, q)) },
+                            onProject = { nav.navigate(Routes.project(it)) },
+                            onSettings = { nav.navigate(Routes.SETTINGS) },
+                        )
+                    }
+                    composable("thread/{id}") { e ->
+                        val id = e.arguments?.getString("id") ?: "main"
+                        ThreadScreen(
+                            id, onQuestion = { q -> nav.navigate(Routes.question(id, q)) }, onDictated = { nav.navigate(Routes.dictate(id)) },
+                            onImage = { nav.navigate("image") }, onMessage = { k -> nav.navigate(Routes.message(id, k)) }, onTurn = { k -> nav.navigate(Routes.turn(id, k)) },
+                        )
+                    }
+                    composable("question/{thread}/{qid}") { e ->
+                        QuestionScreen(e.arguments?.getString("thread") ?: "main", e.arguments?.getString("qid") ?: "", onDone = { nav.popBackStack() })
+                    }
+                    composable("dictate/{thread}") { e -> DictateScreen(e.arguments?.getString("thread") ?: "main", onDone = { nav.popBackStack() }) }
+                    composable("message/{thread}/{key}") { e ->
+                        val t = e.arguments?.getString("thread") ?: "main"
+                        MessageScreen(t, e.arguments?.getString("key") ?: "", onDictated = { nav.popBackStack(); nav.navigate(Routes.dictate(t)) }, onDone = { nav.popBackStack() })
+                    }
+                    composable("turn/{thread}/{key}") { e -> TurnScreen(e.arguments?.getString("thread") ?: "main", e.arguments?.getString("key") ?: "") }
+                    composable("project/{id}") { e ->
+                        val id = e.arguments?.getString("id") ?: ""
+                        ProjectScreen(id, onOpen = { nav.popBackStack(); nav.navigate(Routes.thread(id)) }, onDone = { nav.popBackStack() })
+                    }
+                    composable("image") { ImageScreen() }
+                    composable(Routes.SETTINGS) { SettingsScreen() }
+                }
             }
-            val open by WearActivity.open.collectAsState()
-            LaunchedEffect(open, paired) {
-                val o = open ?: return@LaunchedEffect
-                if (!paired) return@LaunchedEffect
-                nav.navigate(if (o.second != null) Routes.question(o.first, o.second!!) else Routes.thread(o.first))
-                WearActivity.open.value = null
-            }
-            SwipeDismissableNavHost(nav, startDestination = if (paired) Routes.HOME else Routes.SETUP) {
-                composable(Routes.SETUP) { SetupScreen { nav.navigate(Routes.PAIR) } }
-                composable(Routes.PAIR) { PairScreen() }
-                composable(Routes.HOME) {
-                    HomeScreen(
-                        onThread = { nav.navigate(Routes.thread(it)) },
-                        onQuestion = { t, q -> nav.navigate(Routes.question(t, q)) },
-                        onSettings = { nav.navigate(Routes.SETTINGS) },
-                    )
-                }
-                composable("thread/{id}") { e ->
-                    val id = e.arguments?.getString("id") ?: "main"
-                    ThreadScreen(id, onQuestion = { q -> nav.navigate(Routes.question(id, q)) }, onDictated = { nav.navigate(Routes.dictate(id)) }, onImage = { nav.navigate("image") })
-                }
-                composable("question/{thread}/{qid}") { e ->
-                    QuestionScreen(e.arguments?.getString("thread") ?: "main", e.arguments?.getString("qid") ?: "", onDone = { nav.popBackStack() })
-                }
-                composable("dictate/{thread}") { e -> DictateScreen(e.arguments?.getString("thread") ?: "main", onDone = { nav.popBackStack() }) }
-                composable("image") { ImageScreen() }
-                composable(Routes.SETTINGS) { SettingsScreen() }
+            // Always-on: a calm, low-power layer over the app (which stays composed underneath,
+            // so leaving ambient returns to exactly where it was).
+            ambient?.let { mode ->
+                val entry by nav.currentBackStackEntryFlow.collectAsState(null)
+                val route = entry?.destination?.route.orEmpty()
+                val thread = if (route.startsWith("thread/") || route.startsWith("question/") || route.startsWith("dictate/") || route.startsWith("message/") || route.startsWith("turn/"))
+                    entry?.arguments?.getString("id") ?: entry?.arguments?.getString("thread") else null
+                AmbientScreen(mode, if (paired) thread else null, paired)
             }
         }
     }
@@ -370,25 +426,45 @@ private fun stateColor(s: String?): Color = when (s) {
     else -> C.paper
 }
 
+/** The age of cached data under a header, when offline or stale ("Offline · Updated 2 min ago"). */
 @Composable
-private fun HomeScreen(onThread: (String) -> Unit, onQuestion: (String, String) -> Unit, onSettings: () -> Unit) {
+private fun freshnessNote(savedAt: Long, online: Boolean): String? {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(savedAt) { while (true) { now = System.currentTimeMillis(); delay(30_000) } }
+    return Freshness.note(savedAt, now, online)
+}
+
+@Composable
+private fun HomeScreen(onThread: (String) -> Unit, onQuestion: (String, String) -> Unit, onProject: (String) -> Unit, onSettings: () -> Unit) {
     val threads by WearRepo.threads.collectAsState()
     val error by WearRepo.error.collectAsState()
+    val online by WearRepo.online.collectAsState()
+    val savedAt by WearRepo.homeSavedAt.collectAsState()
+    val settingsV by WearRepo.settingsVersion.collectAsState()
     val state = rememberScalingLazyListState()
     LaunchedEffect(Unit) { WearRepo.refresh() }
+    // The watch's own notifications (Settings, on by default) need the permission on Wear OS 4+.
+    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val ctx = LocalContext.current
+    LaunchedEffect(settingsV) {
+        if (WearRepo.notifyOwn && !WearNotify.canPost(ctx)) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
     val main = threads.firstOrNull { it.isMain }
     val projects = WearModel.projects(threads)
     val asking = threads.filter { it.pendingQuestions > 0 && !it.archived }
     val summary = WearModel.summary(threads)
+    val note = freshnessNote(savedAt, online)
     ScreenScaffold(scrollState = state) { padding ->
         ScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { heading() }) {
                     Text(WearRepo.name, fontWeight = FontWeight.Bold, color = C.bone, fontSize = 16.sp)
                     Text(if (threads.isEmpty() && error == null) "Loading…" else summary, color = if (asking.isNotEmpty()) C.bright else C.paper, fontSize = 13.sp, textAlign = TextAlign.Center)
+                    if (note != null) Text(note, color = C.label, fontSize = 12.sp, textAlign = TextAlign.Center)
                 }
             }
-            error?.let { e -> item { Note(e, C.danger, 13) } }
+            // With a cached list on screen a network failure is just the note above; without one, say why.
+            error?.let { e -> if (threads.isEmpty() || online) item { Note(e, C.danger, 13) } }
             items(asking, key = { "q:" + it.id }) { t -> QuestionPreview(t, onQuestion) }
             item {
                 FilledTonalButton(
@@ -398,7 +474,7 @@ private fun HomeScreen(onThread: (String) -> Unit, onQuestion: (String, String) 
                 )
             }
             if (projects.isNotEmpty()) item { ListHeader { Text("Projects", color = C.label) } }
-            items(projects, key = { it.id }) { t -> ProjectButton(t) { onThread(t.id) } }
+            items(projects, key = { it.id }) { t -> ProjectButton(t, onLong = { onProject(t.id) }) { onThread(t.id) } }
             item {
                 OutlinedButton(onClick = onSettings, modifier = Modifier.fillMaxWidth(), label = { Text("Settings", color = C.paper) })
             }
@@ -407,14 +483,18 @@ private fun HomeScreen(onThread: (String) -> Unit, onQuestion: (String, String) 
 }
 
 @Composable
-private fun ProjectButton(t: ThreadInfo, onClick: () -> Unit) {
+private fun ProjectButton(t: ThreadInfo, onLong: () -> Unit, onClick: () -> Unit) {
     val state = WearModel.state(t)
-    val extra = listOfNotNull(state, if (t.pendingQuestions > 0) "${t.pendingQuestions} question${if (t.pendingQuestions == 1) "" else "s"}" else null).joinToString(" · ")
+    val step = WearModel.projectStep(t)
+    val questions = if (t.pendingQuestions > 0) "${t.pendingQuestions} question${if (t.pendingQuestions == 1) "" else "s"}" else null
+    // Running: what it's doing now ("pnpm test…") rather than the bare state.
+    val extra = listOfNotNull(step ?: state, questions).joinToString(" · ")
     FilledTonalButton(
-        onClick = onClick, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "${t.title}, $extra" },
+        onClick = onClick, onLongClick = onLong, onLongClickLabel = "Pause, resume or interrupt",
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = listOfNotNull(t.title.ifBlank { t.project ?: t.id }, state, step?.let { "now: $it" }, questions).joinToString(", ") },
         icon = { Dot(stateColor(t.chipState)) },
         label = { Text(t.title.ifBlank { t.project ?: t.id }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        secondaryLabel = if (extra.isEmpty()) null else ({ Text(extra, color = if (t.chipState == "running") C.bright else C.paper) }),
+        secondaryLabel = if (extra.isEmpty()) null else ({ Text(extra, color = if (t.chipState == "running") C.bright else C.paper, maxLines = 2, overflow = TextOverflow.Ellipsis) }),
     )
 }
 
@@ -437,11 +517,12 @@ private fun QuestionPreview(t: ThreadInfo, onQuestion: (String, String) -> Unit)
 private val viewing = MutableStateFlow<Attachment?>(null)
 
 @Composable
-private fun ThreadScreen(id: String, onQuestion: (String) -> Unit, onDictated: () -> Unit, onImage: () -> Unit) {
+private fun ThreadScreen(id: String, onQuestion: (String) -> Unit, onDictated: () -> Unit, onImage: () -> Unit, onMessage: (String) -> Unit, onTurn: (String) -> Unit) {
     val view = LocalView.current
     val th by remember(id) { WearRepo.thread(id) }.collectAsState()
     val threads by WearRepo.threads.collectAsState()
     val settingsV by WearRepo.settingsVersion.collectAsState()
+    val ambient by Ambient.state.collectAsState()
     val info = threads.firstOrNull { it.id == id }
     val isMain = id == "main"
     val title = if (isMain) "Aetheris" else info?.title?.ifBlank { null } ?: id.removePrefix("project:")
@@ -450,72 +531,170 @@ private fun ThreadScreen(id: String, onQuestion: (String) -> Unit, onDictated: (
     val question = remember(th.items) { WearModel.openQuestions(th.items).firstOrNull() }
     val quick = remember(question, settingsV) { WearModel.quickReplies(question, WearRepo.quickReplies) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
+    // The running line ticks every second, but not in ambient (the ambient layer has its own minute clock).
+    LaunchedEffect(ambient == null) { while (ambient == null) { delay(1000); now = System.currentTimeMillis() } }
     val status = WearModel.status(th.items, now / 1000.0)
     val step = WearModel.runningStep(th.items)
+    val note = freshnessNote(th.savedAt, th.error == null)
     val state = rememberScalingLazyListState()
     val scope = rememberCoroutineScope()
     fun send(text: String) { WearRepo.send(id, text, to); view.confirm() }
     val speak = rememberInput(if (isMain) "Message Aetheris" else "Message the worker") { said ->
         if (WearRepo.sendImmediately) send(said) else { WearRepo.draft.value = said; onDictated() }
     }
-    // Rows: header, open question, messages, status. Keep the newest in view.
-    val newest = (if (question != null) 1 else 0) + rows.size + (if (status != null) 1 else 0)
-    LaunchedEffect(rows.size, status != null) { if (newest > 0) state.animateScrollToItem(newest) }
+    // Item indices: header, the older-history row, the open question, the rows, the status line.
+    val first = 2 + (if (question != null) 1 else 0)
+    val newest = first + rows.size - 1 + (if (status != null) 1 else 0)
+    val newestKey = rows.lastOrNull()?.key + (if (status != null) "+status" else "")
+    // Follow the newest row while the owner is at the bottom (or on the first load); scrolling up to
+    // read, or loading older history, leaves the view where it is.
+    val seen = remember(id) { arrayOfNulls<String>(1) }
+    var settled by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(newestKey) {
+        val before = seen[0]
+        seen[0] = newestKey
+        if (rows.isEmpty() && status == null) return@LaunchedEffect
+        val last = state.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1
+        if (before == null || !settled) state.showNewest(newest, animate = false)
+        else if (last >= newest - 2) state.showNewest(newest, animate = true)
+        settled = true
+    }
+    // Older history when the top comes into view (the crown or a swipe up). The row that was first
+    // stays in view after the page lands, so reading carries on upwards from where it was.
+    val anchor = remember(id) { arrayOfNulls<String>(1) }
+    LaunchedEffect(rows.size) {
+        val k = anchor[0] ?: return@LaunchedEffect
+        anchor[0] = null
+        val at = rows.indexOfFirst { it.key == k }
+        if (at > 0) state.scrollToItem(first + at - 1)
+    }
+    LaunchedEffect(id, th.more, th.loaded, settled, rows.size) {
+        if (!th.loaded || !th.more || !settled) return@LaunchedEffect
+        snapshotFlow { state.layoutInfo.visibleItemsInfo.minOfOrNull { it.index } ?: Int.MAX_VALUE }
+            .distinctUntilChanged()
+            .collect { top -> if (top <= 1 && !th.loadingOlder) { anchor[0] = rows.firstOrNull()?.key; WearRepo.loadOlder(id) } }
+    }
+    val away by remember(newest) { derivedStateOf { (state.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: newest) < newest - 1 } }
 
     ScreenScaffold(
         scrollState = state,
         edgeButton = { EdgeButton(onClick = speak, modifier = Modifier.semantics { contentDescription = "Speak a message" }) { Icon(Mic, null, Modifier.size(26.dp)) } },
     ) { padding ->
-        ScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { Header(title) }
-            if (question != null) item { QuestionCard(question) { onQuestion(question.qid) } }
-            when {
-                !th.loaded && th.error != null -> item { Note(th.error!!) }
-                !th.loaded -> item { Note("Loading…", C.label) }
-                rows.isEmpty() -> item { Note("Nothing here yet. Tap the mic to start.", C.label) }
-            }
-            items(rows, key = { it.key }) { r ->
-                when (r) {
-                    is WearModel.Msg -> MessageRow(r.b, now / 1000.0) { a -> viewing.value = a; onImage() }
-                    is WearModel.Turn -> Text(r.line, color = C.label, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        Box(Modifier.fillMaxSize()) {
+            ScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item(key = "header") {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                        Header(title)
+                        if (note != null) Text(note, color = C.label, fontSize = 12.sp, textAlign = TextAlign.Center)
+                    }
+                }
+                item(key = "older") {
+                    when {
+                        th.loadingOlder -> Note("Loading earlier messages…", C.label, 12)
+                        th.loaded && !th.more && rows.isNotEmpty() -> Note("Start of the conversation", C.label, 12)
+                        else -> Spacer(Modifier.size(1.dp))
+                    }
+                }
+                if (question != null) item(key = "question") { QuestionCard(question) { onQuestion(question.qid) } }
+                when {
+                    !th.loaded && th.error != null -> item(key = "state") { Note(th.error!!) }
+                    !th.loaded -> item(key = "state") { Note("Loading…", C.label) }
+                    rows.isEmpty() -> item(key = "state") { Note("Nothing here yet. Tap the mic to start.", C.label) }
+                }
+                items(rows, key = { it.key }) { r ->
+                    when (r) {
+                        is WearModel.Msg -> MessageRow(r.b, now / 1000.0, onLong = { onMessage(r.b.key) }) { a -> viewing.value = a; onImage() }
+                        is WearModel.Turn -> TurnLine(r.line) { onTurn(r.key) }
+                    }
+                }
+                if (status != null) item(key = "status") {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                    ) {
+                        Text(status, color = C.bright, fontSize = 15.sp, textAlign = TextAlign.Center)
+                        if (step != null) Text(step, color = C.paper, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    }
+                }
+                items(quick, key = { "quick:$it" }) { q ->
+                    val isOption = question != null && q in question.options
+                    FilledTonalButton(
+                        onClick = {
+                            if (isOption) scope.launch { WearRepo.answer(question!!.qid, q).onSuccess { view.confirm() } } else send(q)
+                        },
+                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = if (isOption) "Answer: $q" else "Send: $q" },
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = if (isOption) C.ink2 else C.ink3),
+                        label = { Text(q, textAlign = TextAlign.Center, color = if (isOption) C.bright else C.bone, maxLines = 2, modifier = Modifier.fillMaxWidth()) },
+                    )
                 }
             }
-            if (status != null) item {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                    Text(status, color = C.bright, fontSize = 15.sp, textAlign = TextAlign.Center)
-                    if (step != null) Text(step, color = C.paper, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            // Jump to latest: shown while reading further up.
+            if (away && rows.isNotEmpty()) {
+                Box(
+                    Modifier.align(Alignment.TopCenter).padding(top = 30.dp).heightIn(min = 48.dp)
+                        .clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Jump to latest") { scope.launch { state.showNewest(newest, animate = true) } }
+                        .semantics { contentDescription = "Jump to latest" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "↓ Latest", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.background(C.bright, CircleShape).padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
                 }
-            }
-            items(quick, key = { "quick:$it" }) { q ->
-                val isOption = question != null && q in question.options
-                FilledTonalButton(
-                    onClick = {
-                        if (isOption) scope.launch { WearRepo.answer(question!!.qid, q).onSuccess { view.confirm() } } else send(q)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = if (isOption) C.ink2 else C.ink3),
-                    label = { Text(q, textAlign = TextAlign.Center, color = if (isOption) C.bright else C.bone, maxLines = 2, modifier = Modifier.fillMaxWidth()) },
-                )
             }
         }
     }
 }
 
+/**
+ * Scrolls to the newest row. A row taller than the screen (a long reply) shows from its start, not
+ * its middle (where centring it would land), so it reads top to bottom.
+ */
+private suspend fun androidx.wear.compose.foundation.lazy.ScalingLazyListState.showNewest(index: Int, animate: Boolean) {
+    if (animate) animateScrollToItem(index) else scrollToItem(index)
+    androidx.compose.runtime.withFrameNanos { } // the layout after the scroll
+    val info = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: return
+    val viewport = layoutInfo.viewportSize.height
+    if (info.size > viewport * 0.8f) {
+        val delta = -(info.size / 2f - viewport * 0.32f)
+        if (animate) animateScrollBy(delta) else scrollBy(delta)
+    }
+}
+
+/** A finished turn's line ("Worked 2 min · 5 steps"); tap for its steps. */
 @Composable
-private fun MessageRow(b: WearModel.Bubble, nowS: Double, onImage: (Attachment) -> Unit) {
+private fun TurnLine(line: String, onOpen: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp).heightIn(min = 48.dp).clip(Card)
+            .clickable(role = Role.Button, onClickLabel = "Show the steps") { onOpen() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("$line  ›", color = C.label, fontSize = 12.sp, textAlign = TextAlign.Center)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MessageRow(b: WearModel.Bubble, nowS: Double, onLong: () -> Unit, onImage: (Attachment) -> Unit) {
     var open by rememberSaveable(b.key) { mutableStateOf(false) }
     val long = b.text.length > WearModel.FOLD
+    val ago = WearModel.ago(b.ts, nowS)
     Column(
         // Wide side margins: lines near the top and bottom of a round screen are shorter.
         Modifier.fillMaxWidth().padding(horizontal = 22.dp)
-            .then(if (long) Modifier.clickable(role = Role.Button, onClickLabel = if (open) "Show less" else "Read all") { open = !open } else Modifier),
+            .combinedClickable(
+                onClickLabel = if (!long) null else if (open) "Show less" else "Read all",
+                onClick = { if (long) open = !open },
+                onLongClickLabel = "Read aloud or reply",
+                onLongClick = onLong,
+            )
+            .semantics(mergeDescendants = true) { contentDescription = "${b.who}, $ago: ${WearModel.folded(b.text, open)}" },
         horizontalAlignment = if (b.mine) Alignment.End else Alignment.Start,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(b.who.uppercase(), color = if (b.mine) C.label else C.paper, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(6.dp))
-            Text(WearModel.ago(b.ts, nowS), color = C.label, fontSize = 10.sp)
+            Text(ago, color = C.label, fontSize = 10.sp)
         }
         Box(
             Modifier.then(if (b.mine) Modifier.border(1.dp, C.line, Card).background(C.ink3, Card).padding(horizontal = 12.dp, vertical = 7.dp) else Modifier.padding(vertical = 3.dp)),
@@ -570,7 +749,11 @@ private fun QuestionCard(q: QuestionItem, onOpen: () -> Unit) {
 private fun DictateScreen(thread: String, onDone: () -> Unit) {
     val view = LocalView.current
     val draft by WearRepo.draft.collectAsState()
-    val again = rememberInput("Say it again") { WearRepo.draft.value = it }
+    val again = rememberInput("Say it again") { said ->
+        // Keep the quote of a reply; replace only what was said.
+        val d = WearRepo.draft.value.orEmpty()
+        WearRepo.draft.value = if (d.startsWith("> ")) d.substringBefore("\n\n") + "\n\n" + said else said
+    }
     val state = rememberScalingLazyListState()
     val to = if (thread == "main") null else "worker"
     ScreenScaffold(
@@ -585,7 +768,10 @@ private fun DictateScreen(thread: String, onDone: () -> Unit) {
     ) { padding ->
         ScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item { Header("Send this?", C.paper) }
-            item { Text(draft ?: "", color = C.bone, fontSize = 18.sp, lineHeight = 23.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) }
+            // A reply that quotes a message: the quote small and quiet, then what was said.
+            val (quote, said) = (draft ?: "").let { d -> if (d.startsWith("> ")) d.substringBefore("\n\n").removePrefix("> ") to d.substringAfter("\n\n", "") else null to d }
+            if (quote != null) item { Note("\u201c$quote\u201d", C.label, 13) }
+            item { Text(said, color = C.bone, fontSize = 18.sp, lineHeight = 23.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) }
             item { FilledTonalButton(onClick = again, modifier = Modifier.fillMaxWidth(), icon = { Icon(Mic, null, Modifier.size(18.dp)) }, label = { Text("Say it again") }) }
             item { OutlinedButton(onClick = { WearRepo.draft.value = null; onDone() }, modifier = Modifier.fillMaxWidth(), label = { Text("Cancel") }) }
         }
@@ -657,6 +843,12 @@ private fun SettingsScreen() {
     var confirmUnpair by remember { mutableStateOf(false) }
     val replies = remember(v) { WearRepo.quickReplies }
     val add = rememberInput("New quick reply", voiceFirst = false) { WearRepo.quickReplies = replies + it }
+    val ctx = LocalContext.current
+    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val notifyOn = remember(v) { WearRepo.notifyOwn }
+    val dist = remember(v) { WearPush.distributors(ctx) }
+    val endpoint = remember(v) { WearRepo.pushEndpoint }
+    val pushErr = remember(v) { WearRepo.pushError }
     val state = rememberScalingLazyListState()
     ScreenScaffold(scrollState = state) { padding ->
         ScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -669,9 +861,33 @@ private fun SettingsScreen() {
                     secondaryLabel = { Text("No confirm screen") },
                 )
             }
+            item {
+                SwitchButton(
+                    checked = remember(v) { WearRepo.notifyOwn },
+                    onCheckedChange = {
+                        WearRepo.notifyOwn = it
+                        if (it) { if (!WearNotify.canPost(ctx)) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS); WearPush.autoEnable(ctx) }
+                        else if (WearRepo.pushEndpoint.isNotEmpty()) WearPush.disable(ctx)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Notifications") },
+                    secondaryLabel = { Text("When the phone isn't nearby", maxLines = 2) },
+                )
+            }
+            if (notifyOn) {
+                when {
+                    endpoint.isNotEmpty() -> item { Note("Instant, through ${WearPush.label(ctx, dist.firstOrNull() ?: "push")}.", C.paper, 12) }
+                    dist.isNotEmpty() -> item {
+                        FilledTonalButton(onClick = { WearPush.enable(ctx, dist.first()) }, modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Use ${WearPush.label(ctx, dist.first())}") }, secondaryLabel = { Text("Instant push on the watch", color = C.label) })
+                    }
+                    else -> item { Note("New questions are checked every 15 minutes. With a push app (ntfy) on the watch they arrive at once.", C.label, 12) }
+                }
+                if (pushErr.isNotEmpty()) item { Note(pushErr, C.danger, 12) }
+            }
             item { ListHeader { Text("Quick replies", color = C.label) } }
             items(replies, key = { "r:$it" }) { r ->
-                FilledTonalButton(onClick = { WearRepo.quickReplies = replies - r; view.confirm() }, modifier = Modifier.fillMaxWidth(),
+                FilledTonalButton(onClick = { WearRepo.quickReplies = replies - r; view.confirm() }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$r. Tap to remove" },
                     label = { Text(r) }, secondaryLabel = { Text("Tap to remove", color = C.label) })
             }
             item { Button(onClick = add, modifier = Modifier.fillMaxWidth(), label = { Text("Add a reply") }) }
@@ -685,6 +901,193 @@ private fun SettingsScreen() {
                 )
             }
             item { Note("Version ${BuildConfig.VERSION_NAME}", C.label, 12) }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ a message's actions (long-press)
+
+@Composable
+private fun MessageScreen(thread: String, key: String, onDictated: () -> Unit, onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val th by remember(thread) { WearRepo.thread(thread) }.collectAsState()
+    val speaking by WearSpeech.speaking.collectAsState()
+    val speechError by WearSpeech.error.collectAsState()
+    val b = remember(th.items, key) { WearModel.rows(th.items).filterIsInstance<WearModel.Msg>().firstOrNull { it.b.key == key }?.b }
+    val to = if (thread == "main") null else "worker"
+    val reply = rememberInput(b?.let { Quotes.prompt(it.text) } ?: "Your reply") { said ->
+        val text = Quotes.build(b?.text.orEmpty(), said)
+        if (WearRepo.sendImmediately) { WearRepo.send(thread, text, to); view.confirm(); onDone() }
+        else { WearRepo.draft.value = text; onDictated() }
+    }
+    val state = rememberScalingLazyListState()
+    ScreenScaffold(scrollState = state) { padding ->
+        ScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { Header(b?.who ?: "Message", C.paper) }
+            if (b == null) item { Note("This message is gone.", C.label) } else {
+                item { Text(WearModel.folded(b.text, false), color = C.bone, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) }
+                item {
+                    Button(
+                        onClick = { if (speaking) WearSpeech.stop() else WearSpeech.speak(ctx, b.text) },
+                        modifier = Modifier.fillMaxWidth(),
+                        icon = { Icon(if (speaking) StopIcon else Speaker, null, Modifier.size(20.dp)) },
+                        label = { Text(if (speaking) "Stop reading" else "Read aloud") },
+                    )
+                }
+                item {
+                    FilledTonalButton(
+                        onClick = reply, modifier = Modifier.fillMaxWidth(),
+                        icon = { Icon(Mic, null, Modifier.size(20.dp)) },
+                        label = { Text("Reply to this") },
+                        secondaryLabel = { Text("Quotes its first line", color = C.label, maxLines = 2) },
+                    )
+                }
+                speechError?.let { e -> item { Note(e, C.danger, 12) } }
+            }
+        }
+    }
+}
+
+private val Speaker = icon("speaker", "M11 5 6 9H2v6h4l5 4z", "M15.5 8.5a5 5 0 0 1 0 7", "M19 5a10 10 0 0 1 0 14")
+private val StopIcon = icon("stop", "M6 6h12v12H6z")
+
+// ------------------------------------------------------------------ a finished turn's steps
+
+@Composable
+private fun TurnScreen(thread: String, key: String) {
+    val th by remember(thread) { WearRepo.thread(thread) }.collectAsState()
+    val t = remember(th.items, key) { th.items.filterIsInstance<TurnItem>().firstOrNull { it.key == key } }
+    val steps = remember(t) { t?.let { WearModel.steps(it) }.orEmpty() }
+    val state = rememberScalingLazyListState()
+    ScreenScaffold(scrollState = state) { padding ->
+        ScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            item { Header(t?.let { WearModel.turnLine(it) } ?: "Turn", C.paper) }
+            if (t == null) item { Note("This turn is gone.", C.label) }
+            else if (steps.isEmpty()) item { Note("No steps: it only answered.", C.label) }
+            items(steps.size, key = { "s$it" }) { i ->
+                val s = steps[i]
+                Column(
+                    Modifier.fillMaxWidth().padding(start = (24 + 10 * s.depth).dp, end = 24.dp, top = 2.dp, bottom = 2.dp)
+                        .semantics(mergeDescendants = true) { contentDescription = "${s.kind}: ${s.text}" + if (s.failed) ", failed" else "" },
+                ) {
+                    Text(s.kind.uppercase() + if (s.failed) " · FAILED" else "", color = if (s.failed) C.danger else C.label, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(s.text, color = C.bone, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ a project's controls (long-press on home)
+
+@Composable
+private fun ProjectScreen(id: String, onOpen: () -> Unit, onDone: () -> Unit) {
+    val view = LocalView.current
+    val threads by WearRepo.threads.collectAsState()
+    val t = threads.firstOrNull { it.id == id }
+    val scope = rememberCoroutineScope()
+    var asking by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val title = t?.title?.ifBlank { null } ?: t?.project ?: id.removePrefix("project:")
+    val state = rememberScalingLazyListState()
+    ScreenScaffold(scrollState = state) { padding ->
+        ScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item { Header(title) }
+            if (t != null) {
+                item {
+                    Note(listOfNotNull(WearModel.state(t), WearModel.projectStep(t)).joinToString(" · ").ifEmpty { "No worker" }, if (t.running) C.bright else C.paper, 13)
+                }
+                items(WearModel.controls(t), key = { it }) { action ->
+                    FilledTonalButton(
+                        onClick = { asking = action }, enabled = !busy, modifier = Modifier.fillMaxWidth(),
+                        label = { Text(WearModel.controlLabel(action), color = if (action == "interrupt") C.danger else C.bone) },
+                    )
+                }
+            }
+            item { OutlinedButton(onClick = onOpen, modifier = Modifier.fillMaxWidth(), label = { Text("Open conversation") }) }
+            result?.let { r -> item { Note(r, C.paper, 13) } }
+        }
+    }
+    AlertDialog(
+        visible = asking != null,
+        onDismissRequest = { asking = null },
+        title = { Text(asking?.let { WearModel.controlTitle(it, title) } ?: "", textAlign = TextAlign.Center) },
+        text = { Text(asking?.let { WearModel.controlConfirm(it) } ?: "", textAlign = TextAlign.Center) },
+        confirmButton = {
+            AlertDialogDefaults.ConfirmButton(onClick = {
+                val action = asking ?: return@ConfirmButton
+                asking = null
+                busy = true
+                scope.launch {
+                    WearRepo.control(id, action)
+                        .onSuccess { view.confirm(); result = it; delay(1200); onDone() }
+                        .onFailure { result = if ((it as? dev.nullsect0r.aetheris.net.ApiError)?.code == 409) "Not possible right now" else WearRepo.describe(it) }
+                    busy = false
+                }
+            })
+        },
+        dismissButton = { AlertDialogDefaults.DismissButton(onClick = { asking = null }) },
+    )
+}
+
+// ------------------------------------------------------------------ always-on (ambient)
+
+/**
+ * The low-power layer: black, text and outlines only, nothing moves; refreshed once a minute.
+ * In a conversation: its title, the newest message, and the working line or the open question.
+ * Elsewhere: the instance's summary. Low-bit screens get pure white; burn-in protection shifts
+ * everything a few pixels each minute.
+ */
+@Composable
+private fun AmbientScreen(mode: Ambient.Mode, thread: String?, paired: Boolean) {
+    val threads by WearRepo.threads.collectAsState()
+    val th by remember(thread) { thread?.let { WearRepo.thread(it) } ?: MutableStateFlow(WearThread()) }.collectAsState()
+    val now = remember(mode.tick) { System.currentTimeMillis() }
+    val dim = if (mode.lowBit) Color.White else Color(0xFF9A9A9A)
+    val bright = Color.White
+    val shift = if (mode.burnIn) ((mode.tick % 5) - 2).toInt() * 3 else 0
+    Box(Modifier.fillMaxSize().background(Color.Black).semantics { contentDescription = "Always on" }) {
+        Column(
+            Modifier.fillMaxSize().offset(shift.dp, shift.dp).padding(horizontal = 30.dp, vertical = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+        ) {
+            val ctx = LocalContext.current
+            val clock = remember(ctx) { java.text.SimpleDateFormat(if (android.text.format.DateFormat.is24HourFormat(ctx)) "HH:mm" else "h:mm", java.util.Locale.getDefault()) }
+            Text(clock.format(java.util.Date(now)), color = dim, fontSize = 14.sp)
+            Spacer(Modifier.size(10.dp))
+            if (!paired) {
+                Text("Aetheris", color = bright, fontSize = 16.sp)
+            } else if (thread == null) {
+                Text(WearRepo.name, color = bright, fontSize = 16.sp)
+                Spacer(Modifier.size(4.dp))
+                Text(WearModel.summary(threads), color = dim, fontSize = 14.sp, textAlign = TextAlign.Center)
+            } else {
+                val info = threads.firstOrNull { it.id == thread }
+                val title = if (thread == "main") "Aetheris" else info?.title?.ifBlank { null } ?: thread.removePrefix("project:")
+                Text(title, color = bright, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.size(8.dp))
+                val last = remember(th.items) { WearModel.rows(th.items).filterIsInstance<WearModel.Msg>().lastOrNull()?.b }
+                if (last != null) {
+                    Text(last.who.uppercase(), color = dim, fontSize = 10.sp)
+                    Text(last.text, color = dim, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                }
+                val question = remember(th.items) { WearModel.openQuestions(th.items).firstOrNull() }
+                val running = remember(th.items) { th.items.filterIsInstance<TurnItem>().lastOrNull { it.running } }
+                Spacer(Modifier.size(10.dp))
+                when {
+                    question != null -> Box(Modifier.border(1.dp, bright, Card).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text("Question waiting", color = bright, fontSize = 13.sp)
+                    }
+                    running != null -> {
+                        // Minutes only: the screen updates once a minute.
+                        val mins = ((now / 1000.0 - running.ts) / 60).toLong().coerceAtLeast(0)
+                        Text(if (mins < 1) "Working" else "Working · $mins min", color = bright, fontSize = 14.sp)
+                        WearModel.runningStep(th.items)?.let { Text(it, color = dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                }
+            }
         }
     }
 }
