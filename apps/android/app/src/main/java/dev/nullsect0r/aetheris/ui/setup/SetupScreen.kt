@@ -90,7 +90,7 @@ object GroupedCode : VisualTransformation {
 /**
  * Setup (single-user instance, no default server):
  *   1. Your Aetheris: the instance URL, checked with GET /api/instance.
- *   2. Pair: the 8-character code from Settings → Devices, its QR, or an aetheris://pair link
+ *   2. Pair: the 8-character code from Settings → Phones, its QR, or an aetheris://pair link
  *      (which fills both steps) → POST /api/device/pair.
  */
 @Composable
@@ -128,7 +128,7 @@ fun SetupScreen() {
                     busy = false
                     pairError = when {
                         it is ApiError && it.code in listOf(400, 401, 403, 404, 410, 422) ->
-                            "That code didn't work. Codes are single use and last 10 minutes: make a new one in Settings → Devices."
+                            "That code didn't work. Codes are single use and last 10 minutes: make a new one in Settings → Phones."
                         it is ApiError -> "The instance said: ${it.message}"
                         else -> Repo.describe(it)
                     }
@@ -230,7 +230,7 @@ fun SetupScreen() {
                 StepHeader(2, "Pair this phone", done = false)
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "On ${InstanceUrl.host(server!!)}, open Settings → Devices and add a device. Enter the 8-character code it shows, or scan its QR.",
+                    "On ${InstanceUrl.host(server!!)}, open Settings → Phones and add a device. Enter the 8-character code it shows, or scan its QR.",
                     style = AeType.body, color = Ae.c.paper,
                 )
                 Spacer(Modifier.height(20.dp))
@@ -256,7 +256,16 @@ fun SetupScreen() {
                 Spacer(Modifier.height(12.dp))
                 SecondaryButton("Scan QR", { scanning = true }, Modifier.fillMaxWidth(), icon = AeIcons.Qr, enabled = !busy)
             }
-            Spacer(Modifier.height(40.dp))
+            Spacer(Modifier.height(36.dp))
+            LabelRule("No instance yet?")
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Look around first: the demo runs entirely on this phone with made-up threads and scripted replies. Nothing is sent anywhere.",
+                style = AeType.small, color = Ae.c.paper,
+            )
+            Spacer(Modifier.height(12.dp))
+            SecondaryButton("Try the demo", { AppEvents.pairLink.value = null; Repo.startDemo() }, Modifier.fillMaxWidth(), enabled = !busy)
+            Spacer(Modifier.height(32.dp))
             Text(
                 "Aetheris is free software under the Aethero General Public License (GNU AGPL-3.0). The app only talks to the instance you enter here.",
                 style = AeType.small, color = Ae.c.label,

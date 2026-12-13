@@ -13,7 +13,8 @@ import dev.nullsect0r.aetheris.core.ThreadStore
 import dev.nullsect0r.aetheris.net.Api
 import dev.nullsect0r.aetheris.net.ApiError
 import dev.nullsect0r.aetheris.net.AppSettings
-import dev.nullsect0r.aetheris.net.EventStream
+import dev.nullsect0r.aetheris.demo.DemoBackend
+import dev.nullsect0r.aetheris.net.Backend
 import dev.nullsect0r.aetheris.net.PairResult
 import dev.nullsect0r.aetheris.net.StreamSignal
 import dev.nullsect0r.aetheris.net.ThreadInfo
@@ -93,13 +94,17 @@ object Repo {
         app = context.applicationContext
         prefs = Prefs(app)
         paired.value = prefs.paired
+        demo.value = prefs.demo
         settings.value = prefs.settings
         scope.launch(serial) { for (e in incoming) handle(e) }
         scope.launch { threadsRequests.debounce(400).collect { refreshThreads() } }
         return this
     }
 
-    fun api(): Api = Api(prefs.instanceUrl, prefs.token)
+    /** The instance, or the in-process demo (which never touches the network). */
+    fun api(): Backend = if (prefs.demo) DemoBackend else Api(prefs.instanceUrl, prefs.token)
+
+    val demo = MutableStateFlow(false)
 
     // ------------------------------------------------------------------ pairing
 
@@ -110,6 +115,8 @@ object Repo {
         prefs.deviceId = r.device.id
         prefs.token = r.token
         prefs.lastSeenId = -1
+        prefs.demo = false
+        demo.value = false
         authLost.value = false
         paired.value = true
         CheckWorker.schedule(app)
@@ -117,8 +124,29 @@ object Repo {
         scope.launch { refreshThreads(); refreshSettings() }
     }
 
+    /** Setup → Try the demo. */
+    fun startDemo() {
+        DemoBackend.reset()
+        prefs.unpair()
+        prefs.demo = true
+        prefs.instanceName = "Aetheris"
+        prefs.deviceName = "Demo"
+        demo.value = true
+        authLost.value = false
+        paired.value = true
+        if (foreground.value) startStream()
+        scope.launch { refreshThreads(); refreshSettings() }
+    }
+
+    /** The demo bar's Exit demo: back to setup, nothing kept. */
+    fun exitDemo() {
+        unpair()
+        DemoBackend.reset()
+    }
+
     fun unpair() {
         stopStream()
+        demo.value = false
         CheckWorker.cancel(app)
         prefs.unpair()
         scope.launch(serial) {
@@ -305,7 +333,7 @@ object Repo {
             launch { refreshSettings() }
             // Threads opened while the stream was off may have missed events: reload them after it's back.
             withContext(serial) { stores.keys.toList() }.forEach { reload(it) }
-            EventStream({ api() }, since).run(
+            api().stream(since,
                 onEvent = { incoming.trySend(it) },
                 onSignal = { sig ->
                     when (sig) {

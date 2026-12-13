@@ -94,7 +94,7 @@ private fun RunningTurn(turn: TurnItem, live: LiveTurn?, showThinking: Boolean) 
             Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .clickable(enabled = hasThinking, role = Role.Button, onClickLabel = if (open) "Hide thinking" else "Show thinking") { open = !open }
                 .semantics(mergeDescendants = true) {
-                    contentDescription = "Working, ${TurnSummary.duration(elapsed.toDouble())}" + (turn.label?.let { ", $it" } ?: "")
+                    contentDescription = "Working, ${TurnSummary.duration(elapsed.toDouble())}" + (turn.label?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: "")
                     if (hasThinking) stateDescription = if (open) "Thinking shown" else "Thinking hidden"
                 },
             verticalAlignment = Alignment.CenterVertically,
@@ -104,7 +104,7 @@ private fun RunningTurn(turn: TurnItem, live: LiveTurn?, showThinking: Boolean) 
             Text("$word…", style = AeType.name.copy(fontSize = AeType.mono.fontSize * 1.1f), color = Ae.c.accentBright)
             Spacer(Modifier.width(10.dp))
             Text(TurnSummary.duration(elapsed.toDouble()), style = AeType.monoSmall, color = Ae.c.label)
-            if (turn.label != null) {
+            if (!turn.label.isNullOrBlank()) {
                 Text(" · ${turn.label}", style = AeType.monoSmall, color = Ae.c.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             } else Spacer(Modifier.weight(1f))
             if (hasThinking) Chevron(open, "thinking")

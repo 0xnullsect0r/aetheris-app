@@ -42,7 +42,13 @@ class Prefs(context: Context) {
         get() = str("token").takeIf { it.isNotEmpty() }?.let { TokenVault.open(it) } ?: ""
         set(v) = p.edit().putString("token", if (v.isEmpty()) "" else TokenVault.seal(v)).apply()
 
-    val paired: Boolean get() = instanceUrl.isNotEmpty() && token.isNotEmpty()
+    /** The offline demo (setup → Try the demo): no instance, no network. */
+    var demo: Boolean
+        get() = p.getBoolean("demo", false)
+        set(v) = p.edit().putBoolean("demo", v).apply()
+
+    /** Paired with an instance, or in the demo: the app's main screens are open. */
+    val paired: Boolean get() = demo || (instanceUrl.isNotEmpty() && token.isNotEmpty())
 
     /** The newest persisted event id the app has seen (stream resume point and notification check). */
     var lastSeenId: Long

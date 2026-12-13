@@ -52,17 +52,20 @@ object AppIcons {
         }
     }
 
-    /** Switch the launcher icon and remember the choice. */
+    /**
+     * Remember the launcher icon. It is switched when the app next goes to the background
+     * ([reconcile] from AetherisApp): Android closes a task whose launcher alias gets disabled,
+     * so switching while the app is open would close it under the owner's finger.
+     */
     fun set(ctx: Context, choice: AppIcon) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, choice.name).apply()
-        apply(ctx, choice)
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, choice.name).commit()
     }
 
     fun current(ctx: Context): AppIcon = AppIcon.parse(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null))
 
     /**
-     * On start: make the components match the saved choice (repairs a switch interrupted half
-     * way). Kept apart from the "aetheris" prefs so unpairing doesn't reset the icon.
+     * In the background: make the components match the saved choice (also repairs a switch
+     * interrupted half way). Kept apart from the "aetheris" prefs so unpairing doesn't reset it.
      */
     fun reconcile(ctx: Context) = runCatching { apply(ctx, current(ctx)) }
 

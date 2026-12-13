@@ -82,7 +82,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     }
     if (confirmUnpair) ConfirmDialog(
         "Unpair this phone?",
-        "The app forgets ${prefs.instanceName} and its token. Remove the device on the website too, under Settings → Devices.",
+        "The app forgets ${prefs.instanceName} and its token. Remove the device on the website too, under Settings → Phones.",
         "Unpair", { Repo.unpair() }, { confirmUnpair = false },
     )
 
@@ -97,8 +97,17 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Notice("This phone was removed from the instance. Unpair, then pair again with a new code.", error = true)
                 Spacer(Modifier.height(16.dp))
             }
+            val demo by Repo.demo.collectAsState()
             LabelRule("Instance")
             Spacer(Modifier.height(8.dp))
+            if (demo) {
+                Text(
+                    "This is the demo: everything runs on this phone with scripted data. Settings are kept only here, until you exit the demo.",
+                    style = AeType.small, color = Ae.c.paper,
+                )
+                Spacer(Modifier.height(12.dp))
+                SecondaryButton("Exit demo", { Repo.exitDemo() }, Modifier.fillMaxWidth())
+            } else {
             InfoRow("Name", backend?.name ?: prefs.instanceName)
             InfoRow("Address", InstanceUrl.host(prefs.instanceUrl), mono = true)
             backend?.version?.let { InfoRow("Version", it, mono = true) }
@@ -106,6 +115,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             InfoRow("This device", prefs.deviceName.ifBlank { "This phone" })
             Spacer(Modifier.height(12.dp))
             SecondaryButton("Unpair this phone", { confirmUnpair = true }, Modifier.fillMaxWidth(), danger = true, icon = AeIcons.Unlink)
+            }
 
             Spacer(Modifier.height(32.dp))
             LabelRule("Voice")
@@ -133,7 +143,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                         if (icon != choice) {
                             icon = choice
                             AppIcons.set(ctx, choice)
-                            Toast.makeText(ctx, "Icon changed. Your launcher may take a moment to show it.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, "The new icon appears when you leave the app.", Toast.LENGTH_SHORT).show()
                         }
                     }
                 }
@@ -162,7 +172,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             LinkRow("Source code", AeIcons.External) { StoreLinks.open(ctx, StoreLinks.SOURCE) }
             LinkRow("License (GNU AGPL-3.0)", AeIcons.External) { StoreLinks.open(ctx, StoreLinks.LICENSE) }
-            LinkRow("Privacy", AeIcons.External) { StoreLinks.open(ctx, StoreLinks.privacy(prefs.instanceUrl)) }
+            if (!demo) LinkRow("Privacy", AeIcons.External) { StoreLinks.open(ctx, StoreLinks.privacy(prefs.instanceUrl)) }
             if (BuildConfig.STORE == "play") LinkRow("Rate on Google Play", AeIcons.External) { StoreLinks.open(ctx, StoreLinks.playListing()) }
             else LinkRow("Releases", AeIcons.External) { StoreLinks.open(ctx, StoreLinks.releases()) }
             Spacer(Modifier.height(24.dp))

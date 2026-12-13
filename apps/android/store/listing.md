@@ -37,7 +37,7 @@ WHAT YOU CAN DO
 
 PAIRING
 
-Enter your instance's address, then the 8-character code from Settings → Devices on its website,
+Enter your instance's address, then the 8-character code from Settings → Phones on its website,
 or scan the QR there. The app stores the device token encrypted on the phone; remove the device on
 the website at any time.
 

@@ -48,7 +48,7 @@ Everything runs from one compose file. No website or account anywhere else is in
 ```sh
 mkdir aetheris && cd aetheris
 curl -fsSLO https://github.com/0xnullsect0r/aetheris-app/releases/latest/download/docker-compose.yml
-curl -fsSL https://github.com/0xnullsect0r/aetheris-app/releases/latest/download/.env.example -o .env
+curl -fsSL https://github.com/0xnullsect0r/aetheris-app/releases/latest/download/default.env.example -o .env
 mkdir config && curl -fsSL https://raw.githubusercontent.com/0xnullsect0r/aetheris/main/config.example.yaml -o config/config.yaml
 # edit .env: PUBLIC_URL, SECRET_KEY / AETHERIS_APP_TOKEN / AETHERIS_API_TOKEN (openssl rand -hex 32 each),
 #            ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`)

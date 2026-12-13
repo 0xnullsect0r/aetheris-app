@@ -28,10 +28,11 @@ class CheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val repo = Repo.init(applicationContext)
         val prefs = repo.prefs
-        if (!prefs.paired || repo.foreground.value) return@withContext Result.success()
+        // The demo has no instance: nothing to check, and no network at all.
+        if (!prefs.paired || prefs.demo || repo.foreground.value) return@withContext Result.success()
         val since = prefs.lastSeenId
         try {
-            val api = repo.api()
+            val api = dev.nullsect0r.aetheris.net.Api(prefs.instanceUrl, prefs.token)
             if (since < 0) {
                 // Never connected: start from now.
                 api.threads().mapNotNull { it.last?.eventId }.maxOrNull()?.let { prefs.lastSeenId = it }

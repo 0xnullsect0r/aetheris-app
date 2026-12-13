@@ -55,7 +55,7 @@ import dev.nullsect0r.aetheris.ui.theme.SecondaryButton
 import java.util.concurrent.Executors
 
 /**
- * Full-screen QR scanner for the pairing code on the website's Settings → Devices. Asks for the
+ * Full-screen QR scanner for the pairing code on the website's Settings → Phones. Asks for the
  * camera when it opens; calls [onResult] once with the first QR text it reads.
  */
 @Composable
@@ -79,7 +79,7 @@ fun QrScanner(onResult: (String) -> Unit, onClose: () -> Unit) {
             Text(
                 when {
                     denied -> "Camera access is off. Allow it in the phone's settings, or type the code instead."
-                    else -> "Point the camera at the QR under the code on your instance's Settings → Devices page."
+                    else -> "Point the camera at the QR under the code on your instance's Settings → Phones page."
                 },
                 style = AeType.small, color = Ae.c.bone,
                 modifier = Modifier.fillMaxWidth().background(Ae.c.scrim).padding(12.dp),

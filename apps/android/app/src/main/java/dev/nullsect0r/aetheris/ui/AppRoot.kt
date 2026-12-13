@@ -9,6 +9,27 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import dev.nullsect0r.aetheris.ui.theme.AeType
+import dev.nullsect0r.aetheris.ui.theme.Hairline
+import dev.nullsect0r.aetheris.ui.theme.TextAction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -44,9 +65,35 @@ object Routes {
 
 @Composable
 fun AppRoot() {
+    val demo by Repo.demo.collectAsState()
+    Column(Modifier.fillMaxSize().background(Ae.c.ink)) {
+        if (demo) DemoBar()
+        // Under the demo bar the screens' own status-bar padding is already taken.
+        Box(Modifier.weight(1f).then(if (demo) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) { Screens() }
+    }
+}
+
+/** On every screen in demo mode: what this is, and the way out. */
+@Composable
+private fun DemoBar() {
+    Row(
+        Modifier.fillMaxWidth().background(Ae.c.ink3).statusBarsPadding().heightIn(min = 40.dp).padding(start = 16.dp, end = 4.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(7.dp).background(Ae.c.accentBright))
+        Spacer(Modifier.width(10.dp))
+        Text("Demo — not connected to an instance", style = AeType.monoSmall, color = Ae.c.bone, modifier = Modifier.weight(1f), maxLines = 2)
+        TextAction("Exit demo", { Repo.exitDemo() })
+    }
+    Hairline(color = Ae.c.lineStrong)
+}
+
+@Composable
+private fun Screens() {
     val paired by Repo.paired.collectAsState()
     val link by AppEvents.pairLink.collectAsState()
-    Box(Modifier.fillMaxSize().background(Ae.c.ink)) {
+    Box(Modifier.fillMaxSize()) {
         if (!paired) {
             SetupScreen()
             return@Box
@@ -55,7 +102,7 @@ fun AppRoot() {
         if (link != null) {
             ConfirmDialog(
                 title = "Pair with another instance?",
-                text = "This phone is paired with ${Repo.prefs.instanceName}. Pairing again unpairs it first.",
+                text = if (Repo.prefs.demo) "This leaves the demo." else "This phone is paired with ${Repo.prefs.instanceName}. Pairing again unpairs it first.",
                 confirm = "Unpair and continue",
                 onConfirm = { Repo.unpair() },
                 onDismiss = { if (Repo.paired.value) AppEvents.pairLink.value = null },

@@ -16,7 +16,6 @@ class AetherisApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Notifier.createChannels(this)
-        AppIcons.reconcile(this)
         val repo = Repo.init(this)
         // The live stream runs while the app is in front; in the background the periodic check
         // (CheckWorker) looks for questions and replies instead.
@@ -29,6 +28,9 @@ class AetherisApp : Application() {
 
             override fun onStop(owner: LifecycleOwner) {
                 repo.foreground.value = false
+                // Icon switches are applied only now: disabling the alias the open task was
+                // launched from makes Android close that task, so it must not happen in front.
+                AppIcons.reconcile(this@AetherisApp)
                 repo.stopStream()
             }
         })

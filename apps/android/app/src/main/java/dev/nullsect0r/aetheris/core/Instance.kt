@@ -51,7 +51,7 @@ object PairCode {
 data class PairLink(val server: String?, val code: String?)
 
 /**
- * aetheris://pair?server=<PUBLIC_URL>&code=<code> (the QR on the website's Settings → Devices).
+ * aetheris://pair?server=<PUBLIC_URL>&code=<code> (the QR on the website's Settings → Phones).
  * Returns null for anything else. A server that doesn't normalise, or a code that isn't 8
  * characters, comes back null in its field so the setup screen asks for it instead.
  */

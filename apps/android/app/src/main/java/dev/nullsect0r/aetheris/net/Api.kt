@@ -33,7 +33,7 @@ data class EventPage(val events: List<Event>, val more: Boolean)
  * The instance's HTTP API as the app sees it (docs/protocol.md): the web server's own routes and
  * the forwarded /api/a/… ones. Blocking calls; callers run them on Dispatchers.IO.
  */
-class Api(private val server: String, private val token: String = "") {
+class Api(private val server: String, private val token: String = "") : Backend {
     private val json = Event.json
     private val jsonType = "application/json".toMediaType()
 
@@ -70,18 +70,18 @@ class Api(private val server: String, private val token: String = "") {
 
     fun me(): DeviceMe = get(url("api", "device", "me"))
 
-    fun settings(): AppSettings = get(url("api", "settings"))
+    override fun settings(): AppSettings = get(url("api", "settings"))
 
-    fun putSettings(s: AppSettings): AppSettings {
+    override fun putSettings(s: AppSettings): AppSettings {
         val t = text(req(url("api", "settings")).put(json.encodeToString(AppSettings.serializer(), s).toRequestBody(jsonType)).build())
         return runCatching { json.decodeFromString<AppSettings>(t) }.getOrDefault(s)
     }
 
     // ---- forwarded to the backend (/api/a/…)
 
-    fun threads(): List<ThreadInfo> = get<ThreadList>(url("api", "a", "threads")).threads
+    override fun threads(): List<ThreadInfo> = get<ThreadList>(url("api", "a", "threads")).threads
 
-    fun events(thread: String, before: Long? = null, limit: Int = 200): EventPage {
+    override fun events(thread: String, before: Long?, limit: Int): EventPage {
         val o = json.parseToJsonElement(text(req(url("api", "a", "threads", thread, "events", query = mapOf(
             "before" to before?.toString(), "limit" to limit.toString(),
         ))).get().build())).jsonObject
@@ -89,28 +89,31 @@ class Api(private val server: String, private val token: String = "") {
         return EventPage(evs, (o["more"] as? JsonPrimitive)?.booleanOrNull ?: false)
     }
 
-    fun send(thread: String, text: String, clientId: String, to: String?): OkText = json.decodeFromString(text(req(url("api", "a", "threads", thread, "messages")).post(body(buildJsonObject {
+    override fun send(thread: String, text: String, clientId: String, to: String?): OkText = json.decodeFromString(text(req(url("api", "a", "threads", thread, "messages")).post(body(buildJsonObject {
         put("text", text); put("client_id", clientId); if (to != null) put("to", to)
     })).build()))
 
-    fun control(thread: String, action: String): OkText = json.decodeFromString(text(req(url("api", "a", "threads", thread, "control")).post(body(buildJsonObject {
+    override fun control(thread: String, action: String): OkText = json.decodeFromString(text(req(url("api", "a", "threads", thread, "control")).post(body(buildJsonObject {
         put("action", action)
     })).build()))
 
-    fun answer(qid: String, answer: String): OkText = json.decodeFromString(text(req(url("api", "a", "questions", qid, "answer")).post(body(buildJsonObject {
+    override fun answer(qid: String, answer: String): OkText = json.decodeFromString(text(req(url("api", "a", "questions", qid, "answer")).post(body(buildJsonObject {
         put("answer", answer)
     })).build()))
 
-    fun info(): BackendInfo = get(url("api", "a", "info"))
+    override fun info(): BackendInfo = get(url("api", "a", "info"))
 
     /** POST tts → the audio bytes and their content type. */
-    fun tts(text: String): Pair<ByteArray, String> {
+    override fun tts(text: String): Pair<ByteArray, String> {
         val r = req(url("api", "a", "tts")).header("accept", "audio/mpeg, audio/ogg").post(body(buildJsonObject { put("text", text) })).build()
         client.newCall(r).execute().use { res ->
             if (!res.isSuccessful) throw error(res.code, res.body?.string().orEmpty())
             return (res.body?.bytes() ?: ByteArray(0)) to (res.header("content-type") ?: "audio/mpeg")
         }
     }
+
+    override suspend fun stream(since: Long?, onEvent: (Event) -> Unit, onSignal: (StreamSignal) -> Unit) =
+        EventStream({ this }, since).run(onEvent, onSignal)
 
     /** The stream request (net/Stream.kt reads it). */
     fun streamRequest(since: Long?): Request = req(url("api", "a", "stream", query = mapOf("since" to since?.toString())))

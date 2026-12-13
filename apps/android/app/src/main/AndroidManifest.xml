@@ -37,7 +37,7 @@
             <!-- Not a launcher entry itself: the launcher icon is one of the aliases below
                  (Settings → App icon). Notifications and the pairing link open this activity
                  directly, so they work whichever alias is enabled. -->
-            <!-- Pairing link (QR on the website's Settings → Devices) -->
+            <!-- Pairing link (QR on the website's Settings → Phones) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
