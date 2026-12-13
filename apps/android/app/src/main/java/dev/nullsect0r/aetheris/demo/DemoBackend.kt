@@ -1,0 +1,259 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+
+package dev.nullsect0r.aetheris.demo
+
+import dev.nullsect0r.aetheris.core.Event
+import dev.nullsect0r.aetheris.net.ApiError
+import dev.nullsect0r.aetheris.net.AppSettings
+import dev.nullsect0r.aetheris.net.Backend
+import dev.nullsect0r.aetheris.net.BackendInfo
+import dev.nullsect0r.aetheris.net.EventPage
+import dev.nullsect0r.aetheris.net.LastInfo
+import dev.nullsect0r.aetheris.net.OkText
+import dev.nullsect0r.aetheris.net.StreamSignal
+import dev.nullsect0r.aetheris.net.ThreadInfo
+import dev.nullsect0r.aetheris.net.VoiceInfo
+import dev.nullsect0r.aetheris.net.WorkerInfo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * The offline demo (setup → Try the demo): the whole app API answered in this process with
+ * scripted data, ported from apps/web/scripts/mock-backend.mjs. It never opens a socket. State
+ * lives in memory and starts over each time the demo is entered.
+ */
+object DemoBackend : Backend {
+    private class T(
+        val id: String, val kind: String, val title: String, val project: String?,
+        var worker: WorkerInfo?, var paused: Boolean,
+    )
+
+    private class Q(val qid: String, val workerId: String, val project: String, val question: String, val options: List<String>, var answer: String? = null)
+
+    private val lock = Any()
+    private var nextId = 1L
+    private var nextTurn = 1
+    private var nextCall = 1
+    private val events = ArrayList<Event>()
+    private val subs = CopyOnWriteArrayList<(Event) -> Unit>()
+    private val threads = LinkedHashMap<String, T>()
+    private val questions = LinkedHashMap<String, Q>()
+    private val running = HashMap<String, Pair<String, Job>>() // thread → (turn, job)
+    private var settings = AppSettings()
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var seeded = false
+
+    private fun now() = System.currentTimeMillis() / 1000.0
+
+    /** Start over (entering or leaving the demo). */
+    fun reset() {
+        synchronized(lock) {
+            scope.cancel()
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            events.clear(); threads.clear(); questions.clear(); running.clear()
+            nextId = 1; nextTurn = 1; nextCall = 1
+            settings = AppSettings()
+            seeded = false
+        }
+    }
+
+    private fun emit(thread: String, kind: String, data: JsonObject, turn: String?, persist: Boolean = true, ts: Double = now()): Event {
+        val e: Event
+        synchronized(lock) {
+            e = Event(if (persist) nextId++ else null, ts, thread, kind, turn, data)
+            if (persist) events += e
+        }
+        subs.forEach { it(e) }
+        return e
+    }
+
+    private fun ids(): Pair<String, List<String>> = synchronized(lock) {
+        "demo-t${nextTurn++}" to DemoScript.calls.map { "demo-call-${nextCall++}" }
+    }
+
+    private fun steps(thread: String, text: String, actor: String): List<DemoStep> {
+        val w = threads[thread]?.worker
+        val (turn, callIds) = ids()
+        return DemoScript.turn(text, actor, w?.id, w?.kind, turn, callIds)
+    }
+
+    /** History so a fresh demo has something to show: the scripts replayed in the past, instantly. */
+    private fun seed() {
+        if (seeded) return
+        seeded = true
+        threads["main"] = T("main", "main", "Aetheris", null, null, false)
+        threads["project:lapboard"] = T("project:lapboard", "project", "lapboard", "lapboard",
+            WorkerInfo("w1a2b", "builder", "idle", 12, 340, "", "Navigate review fixes", "lapboard"), false)
+        threads["project:aetheris-app"] = T("project:aetheris-app", "project", "aetheris-app", "aetheris-app",
+            WorkerInfo("w7c3d", "builder", "idle", 3, 88, "", "Build the Aetheris app", "aetheris-app"), false)
+        threads["project:route-planner"] = T("project:route-planner", "project", "route-planner", "route-planner",
+            WorkerInfo("w9e01", "planner", "suspended", 4, 52, "", "Plan the route planner", "route-planner"), true)
+
+        var ts = now() - 3 * 3600
+        fun past(thread: String, kind: String, data: JsonObject, turn: String? = null) { emit(thread, kind, data, turn, ts = ts); ts += 5 }
+        fun pastTurn(thread: String, text: String, actor: String) {
+            for (s in steps(thread, text, actor)) {
+                ts += s.delayMs / 1000.0
+                if (s.persist) emit(thread, s.kind, s.data, s.turn, ts = ts)
+            }
+        }
+        fun msg(role: String, text: String, source: String) = buildJsonObject { put("role", role); put("text", text); put("source", source) }
+
+        past("main", "message", msg("user", "What's running right now?", "discord"))
+        pastTurn("main", "What's running right now?", "aetheris")
+        ts += 1800
+        past("project:lapboard", "message", msg("user", "Brief: re-sync the vendored brand package and check the share sheet still matches the new tokens.", "aetheris"))
+        pastTurn("project:lapboard", "re-sync the vendored brand package", "worker")
+        past("project:lapboard", "worker_state", buildJsonObject { put("worker_id", "w1a2b"); put("project", "lapboard"); put("state", "exited") })
+        threads.getValue("project:lapboard").worker = threads.getValue("project:lapboard").worker?.copy(state = "exited")
+        past("project:lapboard", "notice", buildJsonObject { put("text", "worker w1a2b exited (0). Send a message to resume it."); put("level", "warn") })
+        ts += 1800
+        past("project:aetheris-app", "message", msg("user", "Build the web app first, then Android.", "app"))
+        pastTurn("project:aetheris-app", "Build the web app first", "worker")
+        val q = Q("demo-q1", "w7c3d", "aetheris-app",
+            "Should the Android app use the same package-name style as Lapboard (dev.nullsect0r.aetheris)?",
+            listOf("Yes, dev.nullsect0r.aetheris", "Use com.aricummings.aetheris"))
+        questions[q.qid] = q
+        val qd = buildJsonObject {
+            put("qid", q.qid); put("worker_id", q.workerId); put("project", q.project); put("question", q.question)
+            put("options", JsonArray(q.options.map { JsonPrimitive(it) })); put("urgency", "normal")
+        }
+        past("project:aetheris-app", "question", qd)
+        past("main", "question", qd)
+    }
+
+    /** Plays a scripted turn in real time; worker turns mark the worker running, then idle. */
+    private fun play(thread: String, text: String, actor: String) {
+        val t = threads[thread] ?: return
+        val byWorker = actor == "worker" && t.worker != null
+        val steps = steps(thread, text, actor)
+        val turn = steps.first().turn!!
+        val job = scope.launch {
+            try {
+                if (byWorker) { t.worker = t.worker?.copy(state = "running"); t.paused = false }
+                for (s in steps) {
+                    if (s.delayMs > 0) delay(s.delayMs)
+                    emit(thread, s.kind, s.data, s.turn, s.persist)
+                }
+            } catch (e: CancellationException) {
+                withContext(NonCancellable) {
+                    emit(thread, "turn_end", buildJsonObject {
+                        put("seconds", 1); put("thinking_seconds", 0); put("tool_calls", 0); put("bash_calls", 0); put("status", "interrupted")
+                    }, turn)
+                }
+                throw e
+            } finally {
+                synchronized(lock) { if (running[thread]?.first == turn) running.remove(thread) }
+                if (byWorker && t.worker?.state == "running") t.worker = t.worker?.copy(state = "idle")
+                emit(thread, "threads_changed", JsonObject(emptyMap()), null, persist = false)
+            }
+        }
+        synchronized(lock) { running[thread] = turn to job }
+    }
+
+    // ------------------------------------------------------------------ Backend
+
+    override fun threads(): List<ThreadInfo> = synchronized(lock) {
+        seed()
+        threads.values.map { t ->
+            val last = events.lastOrNull { it.thread == t.id && it.kind == "message" }
+            ThreadInfo(
+                id = t.id, kind = t.kind, title = t.title, project = t.project,
+                cwd = t.project?.let { "~/Projects/$it" }, worker = t.worker, paused = t.paused,
+                pendingQuestions = questions.values.count { it.answer == null && "project:${it.project}" == t.id },
+                last = last?.let { LastInfo(it.ts, it.str("text")?.take(100), it.id) },
+            )
+        }
+    }
+
+    override fun events(thread: String, before: Long?, limit: Int): EventPage = synchronized(lock) {
+        seed()
+        val all = events.filter { it.thread == thread && (before == null || it.id!! < before) }
+        EventPage(all.takeLast(limit.coerceIn(1, 500)), all.size > limit)
+    }
+
+    override fun send(thread: String, text: String, clientId: String, to: String?): OkText {
+        val t = synchronized(lock) { seed(); threads[thread] } ?: throw ApiError(404, "Unknown thread")
+        if (text.isBlank()) throw ApiError(422, "Text required")
+        val e = emit(thread, "message", buildJsonObject { put("role", "user"); put("text", text); put("source", "app"); put("client_id", clientId) }, null)
+        // A worker-bound message answers its pending question, as on a real instance.
+        if (t.kind == "project" && to != "aetheris") {
+            questions.values.firstOrNull { it.answer == null && "project:${it.project}" == thread }?.let { answerQuestion(it, text) }
+        }
+        play(thread, text, if (t.kind == "project" && to != "aetheris") "worker" else "aetheris")
+        return OkText(true, null, e.id)
+    }
+
+    override fun control(thread: String, action: String): OkText {
+        val t = synchronized(lock) { seed(); threads[thread] } ?: throw ApiError(404, "Unknown thread")
+        if (t.kind == "main") throw ApiError(409, "Not for the main conversation")
+        val text = when (action) {
+            "pause" -> { t.paused = true; "Project paused" }
+            "resume" -> { t.paused = false; "Project resumed" }
+            "stop" -> { synchronized(lock) { running[thread] }?.second?.cancel(); t.worker = t.worker?.copy(state = "stopped"); "Worker stopped" }
+            "interrupt" -> {
+                val job = synchronized(lock) { running[thread] }?.second ?: throw ApiError(409, "Nothing is running")
+                job.cancel(); "Turn interrupted"
+            }
+            else -> throw ApiError(422, "Unknown action")
+        }
+        emit(thread, "notice", buildJsonObject { put("text", "$text (demo)"); put("level", "info") }, null)
+        emit(thread, "threads_changed", JsonObject(emptyMap()), null, persist = false)
+        return OkText(true, "$text.", null)
+    }
+
+    private fun answerQuestion(q: Q, answer: String) {
+        q.answer = answer
+        val d = buildJsonObject { put("qid", q.qid); put("answer", answer); put("by", "owner") }
+        emit("project:${q.project}", "question_answered", d, null)
+        emit("main", "question_answered", d, null)
+    }
+
+    override fun answer(qid: String, answer: String): OkText {
+        val q = synchronized(lock) { seed(); questions[qid] } ?: throw ApiError(404, "Unknown question")
+        if (q.answer != null) throw ApiError(409, "Already answered")
+        answerQuestion(q, answer)
+        return OkText(true, null, null)
+    }
+
+    override fun info() = BackendInfo("Aetheris", "demo", "You", VoiceInfo(false, null), false)
+
+    override fun tts(text: String): Pair<ByteArray, String> = throw ApiError(404, "Voice replies aren't available in the demo")
+
+    override fun settings(): AppSettings = synchronized(lock) { settings }
+
+    override fun putSettings(s: AppSettings): AppSettings = synchronized(lock) { settings = s; s }
+
+    override suspend fun stream(since: Long?, onEvent: (Event) -> Unit, onSignal: (StreamSignal) -> Unit) {
+        val ch = Channel<Event>(Channel.UNLIMITED)
+        val sub: (Event) -> Unit = { ch.trySend(it) }
+        val replay = synchronized(lock) {
+            seed()
+            subs += sub
+            if (since == null) emptyList() else events.filter { it.id!! > since }
+        }
+        try {
+            onSignal(StreamSignal.Connected)
+            replay.forEach(onEvent)
+            for (e in ch) onEvent(e)
+        } finally {
+            subs -= sub
+        }
+    }
+}

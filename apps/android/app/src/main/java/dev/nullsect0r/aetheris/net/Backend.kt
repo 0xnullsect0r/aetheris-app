@@ -1,0 +1,26 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+
+package dev.nullsect0r.aetheris.net
+
+import dev.nullsect0r.aetheris.core.Event
+
+/**
+ * What the app needs from an Aetheris instance (docs/protocol.md). [Api] is the real one over
+ * HTTP; [dev.nullsect0r.aetheris.demo.DemoBackend] is the offline demo. Blocking calls except
+ * [stream]; callers run them on Dispatchers.IO.
+ */
+interface Backend {
+    fun threads(): List<ThreadInfo>
+    fun events(thread: String, before: Long? = null, limit: Int = 200): EventPage
+    fun send(thread: String, text: String, clientId: String, to: String?): OkText
+    fun control(thread: String, action: String): OkText
+    fun answer(qid: String, answer: String): OkText
+    fun info(): BackendInfo
+    fun tts(text: String): Pair<ByteArray, String>
+    fun settings(): AppSettings
+    fun putSettings(s: AppSettings): AppSettings
+
+    /** The event stream from [since], until the calling coroutine is cancelled. */
+    suspend fun stream(since: Long?, onEvent: (Event) -> Unit, onSignal: (StreamSignal) -> Unit)
+}

@@ -61,6 +61,18 @@ A debug-signed release installs, but can't update a release-signed install, and 
 | `voice/` | Voice replies (`POST /api/a/tts`) and dictation (`SpeechRecognizer`) |
 | `ui/` | Setup (instance → pair by code, QR or `aetheris://pair` link), threads, chat, settings; `ui/theme` holds the tokens, icons and components |
 
+## Demo mode
+
+Setup → **Try the demo** runs the app with no instance: `demo/DemoBackend.kt` answers the whole
+API in-process (it implements `net/Backend`, like `Api`) with scripted data ported from
+`apps/web/scripts/mock-backend.mjs`: the main thread and three projects (idle, exited,
+paused) with history and a pending question; every message gets a scripted turn
+(`demo/DemoScript.kt`: streamed thinking, three tool calls including a Bash with output, the
+streamed reply); controls post notices; answering works; settings stay on the phone. It opens no
+socket (checked in airplane mode) and schedules no background check. A bar on every screen says
+"Demo — not connected to an instance" with **Exit demo**, which returns to setup and forgets the
+demo's state. For Google Play review, the demo is the app-access path (`store/listing.md`).
+
 ## App icons
 
 Settings → App icon switches the launcher icon between **Aetheris** (default: the mark in blue on

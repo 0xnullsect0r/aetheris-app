@@ -35,6 +35,11 @@ WHAT YOU CAN DO
   you turn them on.
 • Notifications when a worker has a question or Aetheris replies while the app is closed.
 
+TRY IT FIRST
+
+No instance yet? "Try the demo" on the first screen runs the whole app on your phone with made-up
+threads and scripted replies, offline.
+
 PAIRING
 
 Enter your instance's address, then the 8-character code from Settings → Phones on its website,
@@ -52,6 +57,14 @@ OPEN SOURCE
 
 Aetheris is free software under the Aethero General Public License (GNU AGPL-3.0).
 Source: https://github.com/0xnullsect0r/aetheris-app
+
+## App access (Play Console → App content → App access)
+
+All functionality needs the owner's own Aetheris server, except the built-in demo. Instructions for
+reviewers: "Open the app and tap **Try the demo** on the first screen. It runs entirely on the
+phone with scripted data (no account, no server, no network needed): open a thread, send a
+message, expand the activity line under a reply, answer the question card in aetheris-app, try
+Pause/Stop in a project's menu. **Exit demo** in the top bar returns to setup."
 
 ## Category
 

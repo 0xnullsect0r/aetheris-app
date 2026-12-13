@@ -121,7 +121,8 @@ fun SettingsScreen(onBack: () -> Unit) {
             LabelRule("Voice")
             SwitchRow(
                 "Voice replies",
-                if (backend?.voice?.tts == false) "Voice is off on your instance, so there's nothing to play."
+                if (demo) "Not available in the demo (it needs your instance's voice)."
+                else if (backend?.voice?.tts == false) "Voice is off on your instance, so there's nothing to play."
                 else "Read new replies aloud in the open thread, in your instance's voice.",
                 s.voiceReplies, { Repo.updateSettings(s.copy(voiceReplies = it)) },
             )
@@ -131,7 +132,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             LabelRule("Chat")
             SwitchRow("Show thinking by default", "Open a running turn's thinking as it streams.", s.showThinking, { Repo.updateSettings(s.copy(showThinking = it)) })
             SwitchRow("Notify me about questions", "When a worker asks you something while the app is closed. Checked about every 15 minutes.", s.notifyQuestions, { Repo.updateSettings(s.copy(notifyQuestions = it)) })
-            Text("These settings are kept on your instance and shared with the website.", style = AeType.small, color = Ae.c.label, modifier = Modifier.padding(top = 4.dp))
+            Text(if (demo) "In the demo these stay on this phone." else "These settings are kept on your instance and shared with the website.", style = AeType.small, color = Ae.c.label, modifier = Modifier.padding(top = 4.dp))
 
             Spacer(Modifier.height(32.dp))
             LabelRule("App icon")
