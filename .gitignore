@@ -1,0 +1,21 @@
+node_modules
+.next
+.data
+data/
+.env
+.env*.local
+*.tsbuildinfo
+next-env.d.ts
+__pycache__/
+.pytest_cache/
+apps/android/.gradle/
+apps/android/build/
+apps/android/app/build/
+apps/android/local.properties
+*.keystore
+*.jks
+.claude/
+# Kotlin package dev.nullsect0r.aetheris.data (the app's data layer), not a data volume
+!apps/android/app/src/*/java/dev/nullsect0r/aetheris/data/
+apps/android/.kotlin/
+!apps/web/.data-keep

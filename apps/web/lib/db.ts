@@ -1,0 +1,176 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+import "server-only";
+import { copyFileSync, mkdirSync } from "node:fs";
+import path from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+
+/**
+ * One SQLite file in DATA_DIR (default ./.data): the owner's sign-in (one person per instance),
+ * passkeys, paired devices and app settings. The conversation itself lives in the Aetheris
+ * backend; nothing of it is stored here.
+ *
+ * Migrations only add, so the previous image keeps running on the same file after a rollback.
+ * The file is copied to DATA_DIR/backups before any migration runs on existing data.
+ */
+export type Migration = string | ((d: DatabaseSync) => void);
+export const MIGRATIONS: Migration[] = [
+  `
+  CREATE TABLE owner (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    name           TEXT NOT NULL,
+    pass_hash      TEXT NOT NULL,
+    epoch          INTEGER NOT NULL DEFAULT 1,
+    session_salt   TEXT NOT NULL,
+    totp_secret    TEXT,
+    totp_last_step INTEGER,
+    created_at     INTEGER NOT NULL,
+    updated_at     INTEGER NOT NULL
+  );
+  CREATE TABLE passkeys (
+    id          TEXT PRIMARY KEY,
+    public_key  BLOB NOT NULL,
+    counter     INTEGER NOT NULL DEFAULT 0,
+    transports  TEXT NOT NULL DEFAULT '',
+    name        TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    last_used   INTEGER
+  );
+  CREATE TABLE recovery_codes (code_hash TEXT PRIMARY KEY, used_at INTEGER);
+  CREATE TABLE devices (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    token_hash  TEXT NOT NULL UNIQUE,
+    created_at  INTEGER NOT NULL,
+    last_seen   INTEGER,
+    last_ip     TEXT
+  );
+  CREATE TABLE pair_codes (code_hash TEXT PRIMARY KEY, name TEXT NOT NULL, expires_at INTEGER NOT NULL);
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE revoked_sessions (jti TEXT PRIMARY KEY, exp INTEGER NOT NULL);
+  CREATE TABLE audit (
+    id     INTEGER PRIMARY KEY,
+    ts     INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    ip     TEXT
+  );
+  CREATE INDEX audit_ts ON audit(ts);
+  `,
+];
+
+declare global {
+  var __aethDb: DatabaseSync | undefined;
+}
+
+export const dataDir = () => process.env.DATA_DIR || path.join(process.cwd(), ".data");
+
+export function migrate(d: DatabaseSync, backupDir?: string): { from: number; to: number; backup: string | null } {
+  d.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)");
+  const row = d.prepare("SELECT version FROM schema_version").get() as { version: number } | undefined;
+  if (!row) d.exec("INSERT INTO schema_version (version) VALUES (0)");
+  const version = row?.version ?? 0;
+  let backup: string | null = null;
+  if (version > 0 && version < MIGRATIONS.length && backupDir) {
+    mkdirSync(backupDir, { recursive: true });
+    const file = (d as unknown as { location?: () => string | null }).location?.();
+    if (file) {
+      backup = path.join(backupDir, `aetheris-v${version}-${Date.now()}.db`);
+      d.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      copyFileSync(file, backup);
+    }
+  }
+  for (let v = version; v < MIGRATIONS.length; v++) {
+    d.exec("BEGIN IMMEDIATE");
+    try {
+      const m = MIGRATIONS[v];
+      if (typeof m === "string") d.exec(m);
+      else m(d);
+      d.prepare("UPDATE schema_version SET version = ?").run(v + 1);
+      d.exec("COMMIT");
+    } catch (e) {
+      d.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  return { from: version, to: MIGRATIONS.length, backup };
+}
+
+function open(): DatabaseSync {
+  const dir = dataDir();
+  mkdirSync(dir, { recursive: true });
+  const d = new DatabaseSync(path.join(dir, "aetheris-web.db"));
+  d.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+  const m = migrate(d, path.join(dir, "backups"));
+  if (m.backup) console.log(`aetheris: database copied to ${m.backup} before migrating from version ${m.from}`);
+  return d;
+}
+
+export function db(): DatabaseSync {
+  globalThis.__aethDb ??= open();
+  return globalThis.__aethDb;
+}
+
+/** For tests: drop the cached handle so the next db() opens DATA_DIR afresh. */
+export function resetDb() {
+  globalThis.__aethDb?.close();
+  globalThis.__aethDb = undefined;
+}
+
+type P = SQLInputValue;
+export const all = <T>(sql: string, ...p: P[]) => db().prepare(sql).all(...p).map((r) => ({ ...r })) as T[];
+export const one = <T>(sql: string, ...p: P[]) => {
+  const r = db().prepare(sql).get(...p);
+  return (r ? { ...r } : undefined) as T | undefined;
+};
+export const run = (sql: string, ...p: P[]) => db().prepare(sql).run(...p);
+
+export function tx<T>(fn: () => T): T {
+  const d = db();
+  d.exec("BEGIN IMMEDIATE");
+  try {
+    const r = fn();
+    d.exec("COMMIT");
+    return r;
+  } catch (e) {
+    d.exec("ROLLBACK");
+    throw e;
+  }
+}
+
+export const now = () => Math.floor(Date.now() / 1000);
+
+export function audit(action: string, detail = "", ip?: string) {
+  run("INSERT INTO audit (ts, action, detail, ip) VALUES (?, ?, ?, ?)", now(), action, detail.slice(0, 1000), ip ?? null);
+  run("DELETE FROM audit WHERE ts < ?", now() - 365 * 86400);
+}
+
+/**
+ * The owner's app settings, shared by the website and every paired phone (docs/protocol.md,
+ * "Web-only endpoints"). Voice and dictation are off until the owner turns them on.
+ */
+export const DEFAULT_SETTINGS = {
+  voiceReplies: false,
+  dictation: false,
+  showThinking: false,
+  notifyQuestions: true,
+};
+export type Settings = typeof DEFAULT_SETTINGS;
+
+export function getSettings(): Settings {
+  const s: Record<string, unknown> = { ...DEFAULT_SETTINGS };
+  for (const r of all<{ key: string; value: string }>("SELECT key, value FROM settings WHERE key LIKE 'app.%'")) {
+    const k = r.key.slice(4);
+    if (k in DEFAULT_SETTINGS) s[k] = JSON.parse(r.value);
+  }
+  return s as Settings;
+}
+
+/** Applies the known boolean keys of `patch`; anything else is ignored. */
+export function setSettings(patch: Record<string, unknown>): Settings {
+  for (const [k, v] of Object.entries(patch)) {
+    if (!(k in DEFAULT_SETTINGS) || typeof v !== typeof DEFAULT_SETTINGS[k as keyof Settings]) continue;
+    run("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", `app.${k}`, JSON.stringify(v));
+  }
+  return getSettings();
+}

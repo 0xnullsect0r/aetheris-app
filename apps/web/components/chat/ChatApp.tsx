@@ -1,0 +1,292 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Composer } from "@/components/chat/Composer";
+import { Markdown } from "@/components/chat/Markdown";
+import { QuestionCard } from "@/components/chat/QuestionCard";
+import { clock, TurnBlock } from "@/components/chat/TurnBlock";
+import { useAetheris, type ThreadInfo } from "@/components/chat/useAetheris";
+import { BackIcon, GearIcon, InterruptIcon, PauseIcon, PlayIcon, SpeakerIcon, StopIcon } from "@/components/icons";
+import { Mark } from "@/components/Mark";
+import type { AeEvent, Item, ThreadState } from "@/lib/timeline";
+
+const ago = (ts: number) => {
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+};
+
+/** A one-line preview of markdown: no markers, one space between words. */
+export const plain = (md: string) => md.replace(/```[\s\S]*?```/g, " ").replace(/[*_`#>|]+/g, "").replace(/^\s*[-+]\s+/gm, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
+
+function threadState(t: ThreadInfo): string {
+  if (t.paused) return "paused";
+  return t.worker?.state ?? (t.kind === "main" ? "" : "none");
+}
+
+function Rail({ threads, current, connected }: { threads: ThreadInfo[] | null; current: string | null; connected: boolean }) {
+  return (
+    <nav className="rail" aria-label="Threads">
+      <div className="rail__head">
+        <Mark size={22} />
+        <span>Aetheris</span>
+        <span className="conn ml-auto" data-ok={connected} title={connected ? "Live" : "Reconnecting"}>{connected ? "live" : "offline"}</span>
+      </div>
+      <div className="rail__list">
+        {threads == null ? <p className="eyebrow px-4 py-3">Loading…</p> : null}
+        {threads?.map((t, i) => {
+          const st = threadState(t);
+          return (
+            <div key={t.id}>
+              {i === 1 ? <p className="eyebrow px-4 pt-4 pb-1">Projects</p> : null}
+              <Link className="tlink" href={`/chat/${encodeURIComponent(t.id)}`} aria-current={current === t.id ? "page" : undefined}>
+                <span className="tlink__name">{t.kind === "main" ? "Aetheris" : t.title}</span>
+                <span className="tlink__time">{t.last ? ago(t.last.ts) : ""}</span>
+                {t.last?.preview ? <span className="tlink__preview">{plain(t.last.preview)}</span> : null}
+                {st || t.pending_questions ? (
+                  <span className="tlink__meta">
+                    {st && st !== "none" ? <span className="state" data-state={st}>{st}</span> : null}
+                    {t.pending_questions ? <span className="badge" aria-label={`${t.pending_questions} open questions`}>{t.pending_questions}?</span> : null}
+                  </span>
+                ) : null}
+              </Link>
+            </div>
+          );
+        })}
+      </div>
+      <div className="rail__foot">
+        <Link className="icon-btn" href="/settings" data-variant="ghost">
+          <GearIcon /> Settings
+        </Link>
+      </div>
+    </nav>
+  );
+}
+
+function ItemView({ item, showThinking, who, onAnswer }: { item: Item; showThinking: boolean; who: string; onAnswer: (q: string, a: string) => Promise<{ ok: boolean; data: Record<string, unknown> }> }) {
+  switch (item.type) {
+    case "turn":
+      return <TurnBlock turn={item.turn} messages={item.messages} showThinking={showThinking} who={item.turn.actor && item.turn.actor !== "aetheris" ? who : "Aetheris"} />;
+    case "question":
+      return <QuestionCard q={item.question} onAnswer={onAnswer} />;
+    case "notice":
+      return <p className="notice" data-level={item.notice.level}>{item.notice.text}</p>;
+    case "message": {
+      const m = item.message;
+      if (m.role === "user") {
+        return (
+          <div className={`msg msg--user${m.pending ? " msg--pending" : ""}${m.failed ? " msg--failed" : ""}`}>
+            <div className="msg__label">
+              {m.source && m.source !== "app" ? <span className="msg__src">via {m.source}</span> : null}
+              <span className="msg__who">You</span>
+              <span className="msg__time">{m.failed ? "not sent" : m.pending ? "sending" : clock(m.ts)}</span>
+            </div>
+            <div className="msg__body">{m.text}</div>
+          </div>
+        );
+      }
+      if (m.role === "system") {
+        return (
+          <div className="msg msg--system">
+            <div className="msg__label"><span className="msg__src">{m.source === "events" ? "Worker events" : "System"} · {clock(m.ts)}</span></div>
+            <div className="msg__body"><Markdown text={m.text} /></div>
+          </div>
+        );
+      }
+      return (
+        <div className="msg">
+          <div className="msg__label">
+            <span className="msg__who">{m.source === "worker" ? who : "Aetheris"}</span>
+            <span className="msg__time">{clock(m.ts)}</span>
+            {m.urgency && m.urgency !== "normal" && m.urgency !== "low" ? <span className="state" data-state="error">{m.urgency}</span> : null}
+          </div>
+          <Markdown text={m.text} />
+        </div>
+      );
+    }
+  }
+}
+
+function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string; state: ThreadState | undefined; app: ReturnType<typeof useAetheris> }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  const prevHeight = useRef(0);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [speaking, setSpeaking] = useState<HTMLAudioElement | null>(null);
+  const id = info?.id ?? "";
+  const project = info?.kind === "project";
+  const who = project ? (info?.worker ? `${info.worker.kind} ${info.worker.id}` : "Worker") : "Aetheris";
+  const settings = app.settings;
+
+  // Stay pinned to the bottom while new content arrives, unless the owner scrolled up.
+  // Only new content scrolls (not opening a turn's timeline).
+  const last = state?.items.at(-1);
+  const signature = `${state?.items.length ?? 0}:${last?.key ?? ""}:${last?.type === "turn" ? `${last.turn.steps.length}:${last.turn.liveText.length}:${last.turn.liveThinking.length}:${last.messages.length}:${!!last.turn.end}` : ""}`;
+  const lastSig = useRef("");
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const changed = signature !== lastSig.current;
+    lastSig.current = signature;
+    if (atBottom.current && changed) el.scrollTop = el.scrollHeight;
+    else if (prevHeight.current && el.scrollHeight > prevHeight.current && el.scrollTop < 200) el.scrollTop += el.scrollHeight - prevHeight.current;
+    prevHeight.current = el.scrollHeight;
+  });
+
+  const onScroll = useCallback(() => {
+    const el = scroller.current;
+    if (!el) return;
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (el.scrollTop < 120 && state?.more) void app.loadOlder(id);
+  }, [app, id, state?.more]);
+
+  // Voice replies (off by default): new assistant messages in this thread are read out.
+  useEffect(() => {
+    if (!settings?.voiceReplies) return;
+    return app.subscribe((e: AeEvent) => {
+      if (e.thread !== id || e.kind !== "message" || e.data.role !== "assistant") return;
+      void fetch("/api/a/tts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: String(e.data.text ?? "").slice(0, 4000) }) })
+        .then((r) => (r.ok ? r.blob() : null))
+        .then((b) => {
+          if (!b) return;
+          const a = new Audio(URL.createObjectURL(b));
+          setSpeaking(a);
+          a.onended = () => setSpeaking(null);
+          void a.play().catch(() => setSpeaking(null));
+        });
+    });
+  }, [settings?.voiceReplies, app, id]);
+
+  const running = !!state && Object.values(state.turns).some((t) => !t.end) ;
+  const ctl = async (action: "interrupt" | "stop" | "pause" | "resume") => {
+    if (action === "stop" && !confirm("Stop this worker? Its session is kept; a new message resumes it.")) return;
+    setBusy(action);
+    const r = await app.control(id, action);
+    setBusy(null);
+    if (!r.ok) alert(String(r.data.error ?? "That didn't work."));
+  };
+
+  const items = state?.items ?? [];
+  return (
+    <section className="main" aria-label={info ? (info.kind === "main" ? "Aetheris" : info.title) : "Thread"}>
+      <header className="bar">
+        <Link className="icon-btn back" href="/chat" data-variant="ghost" aria-label="All threads"><BackIcon /></Link>
+        <div className="min-w-0">
+          <p className="bar__title">{info ? (info.kind === "main" ? "Aetheris" : info.title) : "…"}</p>
+          <p className="bar__sub">
+            {info?.kind === "main" ? "Your main conversation" : info?.worker ? `${info.worker.kind} ${info.worker.id} · ${info.paused ? "paused" : info.worker.state}${info.cwd ? ` · ${info.cwd}` : ""}` : info?.cwd ?? ""}
+          </p>
+        </div>
+        <div className="bar__actions">
+          {speaking ? (
+            <button type="button" className="icon-btn" onClick={() => { speaking.pause(); setSpeaking(null); }} aria-label="Stop reading aloud"><SpeakerIcon /> Stop</button>
+          ) : null}
+          {project ? (
+            <>
+              {info?.worker?.state === "running" || running ? (
+                <button type="button" className="icon-btn" disabled={busy != null} onClick={() => ctl("interrupt")} title="End the current turn; the session stays"><InterruptIcon /> <span className="hidden sm:inline">Interrupt</span></button>
+              ) : null}
+              {info?.paused ? (
+                <button type="button" className="icon-btn" disabled={busy != null} onClick={() => ctl("resume")}><PlayIcon /> <span className="hidden sm:inline">Resume</span></button>
+              ) : (
+                <button type="button" className="icon-btn" disabled={busy != null} onClick={() => ctl("pause")}><PauseIcon /> <span className="hidden sm:inline">Pause</span></button>
+              )}
+              <button type="button" className="icon-btn" data-tone="danger" disabled={busy != null || !info?.worker} onClick={() => ctl("stop")}><StopIcon /> <span className="hidden sm:inline">Stop</span></button>
+            </>
+          ) : null}
+        </div>
+      </header>
+      <div className="scroll" ref={scroller} onScroll={onScroll}>
+        <div className="convo">
+          {state?.more && items.length ? <p className="notice">Scroll up for older messages</p> : null}
+          {!state ? <p className="notice">Loading…</p> : null}
+          {state && !items.length ? (
+            <div className="empty">
+              <p className="eyebrow">{project ? "Project thread" : "Main conversation"}</p>
+              <p className="text-paper">
+                {project
+                  ? "Messages here go straight to this project's worker. Switch to Aetheris below to ask the orchestrator about it instead."
+                  : "Ask Aetheris anything: what's running, start a project, plan something, or hand work to a builder. Every thought and tool call shows up here as it happens."}
+              </p>
+            </div>
+          ) : null}
+          {items.map((it) => (
+            <ItemView key={it.key} item={it} showThinking={!!settings?.showThinking} who={who} onAnswer={app.answer} />
+          ))}
+        </div>
+      </div>
+      <Composer
+        project={project}
+        draftKey={id}
+        dictation={!!settings?.dictation}
+        onSend={(text, to) => {
+          atBottom.current = true;
+          void app.send(id, text, to);
+        }}
+      />
+    </section>
+  );
+}
+
+export function ChatApp() {
+  const app = useAetheris();
+  const pathname = usePathname();
+  const router = useRouter();
+  const raw = pathname.startsWith("/chat/") ? pathname.slice(6) : null;
+  const current = useMemo(() => {
+    if (!raw) return null;
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return null;
+    }
+  }, [raw]);
+  const [wide, setWide] = useState(true);
+  useEffect(() => {
+    const m = matchMedia("(min-width: 861px)");
+    const f = () => setWide(m.matches);
+    f();
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, []);
+
+  // On a wide screen /chat opens the main conversation.
+  const shown = current ?? (wide ? "main" : null);
+  useEffect(() => {
+    if (shown) void app.ensureLoaded(shown);
+  }, [shown, app.ensureLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (current && app.threads && !app.threads.some((t) => t.id === current)) {
+      // A project thread can disappear (archived); fall back to the list.
+      router.replace("/chat");
+    }
+  }, [current, app.threads, router]);
+
+  const info = app.threads?.find((t) => t.id === shown) ?? (shown === "main" ? ({ id: "main", kind: "main", title: "Aetheris", worker: null, paused: false, pending_questions: 0, last: null } as ThreadInfo) : null);
+
+  return (
+    <div className="app" data-view={current ? "thread" : "list"}>
+      <Rail threads={app.threads} current={shown} connected={app.connected} />
+      {app.backendDown && !app.threads ? (
+        <section className="main">
+          <div className="empty">
+            <p className="eyebrow">Can&apos;t reach Aetheris</p>
+            <p className="text-paper">The website is up, but the Aetheris backend isn&apos;t answering. Check that the aetheris service runs and that AETHERIS_API_URL and AETHERIS_APP_TOKEN match.</p>
+            <button type="button" className="btn btn-secondary" onClick={() => void app.reloadThreads()}>Try again</button>
+          </div>
+        </section>
+      ) : shown ? (
+        <ThreadView key={shown} id={shown} info={info} state={app.states[shown]} app={app} />
+      ) : (
+        <section className="main" />
+      )}
+    </div>
+  );
+}

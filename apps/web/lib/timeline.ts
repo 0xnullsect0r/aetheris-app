@@ -1,0 +1,386 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+
+/**
+ * Events (docs/protocol.md) → what a thread shows: messages, turns with their activity,
+ * questions and notices. Pure and framework-free: the web UI renders it, tests cover it, and the
+ * Android app implements the same rules.
+ */
+
+export interface AeEvent {
+  id?: number;
+  ts: number;
+  thread: string;
+  kind: string;
+  turn?: string | null;
+  data: Record<string, unknown>;
+}
+
+export interface ToolStep {
+  type: "tool";
+  callId: string;
+  name: string;
+  kind: "bash" | "tool" | "mcp" | "agent";
+  summary: string;
+  input: unknown;
+  parent: string | null;
+  result?: { output: string; isError: boolean; truncated: boolean };
+  ts: number;
+}
+export interface ThinkingStep {
+  type: "thinking";
+  text: string;
+  seconds: number;
+  ts: number;
+}
+export type Step = ToolStep | ThinkingStep;
+
+export interface TurnEnd {
+  seconds: number;
+  thinkingSeconds: number;
+  toolCalls: number;
+  bashCalls: number;
+  status: "done" | "error" | "interrupted";
+  costUsd?: number;
+}
+
+export interface Turn {
+  id: string;
+  actor: string;
+  label: string;
+  started: number;
+  steps: Step[];
+  /** Thinking streaming right now (thinking_delta), cleared when the block is persisted. */
+  liveThinking: string;
+  /** Reply text streaming right now (text_delta), cleared when its message arrives. */
+  liveText: string;
+  end: TurnEnd | null;
+}
+
+export interface Message {
+  key: string;
+  id?: number;
+  ts: number;
+  role: "user" | "assistant" | "system";
+  text: string;
+  source: string;
+  turn?: string;
+  clientId?: string;
+  pending?: boolean;
+  failed?: boolean;
+  urgency?: string;
+}
+
+export interface Question {
+  qid: string;
+  workerId: string;
+  project: string;
+  question: string;
+  options: string[];
+  urgency: string;
+  ts: number;
+  answer?: string;
+  by?: string;
+}
+
+export interface Notice {
+  key: string;
+  ts: number;
+  text: string;
+  level: "info" | "warn" | "error";
+}
+
+export type Item =
+  | { type: "message"; key: string; message: Message }
+  | { type: "turn"; key: string; turn: Turn; messages: Message[] }
+  | { type: "question"; key: string; question: Question }
+  | { type: "notice"; key: string; notice: Notice };
+
+export interface ThreadState {
+  /** Every item, oldest first. Turn-bound assistant messages live inside their turn. */
+  items: Item[];
+  turns: Record<string, Turn>;
+  questions: Record<string, Question>;
+  /** Event ids already applied (dedupe across paging, replay and live). */
+  seen: Set<number>;
+  oldestId: number | null;
+  newestId: number | null;
+  more: boolean;
+}
+
+export const emptyThread = (): ThreadState => ({ items: [], turns: {}, questions: {}, seen: new Set(), oldestId: null, newestId: null, more: true });
+
+const str = (v: unknown, d = "") => (typeof v === "string" ? v : d);
+const num = (v: unknown, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+
+function newTurn(id: string, ts: number, actor = "", label = ""): Turn {
+  return { id, actor, label, started: ts, steps: [], liveThinking: "", liveText: "", end: null };
+}
+
+/** Finds (or makes, at the end) the turn item for `id`. */
+function turnItem(s: ThreadState, id: string, ts: number): Extract<Item, { type: "turn" }> {
+  let t = s.turns[id];
+  if (!t) {
+    t = newTurn(id, ts);
+    s.turns[id] = t;
+    insertByTs(s, { type: "turn", key: `turn:${id}`, turn: t, messages: [] });
+  }
+  return s.items.find((i) => i.type === "turn" && i.turn.id === id) as Extract<Item, { type: "turn" }>;
+}
+
+/** Items stay in time order; an older page inserts before newer items. */
+function insertByTs(s: ThreadState, item: Item) {
+  const ts = itemTs(item);
+  let i = s.items.length;
+  while (i > 0 && itemTs(s.items[i - 1]) > ts) i--;
+  s.items.splice(i, 0, item);
+}
+
+function itemTs(i: Item): number {
+  switch (i.type) {
+    case "message":
+      return i.message.ts;
+    case "turn":
+      return i.turn.started;
+    case "question":
+      return i.question.ts;
+    case "notice":
+      return i.notice.ts;
+  }
+}
+
+/**
+ * Applies one event. Mutates and returns `s` (callers clone first when they need immutability;
+ * the UI wraps this in a reducer that copies the top-level object).
+ */
+export function apply(s: ThreadState, e: AeEvent): ThreadState {
+  if (e.id != null) {
+    if (s.seen.has(e.id)) return s;
+    s.seen.add(e.id);
+    if (s.oldestId == null || e.id < s.oldestId) s.oldestId = e.id;
+    if (s.newestId == null || e.id > s.newestId) s.newestId = e.id;
+  }
+  const d = e.data ?? {};
+  const turnId = e.turn ?? undefined;
+  switch (e.kind) {
+    case "message": {
+      const m: Message = {
+        key: e.id != null ? `m:${e.id}` : `m:${e.ts}`,
+        id: e.id,
+        ts: e.ts,
+        role: (["user", "assistant", "system"].includes(str(d.role)) ? d.role : "assistant") as Message["role"],
+        text: str(d.text),
+        source: str(d.source),
+        turn: turnId,
+        clientId: str(d.client_id) || undefined,
+        urgency: str(d.urgency) || undefined,
+      };
+      // The echo of an optimistic message replaces it.
+      if (m.clientId) {
+        const i = s.items.findIndex((x) => x.type === "message" && x.message.pending && x.message.clientId === m.clientId);
+        if (i >= 0) {
+          s.items.splice(i, 1);
+        }
+      }
+      if (m.role === "assistant" && turnId) {
+        const ti = turnItem(s, turnId, e.ts);
+        ti.messages.push(m);
+        ti.messages.sort((a, b) => a.ts - b.ts);
+        ti.turn.liveText = "";
+      } else {
+        insertByTs(s, { type: "message", key: m.key, message: m });
+      }
+      return s;
+    }
+    case "turn_start": {
+      if (!turnId) return s;
+      const existing = s.turns[turnId];
+      if (existing) {
+        existing.actor = str(d.actor, existing.actor);
+        existing.label = str(d.label, existing.label);
+        existing.started = Math.min(existing.started, e.ts);
+        // Re-sort: the turn may have been created late by an earlier-arriving step.
+        const i = s.items.findIndex((x) => x.type === "turn" && x.turn.id === turnId);
+        if (i >= 0) insertByTs(s, s.items.splice(i, 1)[0]);
+      } else {
+        const t = newTurn(turnId, e.ts, str(d.actor), str(d.label));
+        s.turns[turnId] = t;
+        insertByTs(s, { type: "turn", key: `turn:${turnId}`, turn: t, messages: [] });
+      }
+      return s;
+    }
+    case "thinking_delta": {
+      if (!turnId) return s;
+      turnItem(s, turnId, e.ts).turn.liveThinking += str(d.text);
+      return s;
+    }
+    case "text_delta": {
+      if (!turnId) return s;
+      turnItem(s, turnId, e.ts).turn.liveText += str(d.text);
+      return s;
+    }
+    case "thinking": {
+      if (!turnId) return s;
+      const t = turnItem(s, turnId, e.ts).turn;
+      t.steps.push({ type: "thinking", text: str(d.text), seconds: num(d.seconds), ts: e.ts });
+      t.liveThinking = "";
+      return s;
+    }
+    case "tool_call": {
+      if (!turnId) return s;
+      const t = turnItem(s, turnId, e.ts).turn;
+      const callId = str(d.call_id);
+      if (t.steps.some((x) => x.type === "tool" && x.callId === callId)) return s;
+      const kind = (["bash", "tool", "mcp", "agent"].includes(str(d.kind)) ? d.kind : "tool") as ToolStep["kind"];
+      t.steps.push({ type: "tool", callId, name: str(d.name, "tool"), kind, summary: str(d.summary), input: d.input ?? {}, parent: str(d.parent) || null, ts: e.ts });
+      return s;
+    }
+    case "tool_result": {
+      if (!turnId) return s;
+      const t = turnItem(s, turnId, e.ts).turn;
+      const step = t.steps.find((x): x is ToolStep => x.type === "tool" && x.callId === str(d.call_id));
+      const result = { output: str(d.output), isError: d.is_error === true, truncated: d.truncated === true };
+      if (step) step.result = result;
+      return s;
+    }
+    case "turn_end": {
+      if (!turnId) return s;
+      const t = turnItem(s, turnId, e.ts).turn;
+      const status = (["done", "error", "interrupted"].includes(str(d.status)) ? d.status : "done") as TurnEnd["status"];
+      t.end = {
+        seconds: num(d.seconds),
+        thinkingSeconds: num(d.thinking_seconds),
+        toolCalls: num(d.tool_calls),
+        bashCalls: num(d.bash_calls),
+        status,
+        costUsd: typeof d.cost_usd === "number" ? d.cost_usd : undefined,
+      };
+      t.liveThinking = "";
+      t.liveText = "";
+      return s;
+    }
+    case "question": {
+      const qid = str(d.qid);
+      if (!qid || s.questions[qid]) return s;
+      const q: Question = {
+        qid,
+        workerId: str(d.worker_id),
+        project: str(d.project),
+        question: str(d.question),
+        options: Array.isArray(d.options) ? d.options.filter((o): o is string => typeof o === "string") : [],
+        urgency: str(d.urgency, "normal"),
+        ts: e.ts,
+      };
+      s.questions[qid] = q;
+      insertByTs(s, { type: "question", key: `q:${qid}`, question: q });
+      return s;
+    }
+    case "question_answered": {
+      const q = s.questions[str(d.qid)];
+      if (q) {
+        q.answer = str(d.answer);
+        q.by = str(d.by, "owner");
+      }
+      return s;
+    }
+    case "notice": {
+      const level = (["info", "warn", "error"].includes(str(d.level)) ? d.level : "info") as Notice["level"];
+      const n: Notice = { key: e.id != null ? `n:${e.id}` : `n:${e.ts}`, ts: e.ts, text: str(d.text), level };
+      insertByTs(s, { type: "notice", key: n.key, notice: n });
+      return s;
+    }
+    default:
+      return s;
+  }
+}
+
+/** A message the owner just sent, shown until its echo (same client_id) arrives. */
+export function addPending(s: ThreadState, text: string, clientId: string, thread: string): ThreadState {
+  const m: Message = { key: `p:${clientId}`, ts: Date.now() / 1000, role: "user", text, source: "app", clientId, pending: true };
+  void thread;
+  s.items.push({ type: "message", key: m.key, message: m });
+  return s;
+}
+
+export function markFailed(s: ThreadState, clientId: string): ThreadState {
+  for (const i of s.items) if (i.type === "message" && i.message.clientId === clientId && i.message.pending) i.message.failed = true;
+  return s;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** "1 s", "12 s", "1 min 4 s". */
+export function fmtSeconds(sec: number): string {
+  const s = Math.max(1, Math.round(sec));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return r ? `${m} min ${r} s` : `${m} min`;
+}
+
+/**
+ * The collapsed line of a finished turn: "Thought for 12 s, ran 3 tool calls and 1 bash script".
+ * Zero parts are left out; a turn with nothing to tell says how long it took.
+ */
+export function turnSummary(end: TurnEnd): string {
+  const ran: string[] = [];
+  if (end.toolCalls > 0) ran.push(plural(end.toolCalls, "tool call", "tool calls"));
+  if (end.bashCalls > 0) ran.push(plural(end.bashCalls, "bash script", "bash scripts"));
+  const ranText = ran.join(" and ");
+  const thought = end.thinkingSeconds > 0 ? `Thought for ${fmtSeconds(end.thinkingSeconds)}` : "";
+  let out: string;
+  if (thought && ranText) out = `${thought}, ran ${ranText}`;
+  else if (thought) out = thought;
+  else if (ranText) out = `Ran ${ranText}`;
+  else out = `Worked for ${fmtSeconds(end.seconds)}`;
+  if (end.status === "interrupted") out += " · interrupted";
+  if (end.status === "error") out += " · failed";
+  return out;
+}
+
+/** Counts of a turn still running (from its steps so far). */
+export function liveCounts(t: Turn): { toolCalls: number; bashCalls: number } {
+  let toolCalls = 0;
+  let bashCalls = 0;
+  for (const s of t.steps) if (s.type === "tool") s.kind === "bash" ? bashCalls++ : toolCalls++;
+  return { toolCalls, bashCalls };
+}
+
+/** Claude Code's whimsical gerunds; "Combobulating" comes first. */
+export const GERUNDS = ["Combobulating", "Pondering", "Noodling", "Percolating", "Ruminating", "Cogitating", "Mulling", "Tinkering", "Synthesizing", "Marinating", "Brewing", "Untangling"];
+export const gerundAt = (elapsedSec: number) => GERUNDS[Math.floor(elapsedSec / 8) % GERUNDS.length];
+
+/** The one-line form of a tool call when the backend sent no summary. */
+export function toolLine(s: ToolStep): string {
+  if (s.summary) return s.summary;
+  const i = (s.input ?? {}) as Record<string, unknown>;
+  const pick = i.description ?? i.command ?? i.file_path ?? i.pattern ?? i.url ?? i.query ?? i.prompt;
+  return typeof pick === "string" ? pick.split("\n")[0].slice(0, 140) : "";
+}
+
+/** The command of a bash call (for the terminal block), if it has one. */
+export function bashCommand(s: ToolStep): string | null {
+  const i = (s.input ?? {}) as Record<string, unknown>;
+  return typeof i.command === "string" ? i.command : null;
+}
+
+/** Sub-agent calls nest under the call that started them. */
+export function nestSteps(steps: Step[]): { step: Step; children: Step[] }[] {
+  const top: { step: Step; children: Step[] }[] = [];
+  const byCall = new Map<string, { step: Step; children: Step[] }>();
+  for (const st of steps) {
+    const node = { step: st, children: [] as Step[] };
+    if (st.type === "tool" && st.parent && byCall.has(st.parent)) {
+      byCall.get(st.parent)!.children.push(st);
+      continue;
+    }
+    if (st.type === "tool") byCall.set(st.callId, node);
+    top.push(node);
+  }
+  return top;
+}
+
+/** A clone deep enough for React: new top-level object and arrays, same leaf objects mutated in place. */
+export function cloneThread(s: ThreadState): ThreadState {
+  return { ...s, items: [...s.items], turns: { ...s.turns }, questions: { ...s.questions } };
+}

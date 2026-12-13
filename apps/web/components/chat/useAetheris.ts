@@ -1,0 +1,175 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getJson, postJson } from "@/components/api";
+import { addPending, apply, cloneThread, emptyThread, markFailed, type AeEvent, type ThreadState } from "@/lib/timeline";
+
+export interface WorkerInfo {
+  id: string;
+  kind: string;
+  state: string;
+  turns: number;
+  steps: number;
+  activity: string;
+  task: string;
+}
+export interface ThreadInfo {
+  id: string;
+  kind: "main" | "project";
+  title: string;
+  project?: string;
+  cwd?: string;
+  worker: WorkerInfo | null;
+  paused: boolean;
+  pending_questions: number;
+  last: { ts: number; preview: string; event_id: number } | null;
+}
+export interface AppSettings {
+  voiceReplies: boolean;
+  dictation: boolean;
+  showThinking: boolean;
+  notifyQuestions: boolean;
+}
+
+/** Live events that never come back (deltas) don't move the resume point. */
+const LIVE = new Set(["thinking_delta", "text_delta", "threads_changed"]);
+
+/**
+ * One connection to the instance: the thread list, every thread's state, and the event stream
+ * (docs/protocol.md). Threads load their history on first open and page backwards on demand.
+ */
+export function useAetheris() {
+  const [threads, setThreads] = useState<ThreadInfo[] | null>(null);
+  // The thread states live in a ref and every event is applied exactly once (never inside a React
+  // updater, which may run twice); `version` re-renders whoever reads them.
+  const store = useRef<Record<string, ThreadState>>({});
+  const [, setVersion] = useState(0);
+  const bump = useCallback(() => setVersion((v) => v + 1), []);
+  const [connected, setConnected] = useState(false);
+  const [backendDown, setBackendDown] = useState(false);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const loaded = useRef(new Set<string>());
+  const refetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const listeners = useRef(new Set<(e: AeEvent) => void>());
+
+  const loadThreads = useCallback(async () => {
+    const r = await getJson<{ threads: ThreadInfo[] }>("/api/a/threads");
+    if (r) {
+      setThreads(r.threads);
+      setBackendDown(false);
+    } else setBackendDown(true);
+    return r?.threads ?? null;
+  }, []);
+
+  const refetchSoon = useCallback(() => {
+    if (refetchTimer.current) return;
+    refetchTimer.current = setTimeout(() => {
+      refetchTimer.current = null;
+      void loadThreads();
+    }, 800);
+  }, [loadThreads]);
+
+  const thread = (id: string) => (store.current[id] ??= emptyThread());
+  const applyEvents = useCallback((events: AeEvent[]) => {
+    for (const e of events) store.current[e.thread] = cloneThread(apply(thread(e.thread), e));
+    bump();
+  }, [bump]);
+
+  // The stream: resume from the newest event any thread reported, so nothing between the
+  // thread list and the connection is lost.
+  useEffect(() => {
+    let es: EventSource | null = null;
+    let stop = false;
+    void (async () => {
+      const list = await loadThreads();
+      void getJson<AppSettings>("/api/settings").then((s) => s && setSettings(s));
+      if (stop) return;
+      const since = Math.max(0, ...(list ?? []).map((t) => t.last?.event_id ?? 0));
+      es = new EventSource(`/api/a/stream${since ? `?since=${since}` : ""}`);
+      es.onopen = () => setConnected(true);
+      es.onerror = () => setConnected(false);
+      const on = (msg: MessageEvent) => {
+        let e: AeEvent;
+        try {
+          e = JSON.parse(msg.data) as AeEvent;
+        } catch {
+          return;
+        }
+        if (e.kind === "threads_changed") return refetchSoon();
+        applyEvents([e]);
+        for (const l of listeners.current) l(e);
+        if (!LIVE.has(e.kind) && ["message", "question", "question_answered", "worker_state", "turn_end", "turn_start"].includes(e.kind)) refetchSoon();
+      };
+      for (const k of ["message", "turn_start", "thinking_delta", "text_delta", "thinking", "tool_call", "tool_result", "turn_end", "question", "question_answered", "worker_state", "notice", "threads_changed"]) {
+        es.addEventListener(k, on as EventListener);
+      }
+      es.addEventListener("reset", () => {
+        loaded.current.clear();
+        store.current = {};
+        bump();
+        void loadThreads();
+      });
+    })();
+    return () => {
+      stop = true;
+      es?.close();
+    };
+  }, [applyEvents, loadThreads, refetchSoon, bump]);
+
+  /** First open of a thread: its newest page of history. */
+  const ensureLoaded = useCallback(
+    async (id: string) => {
+      if (loaded.current.has(id)) return;
+      loaded.current.add(id);
+      const r = await getJson<{ events: AeEvent[]; more: boolean }>(`/api/a/threads/${encodeURIComponent(id)}/events?limit=200`);
+      if (!r) {
+        loaded.current.delete(id);
+        return;
+      }
+      thread(id).more = r.more;
+      applyEvents(r.events);
+    },
+    [applyEvents],
+  );
+
+  const loadOlder = useCallback(
+    async (id: string) => {
+      const s = store.current[id];
+      if (!s || !s.more || s.oldestId == null) return;
+      const r = await getJson<{ events: AeEvent[]; more: boolean }>(`/api/a/threads/${encodeURIComponent(id)}/events?limit=200&before=${s.oldestId}`);
+      if (!r) return;
+      thread(id).more = r.more;
+      applyEvents(r.events);
+    },
+    [applyEvents],
+  );
+
+  const send = useCallback(async (id: string, text: string, to?: "worker" | "aetheris") => {
+    const clientId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    store.current[id] = cloneThread(addPending(thread(id), text, clientId, id));
+    bump();
+    const r = await postJson(`/api/a/threads/${encodeURIComponent(id)}/messages`, { text, client_id: clientId, ...(to ? { to } : {}) });
+    if (!r.ok) {
+      store.current[id] = cloneThread(markFailed(thread(id), clientId));
+      bump();
+    }
+    return r;
+  }, [bump]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const control = useCallback(async (id: string, action: "interrupt" | "stop" | "pause" | "resume") => {
+    const r = await postJson(`/api/a/threads/${encodeURIComponent(id)}/control`, { action });
+    refetchSoon();
+    return r;
+  }, [refetchSoon]);
+
+  const answer = useCallback((qid: string, text: string) => postJson(`/api/a/questions/${encodeURIComponent(qid)}/answer`, { answer: text }), []);
+
+  const subscribe = useCallback((fn: (e: AeEvent) => void) => {
+    listeners.current.add(fn);
+    return () => void listeners.current.delete(fn);
+  }, []);
+
+  return { threads, states: store.current, connected, backendDown, settings, setSettings, ensureLoaded, loadOlder, send, control, answer, subscribe, reloadThreads: loadThreads };
+}

@@ -1,0 +1,152 @@
+# The app protocol
+
+Two hops, one shape:
+
+```
+ Android app ─┐  device token (Bearer adv_…)
+              ├──▶ web (Next.js, apps/web) ──▶ Aetheris backend (Python, aetheris/app_api.py)
+ browser ─────┘  session cookie                 AETHERIS_APP_TOKEN (Bearer), never leaves the server
+```
+
+The web server is the only client of the backend. It authenticates the owner (passkey, password +
+TOTP) or a paired device, then forwards `/api/a/<path>` to the backend's `/app/v1/<path>` with the
+backend token. Bodies and responses pass through unchanged, so this one document describes both
+hops. All JSON, UTF-8. Times are unix seconds (float).
+
+## Threads
+
+A thread is one conversation the owner can read and write to.
+
+| id | What it is |
+|---|---|
+| `main` | The main conversation with Aetheris (the same history as the Discord DM while Discord is on). |
+| `project:<project>` | One project: its worker (planner or builder) and, when addressed, Aetheris. `<project>` is the worker's project name, URL-encoded in paths. |
+
+`GET threads` → `{"threads": [Thread, …]}`, `main` first, then projects by last activity.
+
+```json
+{"id": "project:lapboard", "kind": "project", "title": "lapboard", "project": "lapboard",
+ "cwd": "~/Projects/lapboard",
+ "worker": {"id": "w1a2b", "kind": "builder", "state": "running", "turns": 12, "steps": 340,
+            "activity": "9 steps this turn, last activity 0 min ago: `Bash` pnpm test", "task": "…"},
+ "paused": false, "pending_questions": 1,
+ "last": {"ts": 1765600000.0, "preview": "Tests pass; pushing v0.18.0", "event_id": 991}}
+```
+
+`worker.state`: `running` (a turn in flight) · `idle` (process up, between turns) · `suspended`
+(no process, resumes on the next message) · `exited` · `stopped` · `new`. `worker` is `null` for
+`main` and for a project without a worker record.
+
+## Events
+
+Everything that happens in a thread is an event:
+
+```json
+{"id": 1042, "ts": 1765600000.5, "thread": "main", "kind": "tool_call", "turn": "t7f3a",
+ "data": {…}}
+```
+
+`id` is a strictly increasing integer across all threads; it is present on **persisted** events
+and absent on **live-only** events (deltas), which are never replayed. `turn` groups the events of
+one turn (one brain turn, or one worker turn from message to result); it is absent on events that
+belong to no turn.
+
+| kind | persisted | data |
+|---|---|---|
+| `message` | yes | `role`: `user` · `assistant` · `system`; `text`; `source`: `app` · `discord` · `voice` · `aetheris` · `worker` · `events`; `client_id` (echo of the sender's id, for `user` from the app); `urgency` (deliveries) |
+| `turn_start` | yes | `actor`: `aetheris` or a worker id; `label` (e.g. `builder w1a2b`) |
+| `thinking_delta` | no | `block` (index), `text` (the next piece) |
+| `text_delta` | no | `block`, `text` |
+| `thinking` | yes | `block`, `text` (the whole block, summarized by the API), `seconds` |
+| `tool_call` | yes | `call_id`, `name`, `input` (object, strings over 64 KB cut), `kind`: `bash` · `tool` · `mcp` · `agent`, `summary` (one line), `parent` (call id of the sub-agent call that made it, or null) |
+| `tool_result` | yes | `call_id`, `output` (text, cut at 64 KB), `is_error`, `truncated` |
+| `turn_end` | yes | `seconds`, `thinking_seconds`, `tool_calls` (non-bash), `bash_calls`, `status`: `done` · `error` · `interrupted`, `cost_usd` (workers: the session's running total) |
+| `question` | yes | `qid`, `worker_id`, `project`, `question`, `options` (strings, may be empty), `urgency` |
+| `question_answered` | yes | `qid`, `answer`, `by` (`owner` · `aetheris`) |
+| `worker_state` | yes | `worker_id`, `project`, `state`, `activity` |
+| `notice` | yes | `text`, `level`: `info` · `warn` · `error` |
+| `threads_changed` | no | `{}`: refetch the thread list |
+
+A **bash call** is a `tool_call` whose `kind` is `bash` (Claude Code's `Bash`, or Aetheris's own
+shell/ssh tools). Every other call counts as a tool call. The collapsed summary of a turn is built
+from its `turn_end`:
+
+> Thought for 12 s, ran 3 tool calls and 1 bash script
+
+Clients show only messages by default. A running turn shows a spinner (“Combobulating…”) and,
+behind a toggle, its thinking as it streams. A finished turn collapses to the summary line; tapping
+it shows the turn's thinking, every tool call with its input, and every result. Tool inputs and
+outputs are fetched with the events; nothing extra is requested on tap.
+
+## Reading
+
+`GET threads/{id}/events?before=<event id>&limit=<n ≤ 500, default 200>` →
+`{"events": [Event, …], "more": true}`, oldest first, the `limit` newest events with `id <
+before` (no `before`: the newest). Clients page backwards with the smallest `id` they hold.
+
+`GET stream?since=<event id>` → `text/event-stream`. First every persisted event with `id >
+since` (at most 2000; if there are more, one `reset` event is sent instead and the client reloads
+its threads), then live events as they happen:
+
+```
+id: 1043
+event: tool_result
+data: {"id":1043,"ts":…,"thread":"project:lapboard","kind":"tool_result","turn":"t9c1d","data":{…}}
+
+event: text_delta
+data: {"ts":…,"thread":"main","kind":"text_delta","turn":"t7f3a","data":{"block":1,"text":"On it"}}
+
+: ping
+```
+
+Live events carry no `id:` line, so `Last-Event-ID` always names the last persisted event and a
+reconnect resumes exactly. A `: ping` comment comes every 15 s. Without `since`, only live events
+and events from now on are sent.
+
+## Writing
+
+`POST threads/{id}/messages` `{"text": "…", "client_id": "c-…", "to": "worker" | "aetheris"}` →
+`202 {"ok": true, "event_id": 1044}`. The message is stored and echoed as a `message` event with
+the same `client_id`; the answer streams in as events. In a project thread, `to` defaults to
+`worker` (as writing in a Discord project thread); a text that starts with the wake word (“Aetheris,
+…”) or `to: "aetheris"` goes to Aetheris instead, with that thread as context. A paused project is
+resumed by a message. If the worker has a pending question, a `worker`-bound message answers it.
+
+`POST threads/{id}/control` `{"action": "interrupt" | "stop" | "pause" | "resume"}` →
+`{"ok": true, "text": "…"}`. `interrupt` ends the worker's current turn (the session stays and
+resumes with the next message); `stop` stops the worker; `pause`/`resume` as Aetheris's project
+pause. Not for `main` (409).
+
+`POST questions/{qid}/answer` `{"answer": "…"}` → `{"ok": true}` or `409` (already answered).
+
+## Other
+
+`GET info` → `{"name": "Aetheris", "version": "…", "owner": "Ari", "voice": {"tts": true,
+"provider": "elevenlabs"}, "discord": true}`.
+
+`GET status` → `{"availability": "…", "budget": "API spend today $1.20/$10, month …",
+"workers": [ … same objects as Thread.worker, with project … ]}`.
+
+`POST tts` `{"text": "…"}` → `audio/mpeg` (or `audio/ogg`), using the backend's configured voice
+(ElevenLabs or local). `404` when voice is off on the backend. Clients only call it when the
+owner turned voice replies on in the app's settings (off by default).
+
+## Errors
+
+`401` bad token · `404` unknown thread/question · `409` conflict (state does not allow it) · `422`
+bad body · `503` backend not ready. Body: `{"error": "…"}`. The web server answers `502
+{"error": "backend unreachable"}` when it cannot reach the backend.
+
+## Web-only endpoints (apps/web)
+
+Not forwarded; the web server answers these itself.
+
+| Route | Who | What |
+|---|---|---|
+| `POST /api/device/pair` `{"code", "name"}` | anyone with a code | → `{"token": "adv_…", "device": {"id", "name"}, "instance": {"name", "url"}}`. Code: 8 characters from Settings → Devices, single use, 10 minutes. |
+| `GET /api/device/me` | device | → `{"device": {…}, "instance": {…}, "settings": {…}}` |
+| `GET /api/instance` | anyone | → `{"name": "Aetheris", "url": "<PUBLIC_URL>", "setup": false, "version": "…"}`. The app checks an entered instance URL with it before pairing. |
+| `GET/PUT /api/settings` | owner, device | the owner's app settings: `{"voiceReplies": false, "dictation": false, "showThinking": false, "notifyQuestions": true}` |
+| `/api/auth/*`, `/api/account/*`, `/api/devices*` | browser | sign-in, passkeys, TOTP, devices (single user) |
+
+Pairing link (QR on the Devices page): `aetheris://pair?server=<PUBLIC_URL>&code=<code>`.

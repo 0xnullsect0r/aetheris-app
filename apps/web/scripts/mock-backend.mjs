@@ -1,0 +1,192 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+//
+// A stand-in for the Aetheris backend's app API (docs/protocol.md), for developing and testing
+// the web and Android clients without a real brain. It answers every message with a scripted
+// turn: streamed thinking, a few tool calls (one bash), streamed text, then the reply.
+//
+//   MOCK_PORT=8765 AETHERIS_APP_TOKEN=dev-token node scripts/mock-backend.mjs
+import http from "node:http";
+
+const PORT = Number(process.env.MOCK_PORT || 8765);
+const TOKEN = process.env.AETHERIS_APP_TOKEN || "dev-token";
+const FAST = process.env.MOCK_FAST === "1";
+const sleep = (ms) => new Promise((r) => setTimeout(r, FAST ? Math.min(ms, 5) : ms));
+
+let nextId = 1;
+const events = [];
+const subs = new Set();
+const now = () => Date.now() / 1000;
+const rid = (p) => p + Math.random().toString(16).slice(2, 6);
+
+const threads = {
+  main: { id: "main", kind: "main", title: "Aetheris", worker: null, paused: false },
+  "project:lapboard": { id: "project:lapboard", kind: "project", title: "lapboard", project: "lapboard", cwd: "~/Projects/lapboard", worker: { id: "w1a2b", kind: "builder", state: "idle", turns: 12, steps: 340, activity: "", task: "Navigate review fixes" }, paused: false },
+  "project:aetheris-app": { id: "project:aetheris-app", kind: "project", title: "aetheris-app", project: "aetheris-app", cwd: "~/Projects/aetheris-app", worker: { id: "w7c3d", kind: "builder", state: "running", turns: 3, steps: 88, activity: "", task: "Build the Aetheris app" }, paused: false },
+  "project:route-planner": { id: "project:route-planner", kind: "project", title: "route-planner", project: "route-planner", cwd: "~/Projects/route-planner", worker: { id: "w9e01", kind: "planner", state: "suspended", turns: 4, steps: 52, activity: "", task: "Plan the route planner" }, paused: true },
+};
+const questions = {};
+
+function emit(thread, kind, data, turn, persist = true) {
+  const e = { ts: now(), thread, kind, ...(turn ? { turn } : {}), data };
+  if (persist) {
+    e.id = nextId++;
+    events.push(e);
+  }
+  const line = (persist ? `id: ${e.id}\n` : "") + `event: ${kind}\ndata: ${JSON.stringify(e)}\n\n`;
+  for (const s of subs) s.write(line);
+  return e;
+}
+
+async function streamText(thread, turn, kind, text, block) {
+  const words = text.split(/(\s+)/);
+  let buf = "";
+  for (const w of words) {
+    buf += w;
+    if (buf.length > 12) {
+      emit(thread, kind, { block, text: buf }, turn, false);
+      buf = "";
+      await sleep(35);
+    }
+  }
+  if (buf) emit(thread, kind, { block, text: buf }, turn, false);
+}
+
+async function scriptedTurn(thread, text, actor = "aetheris") {
+  const turn = rid("t");
+  const t0 = now();
+  const w = threads[thread]?.worker;
+  emit(thread, "turn_start", { actor: actor === "aetheris" ? "aetheris" : w?.id, label: actor === "aetheris" ? "" : `${w?.kind} ${w?.id}` }, turn);
+  if (w && actor !== "aetheris") w.state = "running";
+  emit(thread, "threads_changed", {}, undefined, false);
+  const th = `The owner asked: "${text.slice(0, 80)}". I should check what's actually running before answering, rather than relying on memory. Let me look at the worker states and the git log of the repo, then summarize in two or three sentences.`;
+  const ts = now();
+  await streamText(thread, turn, "thinking_delta", th, 0);
+  emit(thread, "thinking", { block: 0, text: th, seconds: Math.round((now() - ts) * 10) / 10 }, turn);
+  emit(thread, "message", { role: "assistant", text: "On it: checking the workers and the repo.", source: actor === "aetheris" ? "aetheris" : "worker" }, turn);
+  const calls = [
+    { name: "workers", kind: "tool", input: { action: "list" }, summary: "workers list", out: "w1a2b [builder] lapboard — idle, 12 turns\nw7c3d [builder] aetheris-app — running, 3 turns, 88 steps" },
+    { name: "Bash", kind: "bash", input: { command: "cd ~/Projects/lapboard && git log --oneline -5", description: "Last five commits" }, summary: "Last five commits", out: "3141a2e Vendored brand re-synced\nff41fad Icons: Lapboard's mark in its accent\n17a461a Restyle: after set\n1dff9b6 Vendored brand re-synced\n1786130 View-as: links scanners can't spend" },
+    { name: "Read", kind: "tool", input: { file_path: "~/Projects/lapboard/README.md" }, summary: "~/Projects/lapboard/README.md", out: "# LAPBOARD\n\nA self-hosted logbook for TrackAddict drives…" },
+  ];
+  let bash = 0;
+  let tools = 0;
+  for (const c of calls) {
+    const id = rid("toolu_");
+    emit(thread, "tool_call", { call_id: id, name: c.name, input: c.input, kind: c.kind, summary: c.summary, parent: null }, turn);
+    await sleep(700);
+    emit(thread, "tool_result", { call_id: id, output: c.out, is_error: false, truncated: false }, turn);
+    c.kind === "bash" ? bash++ : tools++;
+  }
+  const reply = `Here's where things stand:\n\n- **lapboard** — idle after 12 turns; last commit \`3141a2e\` re-synced the brand.\n- **aetheris-app** — the builder is running (88 steps so far).\n\n\`\`\`sh\ngit log --oneline -1\n3141a2e Vendored brand re-synced\n\`\`\`\n\nWant me to start anything else?`;
+  await streamText(thread, turn, "text_delta", reply, 1);
+  emit(thread, "message", { role: "assistant", text: reply, source: actor === "aetheris" ? "aetheris" : "worker" }, turn);
+  const secs = now() - t0;
+  emit(thread, "turn_end", { seconds: Math.round(secs * 10) / 10, thinking_seconds: Math.max(1, Math.round((now() - ts) / 3)), tool_calls: tools, bash_calls: bash, status: "done" }, turn);
+  if (w && actor !== "aetheris") w.state = "idle";
+  emit(thread, "threads_changed", {}, undefined, false);
+}
+
+// Some history so a fresh client has something to show.
+(async () => {
+  emit("main", "message", { role: "user", text: "What's running right now?", source: "discord" });
+  await scriptedTurn("main", "What's running right now?");
+  emit("project:aetheris-app", "message", { role: "user", text: "Build the web app first, then Android.", source: "app" });
+  await scriptedTurn("project:aetheris-app", "Build the web app first", "worker");
+  const qid = "q" + Math.random().toString(16).slice(2, 8);
+  questions[qid] = { qid, worker_id: "w7c3d", project: "aetheris-app", question: "Should the Android app use the same package-name style as Lapboard (dev.nullsect0r.aetheris)?", options: ["Yes, dev.nullsect0r.aetheris", "Use com.aricummings.aetheris"], urgency: "normal" };
+  emit("project:aetheris-app", "question", questions[qid]);
+  emit("main", "question", questions[qid]);
+  emit("project:lapboard", "notice", { text: "worker w1a2b exited (0). Send a message to resume it.", level: "warn" });
+})();
+
+function threadList() {
+  return Object.values(threads).map((t) => {
+    const last = [...events].reverse().find((e) => e.thread === t.id && e.kind === "message");
+    const pend = Object.values(questions).filter((q) => !q.answer && `project:${q.project}` === t.id).length;
+    return { ...t, pending_questions: pend, last: last ? { ts: last.ts, preview: String(last.data.text).slice(0, 100), event_id: last.id } : null };
+  });
+}
+
+const json = (res, code, body) => {
+  res.writeHead(code, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+};
+const body = (req) => new Promise((r) => {
+  let s = "";
+  req.on("data", (c) => (s += c));
+  req.on("end", () => {
+    try {
+      r(JSON.parse(s || "{}"));
+    } catch {
+      r(null);
+    }
+  });
+});
+
+http
+  .createServer(async (req, res) => {
+    const u = new URL(req.url, "http://x");
+    if (req.headers.authorization !== `Bearer ${TOKEN}`) return json(res, 401, { error: "unauthorized" });
+    const p = u.pathname.replace(/^\/app\/v1\//, "");
+    const seg = p.split("/").map(decodeURIComponent);
+    if (p === "info") return json(res, 200, { name: "Aetheris", version: "mock", owner: "Ari", voice: { tts: false, provider: "" }, discord: true });
+    if (p === "status") return json(res, 200, { availability: "dm (normal)", budget: "API spend today $0.42/$10", workers: Object.values(threads).filter((t) => t.worker).map((t) => ({ ...t.worker, project: t.project })) });
+    if (p === "threads") return json(res, 200, { threads: threadList() });
+    if (seg[0] === "threads" && seg[2] === "events") {
+      const before = Number(u.searchParams.get("before") || Infinity);
+      const limit = Math.min(500, Number(u.searchParams.get("limit") || 200));
+      const all = events.filter((e) => e.thread === seg[1] && e.id < before);
+      return json(res, 200, { events: all.slice(-limit), more: all.length > limit });
+    }
+    if (seg[0] === "threads" && seg[2] === "messages" && req.method === "POST") {
+      const b = await body(req);
+      if (!b?.text) return json(res, 422, { error: "text required" });
+      const t = threads[seg[1]];
+      if (!t) return json(res, 404, { error: "unknown thread" });
+      const e = emit(seg[1], "message", { role: "user", text: b.text, source: "app", client_id: b.client_id });
+      json(res, 202, { ok: true, event_id: e.id });
+      void scriptedTurn(seg[1], b.text, t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris");
+      return;
+    }
+    if (seg[0] === "threads" && seg[2] === "control" && req.method === "POST") {
+      const b = await body(req);
+      const t = threads[seg[1]];
+      if (!t || t.kind === "main") return json(res, 409, { error: "not for main" });
+      if (b.action === "pause") t.paused = true;
+      if (b.action === "resume") t.paused = false;
+      if (b.action === "stop" && t.worker) t.worker.state = "stopped";
+      emit(seg[1], "notice", { text: `${b.action} by the owner`, level: "info" });
+      emit(seg[1], "threads_changed", {}, undefined, false);
+      return json(res, 200, { ok: true, text: `${b.action}: done` });
+    }
+    if (seg[0] === "questions" && seg[2] === "answer" && req.method === "POST") {
+      const b = await body(req);
+      const q = questions[seg[1]];
+      if (!q) return json(res, 404, { error: "unknown question" });
+      if (q.answer) return json(res, 409, { error: "already answered" });
+      q.answer = b.answer;
+      emit(`project:${q.project}`, "question_answered", { qid: q.qid, answer: b.answer, by: "owner" });
+      emit("main", "question_answered", { qid: q.qid, answer: b.answer, by: "owner" });
+      return json(res, 200, { ok: true });
+    }
+    if (p === "tts") return json(res, 404, { error: "voice is off" });
+    if (p === "stream") {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+      const since = Number(u.searchParams.get("since") || 0);
+      if (u.searchParams.has("since")) {
+        const back = events.filter((e) => e.id > since);
+        if (back.length > 2000) res.write(`event: reset\ndata: {}\n\n`);
+        else for (const e of back) res.write(`id: ${e.id}\nevent: ${e.kind}\ndata: ${JSON.stringify(e)}\n\n`);
+      }
+      subs.add(res);
+      const ping = setInterval(() => res.write(": ping\n\n"), 15000);
+      req.on("close", () => {
+        clearInterval(ping);
+        subs.delete(res);
+      });
+      return;
+    }
+    json(res, 404, { error: "not found" });
+  })
+  .listen(PORT, () => console.log(`mock Aetheris backend on :${PORT} (token ${TOKEN})`));
