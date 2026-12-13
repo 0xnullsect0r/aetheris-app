@@ -25,6 +25,8 @@ export interface PushPayload {
   body: string;
   event_id: number;
   qid?: string;
+  /** A question's answer choices (the phone offers them as notification actions, also on a watch). */
+  options?: string[];
 }
 
 interface AeEvent {
@@ -55,7 +57,7 @@ export function classify(e: AeEvent, settings = { notifyMessages: true, notifyQu
   }
   // A question reaches both the project thread and main: notify once, for the project's copy.
   if (e.kind === "question" && settings.notifyQuestions && (e.thread !== "main" || !str(d.project))) {
-    return { v: 1, kind: "question", thread: e.thread, title: `Question · ${str(d.project) || threadTitle(e.thread)}`, body: clip(str(d.question), 600), event_id: e.id, qid: str(d.qid) };
+    return { v: 1, kind: "question", thread: e.thread, title: `Question · ${str(d.project) || threadTitle(e.thread)}`, body: clip(str(d.question), 600), event_id: e.id, qid: str(d.qid), options: Array.isArray(d.options) ? d.options.filter((o): o is string => typeof o === "string").slice(0, 5) : [] };
   }
   if (e.kind === "notice" && str(d.source) === "worker_note" && settings.notifyMilestones) {
     const body = clip(str(d.text));

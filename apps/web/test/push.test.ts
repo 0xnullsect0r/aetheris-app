@@ -15,6 +15,7 @@ describe("what gets pushed", () => {
   });
   it("a question once (the project's copy), milestones from workers' notes only", () => {
     expect(classify(ev("question", { qid: "q1", project: "lapboard", question: "Ship it?" }, "project:lapboard"))).toMatchObject({ kind: "question", qid: "q1" });
+    expect(classify(ev("question", { qid: "q2", project: "a", question: "?", options: ["Yes", "No", 3] }, "project:a"))?.options).toEqual(["Yes", "No"]);
     expect(classify(ev("question", { qid: "q1", project: "lapboard", question: "Ship it?" }, "main"))).toBeNull();
     expect(classify(ev("notice", { source: "worker_note", text: "v1.2 released" }, "project:inis"))).toMatchObject({ kind: "milestone", title: "inis" });
     expect(classify(ev("notice", { text: "Paused." }, "project:inis"))).toBeNull();

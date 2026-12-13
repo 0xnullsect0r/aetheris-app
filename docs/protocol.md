@@ -204,6 +204,7 @@ Not forwarded; the web server answers these itself.
 | Route | Who | What |
 |---|---|---|
 | `POST /api/device/pair` `{"code", "name"}` | anyone with a code | → `{"token": "adv_…", "device": {"id", "name"}, "instance": {"name", "url"}}`. Code: 8 characters from Settings → Phones, single use, 10 minutes. |
+| `POST /api/device/pair-code` `{"name"?}` | device | → `{"code", "expiresAt"}`: a pairing code for a companion device (the phone's Set up watch), which pairs through `/api/device/pair` as its own device. 10 an hour. |
 | `GET /api/device/me` | device | → `{"device": {…}, "instance": {…}, "settings": {…}}` |
 | `GET /api/instance` | anyone | → `{"name": "Aetheris", "url": "<PUBLIC_URL>", "setup": false, "version": "…"}`. The app checks an entered instance URL with it before pairing. |
 | `GET/PUT /api/settings` | owner, device | the owner's app settings: `{"voiceReplies": false, "dictation": false, "showThinking": false, "notifyQuestions": true}` |
