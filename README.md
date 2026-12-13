@@ -35,6 +35,11 @@ as it streams, then one line you can tap to see every tool call, command and out
   through call by call, sub-agents nested under the call that started them.
 - **Control:** answer agents' questions with one tap, interrupt a turn, pause, resume or stop a
   worker.
+- **Notifications in seconds, without Google:** questions (high importance), every message from
+  Aetheris, and agents' milestones are pushed through UnifiedPush (for example a self-hosted ntfy;
+  [docs/push.md](docs/push.md)), end-to-end encrypted. Tap one to open its thread.
+- **Images both ways:** send a screenshot to Aetheris or any agent (paste, drop or attach); agents
+  send images back with `send_image`. They show inline; tap to enlarge and save.
 - **Voice** is a setting, off by default: replies read aloud by the orchestrator's voice
   (ElevenLabs or local), and dictation into the message box.
 - **One owner per instance.** No accounts to manage: the first visit to `/setup` makes the owner;

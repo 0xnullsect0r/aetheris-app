@@ -108,7 +108,7 @@ describe("phones", () => {
 
   it("settings default to voice and dictation off, and only known keys are stored", async () => {
     const { getSettings, setSettings } = await import("@/lib/db");
-    expect(getSettings()).toEqual({ voiceReplies: false, dictation: false, showThinking: false, notifyQuestions: true });
-    expect(setSettings({ voiceReplies: true, evil: 1, dictation: "yes" })).toEqual({ voiceReplies: true, dictation: false, showThinking: false, notifyQuestions: true });
+    expect(getSettings()).toEqual({ voiceReplies: false, dictation: false, showThinking: false, notifyQuestions: true, notifyMessages: true, notifyMilestones: true });
+    expect(setSettings({ voiceReplies: true, evil: 1, dictation: "yes" })).toEqual({ voiceReplies: true, dictation: false, showThinking: false, notifyQuestions: true, notifyMessages: true, notifyMilestones: true });
   });
 });

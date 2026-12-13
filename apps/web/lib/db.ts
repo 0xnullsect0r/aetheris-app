@@ -57,6 +57,13 @@ export const MIGRATIONS: Migration[] = [
   );
   CREATE INDEX audit_ts ON audit(ts);
   `,
+  // Push (docs/push.md): a phone's UnifiedPush endpoint and its WebPush keys.
+  `
+  ALTER TABLE devices ADD COLUMN push_endpoint TEXT;
+  ALTER TABLE devices ADD COLUMN push_p256dh TEXT;
+  ALTER TABLE devices ADD COLUMN push_auth TEXT;
+  ALTER TABLE devices ADD COLUMN push_failures INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 declare global {
@@ -154,8 +161,13 @@ export const DEFAULT_SETTINGS = {
   dictation: false,
   showThinking: false,
   notifyQuestions: true,
+  notifyMessages: true,
+  notifyMilestones: true,
 };
 export type Settings = typeof DEFAULT_SETTINGS;
+
+export const kvGet = (k: string): string | null => one<{ value: string }>("SELECT value FROM settings WHERE key = ?", k)?.value ?? null;
+export const kvSet = (k: string, v: string) => run("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", k, v);
 
 export function getSettings(): Settings {
   const s: Record<string, unknown> = { ...DEFAULT_SETTINGS };

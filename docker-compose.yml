@@ -65,6 +65,26 @@ services:
     depends_on: [aetheris]
     networks: [aetheris]
 
+  # Optional (docs/push.md): your own UnifiedPush server for instant phone notifications.
+  #   docker compose --profile push up -d     then use NTFY_BASE_URL as the server in the ntfy app
+  ntfy:
+    image: binwiederhier/ntfy:v2.11.0
+    profiles: [push]
+    restart: unless-stopped
+    command: serve
+    environment:
+      NTFY_BASE_URL: ${NTFY_BASE_URL:-http://localhost:3091}
+      NTFY_BEHIND_PROXY: "true"
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
+      # Open like ntfy.sh: UnifiedPush topics are long random names and Aetheris's messages are
+      # end-to-end encrypted. To lock it down, see ntfy's access control docs (allow up* write-only).
+    volumes:
+      - ntfy_cache:/var/cache/ntfy
+      - ntfy_lib:/var/lib/ntfy
+    ports:
+      - "${NTFY_BIND:-127.0.0.1:3091}:80"
+    networks: [aetheris]
+
   updater:
     image: docker:27-cli
     restart: unless-stopped
@@ -104,3 +124,5 @@ networks:
 volumes:
   aetheris_data: {}
   web_data: {}
+  ntfy_cache: {}
+  ntfy_lib: {}

@@ -13,7 +13,7 @@ interface Props {
   passkeys: { id: string; name: string; created_at: number; last_used: number | null }[];
   recoveryLeft: number;
   devices: { id: number; name: string; created_at: number; last_seen: number | null }[];
-  settings: { voiceReplies: boolean; dictation: boolean; showThinking: boolean; notifyQuestions: boolean };
+  settings: { voiceReplies: boolean; dictation: boolean; showThinking: boolean; notifyQuestions: boolean; notifyMessages: boolean; notifyMilestones: boolean };
   instance: { url: string; version: string; backend: { version: string; tts: boolean; provider: string; discord: boolean } | null };
 }
 
@@ -105,7 +105,9 @@ export function Settings(p: Props) {
         <Toggle label="Voice replies" hint={p.instance.backend?.tts ? `New replies in the open thread are read aloud (${p.instance.backend.provider || "the backend's voice"}).` : "Needs voice turned on in the Aetheris backend (ElevenLabs or local)."} value={settings.voiceReplies} onChange={(v) => save({ voiceReplies: v })} disabled={!p.instance.backend?.tts && !settings.voiceReplies} />
         <Toggle label="Dictation" hint="A microphone button in the message box: speak instead of typing (your browser's or phone's speech recognition)." value={settings.dictation} onChange={(v) => save({ dictation: v })} />
         <Toggle label="Show thinking while it runs" hint="Open the live thinking under the spinner by default. You can always open it with a tap." value={settings.showThinking} onChange={(v) => save({ showThinking: v })} />
-        <Toggle label="Notify me about questions" hint="The phone app notifies you when a worker asks something." value={settings.notifyQuestions} onChange={(v) => save({ notifyQuestions: v })} />
+        <Toggle label="Notify me about questions" hint="Phones get a notification (high importance) when an agent asks you something." value={settings.notifyQuestions} onChange={(v) => save({ notifyQuestions: v })} />
+        <Toggle label="Notify me about messages" hint="Every message Aetheris writes to you, unless that chat is open on the phone." value={settings.notifyMessages} onChange={(v) => save({ notifyMessages: v })} />
+        <Toggle label="Notify me about milestones" hint="Agents' own progress notes: releases, builds done, blockers." value={settings.notifyMilestones} onChange={(v) => save({ notifyMilestones: v })} />
       </Section>
 
       <Section label="Phones">

@@ -4,7 +4,7 @@ import type { NextConfig } from "next";
 
 const config: NextConfig = {
   output: "standalone",
-  serverExternalPackages: ["@node-rs/argon2"],
+  serverExternalPackages: ["@node-rs/argon2", "web-push"],
   poweredByHeader: false,
   // Image uploads pass through the proxy (proxy.ts) on their way to /api/a/attachments: 10 MB each.
   experimental: { proxyClientMaxBodySize: "11mb" },
