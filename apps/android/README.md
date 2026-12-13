@@ -68,7 +68,9 @@ ink) and **Line** (the mark as white outlines on black, in the style of the Arct
 Each is an `<activity-alias>` of `MainActivity` (`.LauncherDefault`, `.LauncherLine`) with the
 MAIN/LAUNCHER filter; `ui/AppIcons.kt` enables the chosen one first, then disables the other
 (`PackageManager.setComponentEnabledSetting`, `DONT_KILL_APP`), so there is never no launcher
-entry, and re-applies the saved choice on start. `MainActivity` itself keeps the pairing-link filter
+entry. The switch is applied when the app goes to the background, not while it is open: Android
+closes a task whose launcher alias is disabled, so switching in front would close the app (about
+ten seconds later, when the delayed package change lands). `MainActivity` itself keeps the pairing-link filter
 and no launcher entry; notifications open it by class, so they work with either icon. Both adaptive
 icons have a `<monochrome>` layer for Android 13+ themed icons.
 

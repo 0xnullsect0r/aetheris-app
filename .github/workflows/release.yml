@@ -179,7 +179,9 @@ jobs:
           releaseFiles: dist/Aetheris-*-play.aab
           releaseName: ${{ github.ref_name }}
           track: alpha
-          status: completed
+          # A new app (never reviewed) only takes draft releases: repository variable PLAY_RELEASE_STATUS=draft
+          # until the first closed-test release is approved in Play Console, then unset it.
+          status: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
           whatsNewDirectory: distribution/whatsnew
           mappingFile: play/mapping.txt
 
