@@ -81,3 +81,12 @@ listing itself, use the project's privacy page.
   only to the owner's own Aetheris instance.
 - Encrypted in transit: yes when the instance uses HTTPS (the app warns on plain HTTP).
 - Users can request deletion: yes, on their own instance (remove the device, delete history).
+
+## Wear OS (form factor: Wear OS, screenshots from the watch: `screenshots/wear-*.png`)
+
+Aetheris on your wrist: see what your agents are doing and answer them without taking out your
+phone. Open questions come first, with their options as buttons or an answer by voice. Talk to
+Aetheris or a project's worker with the mic or a quick reply ("Yes", "Go ahead", "Status?"); a
+calm status line shows while a turn runs. A tile shows how many agents are working and how many
+questions wait for you. Set it up from the phone app (Settings → Set up watch): the watch becomes
+its own device on your instance, removable at any time. Requires your own Aetheris instance.

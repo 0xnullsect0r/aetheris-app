@@ -47,7 +47,7 @@ class CheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
             }
             val picked = Picker.pick(events, prefs.settings.notifyQuestions)
             picked.questions.forEach { q ->
-                Notifier.question(applicationContext, q.str("qid") ?: "", q.thread, q.str("project"), q.str("question") ?: "")
+                Notifier.question(applicationContext, q.str("qid") ?: "", q.thread, q.str("project"), q.str("question") ?: "", q.strings("options"))
             }
             Notifier.messages(applicationContext, prefs.instanceName, picked.replies.map { it.str("text") ?: "" })
             events.mapNotNull { it.id }.maxOrNull()?.let { if (it > prefs.lastSeenId) prefs.lastSeenId = it }

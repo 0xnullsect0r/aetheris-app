@@ -163,9 +163,11 @@ fun SetupScreen() {
     }
 
     fun useLink(l: PairLink) {
+        val server = l.server
+        val c = l.code
         when {
-            l.server != null -> { urlInput = l.server; verify(l.server, l.code) }
-            l.code != null -> code = l.code
+            server != null -> { urlInput = server; verify(server, c) }
+            c != null -> code = c
         }
         if (l.server == null || l.code == null) AppEvents.pairLink.value = null
     }

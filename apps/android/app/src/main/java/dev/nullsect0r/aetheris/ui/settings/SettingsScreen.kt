@@ -64,6 +64,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.nullsect0r.aetheris.BuildConfig
 import dev.nullsect0r.aetheris.StoreLinks
+import dev.nullsect0r.aetheris.WatchSetup
 import dev.nullsect0r.aetheris.core.InstanceUrl
 import dev.nullsect0r.aetheris.data.Repo
 import dev.nullsect0r.aetheris.net.BackendInfo
@@ -129,6 +130,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             InfoRow("This device", prefs.deviceName.ifBlank { "This phone" })
             Spacer(Modifier.height(12.dp))
             SecondaryButton("Unpair this phone", { confirmUnpair = true }, Modifier.fillMaxWidth(), danger = true, icon = AeIcons.Unlink)
+            if (WatchSetup.available) WatchRow()
             }
 
             Spacer(Modifier.height(32.dp))
@@ -329,4 +331,38 @@ private fun NotificationDelivery() {
                 .onFailure { Toast.makeText(ctx, "Couldn't send: ${Repo.describe(it)}", Toast.LENGTH_SHORT).show() }
         }
     })
+}
+
+/** Settings → Set up watch (Play build): pairs the watch as its own device and sends it over. */
+@Composable
+private fun WatchRow() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    var watches by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(Unit) { watches = WatchSetup.watches(ctx) }
+    Spacer(Modifier.height(16.dp))
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = !busy, role = Role.Button) {
+            busy = true; result = null
+            scope.launch {
+                WatchSetup.setUp(ctx)
+                    .onSuccess { result = "Sent to ${it.joinToString()}. Open Aetheris on the watch." }
+                    .onFailure { result = it.message ?: Repo.describe(it) }
+                busy = false
+            }
+        }.padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Set up watch", style = AeType.bodyStrong, color = Ae.c.bone)
+            Text(
+                result ?: if (watches.isEmpty()) "No watch connected. Pair your Wear OS watch with this phone first."
+                else "Pairs ${watches.joinToString()} as its own device, removable on the website.",
+                style = AeType.small, color = Ae.c.paper,
+            )
+        }
+        Text(if (busy) "…" else "Set up", style = AeType.control, color = Ae.c.accentBright)
+    }
 }

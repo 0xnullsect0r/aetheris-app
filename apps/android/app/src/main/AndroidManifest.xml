@@ -71,6 +71,10 @@
             android:name=".notify.LiveService"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+        <!-- Answer / Reply typed or spoken into a notification (also from a bridged watch) -->
+        <receiver
+            android:name=".notify.NotificationActionReceiver"
+            android:exported="false" />
         <receiver
             android:name=".notify.BootReceiver"
             android:exported="false">

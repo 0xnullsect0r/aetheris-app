@@ -19,6 +19,8 @@ data class PushPayload(
     val body: String,
     val eventId: Long,
     val qid: String? = null,
+    /** A question's options, when the payload carries them (for the Answer action's choices). */
+    val options: List<String> = emptyList(),
 )
 
 /**
@@ -41,6 +43,7 @@ object PushRules {
             body = s("body") ?: "",
             eventId = (o["event_id"] as? JsonPrimitive)?.longOrNull ?: 0,
             qid = s("qid")?.takeIf { it.isNotBlank() },
+            options = (o["options"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList(),
         )
     }.getOrNull()
 
@@ -81,7 +84,7 @@ object PushRules {
         // A question reaches both the project thread and main: notify once, for the project's copy.
         if (e.kind == "question" && s.notifyQuestions && (e.thread != "main" || e.str("project").isNullOrEmpty())) {
             val project = e.str("project")?.takeIf { it.isNotEmpty() } ?: threadTitle(e.thread)
-            return PushPayload("question", e.thread, "Question · $project", clip(e.str("question") ?: "", 600), id, e.str("qid"))
+            return PushPayload("question", e.thread, "Question · $project", clip(e.str("question") ?: "", 600), id, e.str("qid"), e.strings("options"))
         }
         if (e.kind == "notice" && e.str("source") == "worker_note" && s.notifyMilestones) {
             val body = clip(e.str("text") ?: "")

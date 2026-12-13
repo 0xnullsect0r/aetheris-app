@@ -70,6 +70,15 @@ class Api(private val server: String, private val token: String = "") : Backend 
         put("code", code); put("name", name)
     })).build()))
 
+    /**
+     * POST /api/device/pair-code (device token) → a pairing code for a companion device (the
+     * watch), which then pairs as its own device with [pair]. Needs an instance that has the route.
+     */
+    fun pairCode(name: String): String {
+        val o = json.parseToJsonElement(text(req(url("api", "device", "pair-code")).post(body(buildJsonObject { put("name", name) })).build())).jsonObject
+        return (o["code"] as? JsonPrimitive)?.contentOrNull ?: throw ApiError(500, "No code in the answer")
+    }
+
     fun me(): DeviceMe = get(url("api", "device", "me"))
 
     override fun settings(): AppSettings = get(url("api", "settings"))

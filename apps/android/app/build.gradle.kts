@@ -94,6 +94,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":shared"))
     val bom = platform("androidx.compose:compose-bom:2025.12.00")
     implementation(bom)
     implementation("androidx.compose.material3:material3")
@@ -111,6 +112,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     // Networking: plain OkHttp; the SSE reader is our own (net/Sse.kt) so it can track Last-Event-ID.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Watch setup (Settings → Set up watch): the Wearable Data Layer; Play flavour only.
+    "playImplementation"("com.google.android.gms:play-services-wearable:20.0.1")
+    "playImplementation"("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
     // Push without Google (docs/push.md): UnifiedPush; the connector does WebPush keys and decryption.
     implementation("org.unifiedpush.android:connector:3.3.6")
     // Pairing QR: CameraX preview + analysis, decoded with zxing core (pure Java, no Play services).

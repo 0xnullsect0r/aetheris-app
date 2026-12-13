@@ -73,6 +73,31 @@ socket (checked in airplane mode) and schedules no background check. A bar on ev
 "Demo — not connected to an instance" with **Exit demo**, which returns to setup and forgets the
 demo's state. For Google Play review, the demo is the app-access path (`store/listing.md`).
 
+## Wear OS (`:wear`) and `:shared`
+
+`:shared` is plain Kotlin used by both apps: the protocol models and API client (`net/`), the
+event → chat reducer, SSE reader and Markdown reader (`core/`).
+
+`:wear` is the watch app (Wear Compose Material 3, minSdk 30, standalone: it talks to the instance
+over the watch's own network). Same applicationId as the phone (`dev.nullsect0r.aetheris`), one
+Play listing. Screens: home (open questions first, Aetheris, projects without archived ones),
+a conversation (last messages as plain text, a calm "Pondering… 12 s" line while a turn runs, a
+mic edge button for voice, quick replies), a question (options as buttons, or voice). A tile shows
+running agents and waiting questions.
+
+- **Setup**: the phone's Settings → Set up watch (Play build) pairs a new device "<phone> watch"
+  (`POST /api/device/pair-code`, then the normal `/api/device/pair`) and sends the instance and
+  its token to the watch over the Wearable Data Layer (`/aetheris/pair`). The watch keeps the
+  token Keystore-encrypted. Debug watch builds also take `adb shell am broadcast -n
+  dev.nullsect0r.aetheris/dev.nullsect0r.aetheris.wear.DebugPairReceiver --es url … --es token … --es name …`.
+- **Version codes**: watch = 100000000 + the phone's `AETHERIS_VERSION_CODE` (phone 10203 →
+  watch 100010203), so both stay unique in the listing and grow together.
+- **Build**: `./gradlew :wear:assembleDebug :wear:testDebugUnitTest :wear:bundleRelease`
+  → `wear/build/outputs/bundle/release/wear-release.aab` (APK: `:wear:assembleRelease` →
+  `wear/build/outputs/apk/release/wear-release.apk`). Signed from the same `ANDROID_*` env as the phone.
+- Phone notifications carry **Answer** (a question's options as choices) and **Reply** (quick
+  replies) actions, so they can be answered from the watch's bridged notifications too.
+
 ## Images, archive and notifications
 
 - **Images** (docs/protocol.md "Images"): the composer's attach button opens the photo picker (up to

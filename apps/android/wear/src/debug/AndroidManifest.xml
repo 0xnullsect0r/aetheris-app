@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: set the instance and token from adb, for emulators without a paired phone:
+     adb shell am broadcast -n dev.nullsect0r.aetheris/dev.nullsect0r.aetheris.wear.DebugPairReceiver \
+       -\-es url http://10.0.2.2:3000 -\-es token adv_… -\-es name Aetheris -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name=".DebugPairReceiver"
+            android:exported="true" />
+    </application>
+</manifest>

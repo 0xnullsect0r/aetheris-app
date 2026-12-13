@@ -61,7 +61,7 @@ object Notifier {
         return PendingIntent.getActivity(ctx, req, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    fun question(ctx: Context, qid: String, thread: String, project: String?, question: String) {
+    fun question(ctx: Context, qid: String, thread: String, project: String?, question: String, options: List<String> = emptyList()) {
         if (!canPost(ctx)) return
         val id = ("q:$qid").hashCode()
         val n = NotificationCompat.Builder(ctx, CHANNEL_QUESTIONS)
@@ -74,6 +74,7 @@ object Notifier {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(open(ctx, thread, id))
+            .addAction(NotificationActions.answer(ctx, qid, thread, options, null, id))
             .build()
         runCatching { NotificationManagerCompat.from(ctx).notify(id, n) }
     }
@@ -117,6 +118,12 @@ object Notifier {
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setContentIntent(open(ctx, p.thread, ("${p.thread}#$id").hashCode()))
+            .apply {
+                when {
+                    p.kind == "question" && p.qid != null -> addAction(NotificationActions.answer(ctx, p.qid, p.thread, p.options, "ev", id))
+                    p.kind == "message" -> addAction(NotificationActions.reply(ctx, p.thread, if (p.thread == "main") null else "aetheris", "ev", id))
+                }
+            }
             .build()
         runCatching { NotificationManagerCompat.from(ctx).notify("ev", id, n) }
     }

@@ -115,8 +115,9 @@ fun inline(text: String, c: AeColors): AnnotatedString = buildAnnotatedString {
             background = if (s.code) c.ink3 else Color.Unspecified,
             fontSize = if (s.code) 0.9.em() else androidx.compose.ui.unit.TextUnit.Unspecified,
         )
-        if (s.link != null && (s.link.startsWith("http://") || s.link.startsWith("https://") || s.link.startsWith("mailto:"))) {
-            withLink(LinkAnnotation.Url(s.link, TextLinkStyles(SpanStyle(color = c.accentBright, textDecoration = TextDecoration.Underline)))) {
+        val link = s.link
+        if (link != null && (link.startsWith("http://") || link.startsWith("https://") || link.startsWith("mailto:"))) {
+            withLink(LinkAnnotation.Url(link, TextLinkStyles(SpanStyle(color = c.accentBright, textDecoration = TextDecoration.Underline)))) {
                 withStyle(span) { append(s.text) }
             }
         } else withStyle(span) { append(if (s.code) " ${s.text} " else s.text) }
