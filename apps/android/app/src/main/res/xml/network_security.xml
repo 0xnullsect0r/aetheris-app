@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HTTPS by default; plain HTTP is allowed only so a LAN/Tailscale address of a self-hosted
+     instance works (the setup screen warns about it). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

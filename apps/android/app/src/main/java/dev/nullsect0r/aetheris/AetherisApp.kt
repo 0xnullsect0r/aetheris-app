@@ -1,0 +1,35 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+
+package dev.nullsect0r.aetheris
+
+import android.app.Application
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import dev.nullsect0r.aetheris.data.Repo
+import dev.nullsect0r.aetheris.notify.CheckWorker
+import dev.nullsect0r.aetheris.notify.Notifier
+
+class AetherisApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Notifier.createChannels(this)
+        val repo = Repo.init(this)
+        // The live stream runs while the app is in front; in the background the periodic check
+        // (CheckWorker) looks for questions and replies instead.
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                repo.foreground.value = true
+                repo.startStream()
+                Notifier.clearAll(this@AetherisApp)
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                repo.foreground.value = false
+                repo.stopStream()
+            }
+        })
+        if (repo.prefs.paired) CheckWorker.schedule(this)
+    }
+}

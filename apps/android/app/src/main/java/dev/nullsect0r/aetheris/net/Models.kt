@@ -1,0 +1,81 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+
+package dev.nullsect0r.aetheris.net
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/** GET /api/instance */
+@Serializable
+data class InstanceInfo(val name: String = "Aetheris", val url: String = "", val setup: Boolean = false, val version: String? = null)
+
+@Serializable
+data class DeviceInfo(val id: String = "", val name: String = "")
+
+@Serializable
+data class InstanceRef(val name: String = "Aetheris", val url: String = "")
+
+/** POST /api/device/pair */
+@Serializable
+data class PairResult(val token: String, val device: DeviceInfo = DeviceInfo(), val instance: InstanceRef = InstanceRef())
+
+/** GET /api/device/me */
+@Serializable
+data class DeviceMe(val device: DeviceInfo = DeviceInfo(), val instance: InstanceRef = InstanceRef(), val settings: AppSettings? = null)
+
+/** GET/PUT /api/settings: the owner's app settings. */
+@Serializable
+data class AppSettings(
+    val voiceReplies: Boolean = false,
+    val dictation: Boolean = false,
+    val showThinking: Boolean = false,
+    val notifyQuestions: Boolean = true,
+)
+
+@Serializable
+data class WorkerInfo(
+    val id: String = "",
+    val kind: String? = null,
+    val state: String? = null,
+    val turns: Int = 0,
+    val steps: Int = 0,
+    val activity: String? = null,
+    val task: String? = null,
+    val project: String? = null,
+)
+
+@Serializable
+data class LastInfo(val ts: Double = 0.0, val preview: String? = null, @SerialName("event_id") val eventId: Long? = null)
+
+/** One row of GET threads. */
+@Serializable
+data class ThreadInfo(
+    val id: String,
+    val kind: String = "project",
+    val title: String = "",
+    val project: String? = null,
+    val cwd: String? = null,
+    val worker: WorkerInfo? = null,
+    val paused: Boolean = false,
+    @SerialName("pending_questions") val pendingQuestions: Int = 0,
+    val last: LastInfo? = null,
+) {
+    val isMain get() = id == "main"
+    val running get() = worker?.state == "running"
+    /** The chip's state: paused wins over the worker's own state. */
+    val chipState: String? get() = if (paused) "paused" else worker?.state
+}
+
+@Serializable
+data class ThreadList(val threads: List<ThreadInfo> = emptyList())
+
+@Serializable
+data class VoiceInfo(val tts: Boolean = false, val provider: String? = null)
+
+/** GET info */
+@Serializable
+data class BackendInfo(val name: String = "Aetheris", val version: String? = null, val owner: String? = null, val voice: VoiceInfo? = null, val discord: Boolean = false)
+
+@Serializable
+data class OkText(val ok: Boolean = false, val text: String? = null, @SerialName("event_id") val eventId: Long? = null)

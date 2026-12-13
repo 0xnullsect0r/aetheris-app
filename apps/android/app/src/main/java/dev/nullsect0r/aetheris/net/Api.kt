@@ -1,0 +1,146 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+
+package dev.nullsect0r.aetheris.net
+
+import dev.nullsect0r.aetheris.core.Event
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** An HTTP error from the instance: the status and the body's `error` (docs/protocol.md "Errors"). */
+class ApiError(val code: Int, message: String) : IOException(message) {
+    val unauthorized get() = code == 401
+}
+
+/** One page of GET threads/{id}/events. */
+data class EventPage(val events: List<Event>, val more: Boolean)
+
+/**
+ * The instance's HTTP API as the app sees it (docs/protocol.md): the web server's own routes and
+ * the forwarded /api/a/… ones. Blocking calls; callers run them on Dispatchers.IO.
+ */
+class Api(private val server: String, private val token: String = "") {
+    private val json = Event.json
+    private val jsonType = "application/json".toMediaType()
+
+    private fun url(vararg segments: String, query: Map<String, String?> = emptyMap()): HttpUrl {
+        val b = server.toHttpUrl().newBuilder()
+        segments.forEach { b.addPathSegment(it) }
+        query.forEach { (k, v) -> if (v != null) b.addQueryParameter(k, v) }
+        return b.build()
+    }
+
+    private fun req(u: HttpUrl) = Request.Builder().url(u).header("accept", "application/json").apply {
+        if (token.isNotEmpty()) header("authorization", "Bearer $token")
+    }
+
+    private fun body(o: JsonObject) = json.encodeToString(JsonObject.serializer(), o).toRequestBody(jsonType)
+
+    private fun text(r: Request): String {
+        client.newCall(r).execute().use { res ->
+            val text = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throw error(res.code, text)
+            return text
+        }
+    }
+
+    private inline fun <reified T> get(u: HttpUrl): T = json.decodeFromString(text(req(u).get().build()))
+
+    // ---- web server routes
+
+    fun instance(): InstanceInfo = get(url("api", "instance"))
+
+    fun pair(code: String, name: String): PairResult = json.decodeFromString(text(req(url("api", "device", "pair")).post(body(buildJsonObject {
+        put("code", code); put("name", name)
+    })).build()))
+
+    fun me(): DeviceMe = get(url("api", "device", "me"))
+
+    fun settings(): AppSettings = get(url("api", "settings"))
+
+    fun putSettings(s: AppSettings): AppSettings {
+        val t = text(req(url("api", "settings")).put(json.encodeToString(AppSettings.serializer(), s).toRequestBody(jsonType)).build())
+        return runCatching { json.decodeFromString<AppSettings>(t) }.getOrDefault(s)
+    }
+
+    // ---- forwarded to the backend (/api/a/…)
+
+    fun threads(): List<ThreadInfo> = get<ThreadList>(url("api", "a", "threads")).threads
+
+    fun events(thread: String, before: Long? = null, limit: Int = 200): EventPage {
+        val o = json.parseToJsonElement(text(req(url("api", "a", "threads", thread, "events", query = mapOf(
+            "before" to before?.toString(), "limit" to limit.toString(),
+        ))).get().build())).jsonObject
+        val evs = (o["events"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(Event::from) } ?: emptyList()
+        return EventPage(evs, (o["more"] as? JsonPrimitive)?.booleanOrNull ?: false)
+    }
+
+    fun send(thread: String, text: String, clientId: String, to: String?): OkText = json.decodeFromString(text(req(url("api", "a", "threads", thread, "messages")).post(body(buildJsonObject {
+        put("text", text); put("client_id", clientId); if (to != null) put("to", to)
+    })).build()))
+
+    fun control(thread: String, action: String): OkText = json.decodeFromString(text(req(url("api", "a", "threads", thread, "control")).post(body(buildJsonObject {
+        put("action", action)
+    })).build()))
+
+    fun answer(qid: String, answer: String): OkText = json.decodeFromString(text(req(url("api", "a", "questions", qid, "answer")).post(body(buildJsonObject {
+        put("answer", answer)
+    })).build()))
+
+    fun info(): BackendInfo = get(url("api", "a", "info"))
+
+    /** POST tts → the audio bytes and their content type. */
+    fun tts(text: String): Pair<ByteArray, String> {
+        val r = req(url("api", "a", "tts")).header("accept", "audio/mpeg, audio/ogg").post(body(buildJsonObject { put("text", text) })).build()
+        client.newCall(r).execute().use { res ->
+            if (!res.isSuccessful) throw error(res.code, res.body?.string().orEmpty())
+            return (res.body?.bytes() ?: ByteArray(0)) to (res.header("content-type") ?: "audio/mpeg")
+        }
+    }
+
+    /** The stream request (net/Stream.kt reads it). */
+    fun streamRequest(since: Long?): Request = req(url("api", "a", "stream", query = mapOf("since" to since?.toString())))
+        .header("accept", "text/event-stream")
+        .header("cache-control", "no-cache")
+        .apply { if (since != null) header("last-event-id", since.toString()) }
+        .get().build()
+
+    companion object {
+        val client: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+
+        /** For the stream: pings come every 15 s, so 45 s of silence means the connection is gone. */
+        val streamClient: OkHttpClient = client.newBuilder().readTimeout(45, TimeUnit.SECONDS).retryOnConnectionFailure(true).build()
+
+        fun error(code: Int, body: String): ApiError {
+            val msg = runCatching {
+                (Event.json.parseToJsonElement(body).jsonObject["error"] as? JsonPrimitive)?.contentOrNull
+            }.getOrNull() ?: when (code) {
+                401 -> "This device isn't paired any more"
+                404 -> "Not found"
+                409 -> "Not possible right now"
+                502 -> "The instance can't reach its backend"
+                503 -> "Aetheris isn't ready yet"
+                else -> "HTTP $code"
+            }
+            return ApiError(code, msg)
+        }
+    }
+}

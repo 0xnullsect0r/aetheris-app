@@ -1,0 +1,351 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+
+package dev.nullsect0r.aetheris.data
+
+import android.content.Context
+import dev.nullsect0r.aetheris.Prefs
+import dev.nullsect0r.aetheris.core.Change
+import dev.nullsect0r.aetheris.core.Event
+import dev.nullsect0r.aetheris.core.Item
+import dev.nullsect0r.aetheris.core.LiveTurn
+import dev.nullsect0r.aetheris.core.ThreadStore
+import dev.nullsect0r.aetheris.net.Api
+import dev.nullsect0r.aetheris.net.ApiError
+import dev.nullsect0r.aetheris.net.AppSettings
+import dev.nullsect0r.aetheris.net.EventStream
+import dev.nullsect0r.aetheris.net.PairResult
+import dev.nullsect0r.aetheris.net.StreamSignal
+import dev.nullsect0r.aetheris.net.ThreadInfo
+import dev.nullsect0r.aetheris.notify.CheckWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+/** One thread's chat as the screen draws it. */
+data class ThreadUi(
+    val items: List<Item> = emptyList(),
+    val live: Map<String, LiveTurn> = emptyMap(),
+    val more: Boolean = true,
+    val loaded: Boolean = false,
+    val loading: Boolean = false,
+    val loadingOlder: Boolean = false,
+    val error: String? = null,
+)
+
+enum class Conn { OFF, CONNECTING, LIVE, RETRYING }
+
+/** Something a thread-list load said, for the screen. */
+data class ListState(val loading: Boolean = false, val error: String? = null, val loadedOnce: Boolean = false)
+
+/**
+ * The app's single source of truth: the instance connection, the thread list, an in-memory cache
+ * of open threads (a [ThreadStore] each, the newest [CACHE] kept), the live stream and settings.
+ * Store mutations run one at a time on [serial], in stream order.
+ */
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+object Repo {
+    private const val CACHE = 8
+
+    lateinit var prefs: Prefs
+        private set
+    private lateinit var app: Context
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val serial = Dispatchers.Default.limitedParallelism(1)
+
+    val foreground = MutableStateFlow(false)
+    val paired = MutableStateFlow(false)
+    /** The token was refused (401): the device was removed on the website. */
+    val authLost = MutableStateFlow(false)
+    val conn = MutableStateFlow(Conn.OFF)
+    val settings = MutableStateFlow(AppSettings())
+
+    private val _threads = MutableStateFlow<List<ThreadInfo>>(emptyList())
+    val threads: StateFlow<List<ThreadInfo>> = _threads.asStateFlow()
+    val listState = MutableStateFlow(ListState())
+
+    /** New assistant messages as they arrive on the stream (voice replies listen here). */
+    private val _arrivals = MutableSharedFlow<Event>(extraBufferCapacity = 32)
+    val arrivals: SharedFlow<Event> = _arrivals
+
+    private val stores = LinkedHashMap<String, ThreadStore>(16, 0.75f, true)
+    private val uis = HashMap<String, MutableStateFlow<ThreadUi>>()
+    private val incoming = Channel<Event>(Channel.UNLIMITED)
+    private val threadsRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private var streamJob: Job? = null
+
+    fun init(context: Context): Repo {
+        if (::app.isInitialized) return this
+        app = context.applicationContext
+        prefs = Prefs(app)
+        paired.value = prefs.paired
+        settings.value = prefs.settings
+        scope.launch(serial) { for (e in incoming) handle(e) }
+        scope.launch { threadsRequests.debounce(400).collect { refreshThreads() } }
+        return this
+    }
+
+    fun api(): Api = Api(prefs.instanceUrl, prefs.token)
+
+    // ------------------------------------------------------------------ pairing
+
+    fun savePairing(server: String, r: PairResult) {
+        prefs.instanceUrl = server
+        prefs.instanceName = r.instance.name.ifBlank { "Aetheris" }
+        prefs.deviceName = r.device.name
+        prefs.deviceId = r.device.id
+        prefs.token = r.token
+        prefs.lastSeenId = -1
+        authLost.value = false
+        paired.value = true
+        CheckWorker.schedule(app)
+        if (foreground.value) startStream()
+        scope.launch { refreshThreads(); refreshSettings() }
+    }
+
+    fun unpair() {
+        stopStream()
+        CheckWorker.cancel(app)
+        prefs.unpair()
+        scope.launch(serial) {
+            stores.clear()
+            uis.values.forEach { it.value = ThreadUi() }
+            uis.clear()
+        }
+        _threads.value = emptyList()
+        listState.value = ListState()
+        settings.value = AppSettings()
+        authLost.value = false
+        paired.value = false
+    }
+
+    private fun noteError(e: Throwable) {
+        if (e is ApiError && e.unauthorized) authLost.value = true
+    }
+
+    fun describe(e: Throwable): String = when (e) {
+        is ApiError -> e.message ?: "Error ${e.code}"
+        is java.net.UnknownHostException -> "Can't find the instance. Check the connection."
+        is java.net.SocketTimeoutException -> "The instance didn't answer in time."
+        is java.net.ConnectException -> "Can't connect to the instance."
+        is javax.net.ssl.SSLException -> "Secure connection failed (${e.message ?: "TLS"})."
+        else -> e.message ?: "Something went wrong."
+    }
+
+    // ------------------------------------------------------------------ threads
+
+    fun requestThreads() { threadsRequests.tryEmit(Unit) }
+
+    suspend fun refreshThreads() {
+        if (!prefs.paired) return
+        listState.value = listState.value.copy(loading = true)
+        try {
+            val t = withContext(Dispatchers.IO) { api().threads() }
+            _threads.value = t
+            listState.value = ListState(loading = false, error = null, loadedOnce = true)
+        } catch (e: Exception) {
+            noteError(e)
+            listState.value = listState.value.copy(loading = false, error = describe(e))
+        }
+    }
+
+    fun threadInfo(id: String): ThreadInfo? = _threads.value.firstOrNull { it.id == id }
+
+    // ------------------------------------------------------------------ one thread
+
+    /** The thread's chat; loads its newest events the first time. */
+    fun thread(id: String): StateFlow<ThreadUi> {
+        val flow = synchronized(uis) { uis.getOrPut(id) { MutableStateFlow(ThreadUi(loading = true)) } }
+        scope.launch(serial) {
+            if (stores[id] == null || !flow.value.loaded) loadNewest(id)
+        }
+        return flow
+    }
+
+    private fun ui(id: String) = synchronized(uis) { uis.getOrPut(id) { MutableStateFlow(ThreadUi()) } }
+
+    private fun store(id: String): ThreadStore = stores.getOrPut(id) { ThreadStore(id) }.also {
+        while (stores.size > CACHE) {
+            val oldest = stores.keys.first()
+            stores.remove(oldest)
+            synchronized(uis) { uis.remove(oldest) }
+        }
+    }
+
+    private fun publish(id: String, f: (ThreadUi) -> ThreadUi = { it }) {
+        val s = stores[id] ?: return
+        val flow = ui(id)
+        flow.value = f(flow.value).copy(items = s.timeline, live = s.liveTurns(), more = s.more)
+    }
+
+    private suspend fun loadNewest(id: String) {
+        ui(id).value = ui(id).value.copy(loading = true, error = null)
+        try {
+            val page = withContext(Dispatchers.IO) { api().events(id) }
+            val s = store(id)
+            s.addPage(page.events, page.more, olderPage = s.size == 0)
+            page.events.mapNotNull { it.id }.maxOrNull()?.let { seen(it) }
+            publish(id) { it.copy(loaded = true, loading = false, error = null) }
+        } catch (e: Exception) {
+            noteError(e)
+            store(id)
+            publish(id) { it.copy(loading = false, error = describe(e)) }
+            ui(id).value = ui(id).value.copy(loading = false, error = describe(e))
+        }
+    }
+
+    fun reload(id: String) { scope.launch(serial) { loadNewest(id) } }
+
+    /** Older history (scrolled to the top). */
+    fun loadOlder(id: String) {
+        scope.launch(serial) {
+            val s = stores[id] ?: return@launch
+            val flow = ui(id)
+            if (!s.more || flow.value.loadingOlder || s.oldestId == null) return@launch
+            flow.value = flow.value.copy(loadingOlder = true)
+            try {
+                val page = withContext(Dispatchers.IO) { api().events(id, before = s.oldestId) }
+                s.addPage(page.events, page.more, olderPage = true)
+                if (page.events.isEmpty()) s.more = false
+                publish(id) { it.copy(loadingOlder = false) }
+            } catch (e: Exception) {
+                noteError(e)
+                flow.value = flow.value.copy(loadingOlder = false, error = describe(e))
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ writing
+
+    /** Optimistic send: shown at once, matched to the echo by its client_id. */
+    fun send(id: String, text: String, to: String?) {
+        val cid = "c-" + UUID.randomUUID().toString()
+        scope.launch(serial) {
+            store(id).addPending(text, cid, System.currentTimeMillis() / 1000.0)
+            publish(id)
+            post(id, text, cid, to)
+        }
+    }
+
+    fun retry(id: String, clientId: String, to: String?) {
+        scope.launch(serial) {
+            val m = stores[id]?.retryPending(clientId) ?: return@launch
+            publish(id)
+            post(id, m.text, clientId, to)
+        }
+    }
+
+    fun discard(id: String, clientId: String) {
+        scope.launch(serial) { stores[id]?.dropPending(clientId); publish(id) }
+    }
+
+    private fun post(id: String, text: String, cid: String, to: String?) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                api().send(id, text, cid, to)
+                requestThreads()
+            } catch (e: Exception) {
+                noteError(e)
+                withContext(serial) { stores[id]?.failPending(cid); publish(id) { it.copy(error = describe(e)) } }
+            }
+        }
+    }
+
+    /** POST threads/{id}/control → the backend's text, or an error. */
+    suspend fun control(id: String, action: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching { api().control(id, action).text ?: "Done." }.onFailure(::noteError).also { requestThreads() }
+    }
+
+    suspend fun answer(qid: String, answer: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching { api().answer(qid, answer); Unit }.onFailure(::noteError)
+    }
+
+    // ------------------------------------------------------------------ settings
+
+    suspend fun refreshSettings() {
+        if (!prefs.paired) return
+        runCatching { withContext(Dispatchers.IO) { api().settings() } }
+            .onSuccess { prefs.settings = it; settings.value = it }
+            .onFailure(::noteError)
+    }
+
+    fun updateSettings(s: AppSettings) {
+        prefs.settings = s
+        settings.value = s
+        scope.launch(Dispatchers.IO) { runCatching { api().putSettings(s) }.onFailure(::noteError) }
+    }
+
+    // ------------------------------------------------------------------ the stream
+
+    private fun seen(id: Long) {
+        if (id > prefs.lastSeenId) prefs.lastSeenId = id
+    }
+
+    fun startStream() {
+        if (!prefs.paired || streamJob?.isActive == true) return
+        conn.value = Conn.CONNECTING
+        streamJob = scope.launch(Dispatchers.IO) {
+            var since = prefs.lastSeenId.takeIf { it >= 0 }
+            refreshThreads()
+            if (since == null) since = _threads.value.mapNotNull { it.last?.eventId }.maxOrNull()?.also { seen(it) }
+            launch { refreshSettings() }
+            // Threads opened while the stream was off may have missed events: reload them after it's back.
+            withContext(serial) { stores.keys.toList() }.forEach { reload(it) }
+            EventStream({ api() }, since).run(
+                onEvent = { incoming.trySend(it) },
+                onSignal = { sig ->
+                    when (sig) {
+                        StreamSignal.Connected -> conn.value = Conn.LIVE
+                        is StreamSignal.Disconnected -> {
+                            sig.error?.let(::noteError)
+                            conn.value = if (sig.retryInMs < 0) Conn.OFF else Conn.RETRYING
+                        }
+                        is StreamSignal.Reset -> scope.launch(serial) {
+                            sig.id?.let { prefs.lastSeenId = it }
+                            val open = stores.keys.toList()
+                            stores.values.forEach { it.clear() }
+                            open.forEach { loadNewest(it) }
+                            refreshThreads()
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    fun stopStream() {
+        streamJob?.cancel()
+        streamJob = null
+        conn.value = Conn.OFF
+    }
+
+    private fun handle(e: Event) {
+        e.id?.let(::seen)
+        when (e.kind) {
+            "threads_changed", "message", "turn_start", "turn_end", "question", "question_answered", "worker_state" -> requestThreads()
+        }
+        if (e.kind == "message" && e.id != null && e.str("role") == "assistant" &&
+            System.currentTimeMillis() / 1000.0 - e.ts < 120
+        ) _arrivals.tryEmit(e)
+        val s = stores[e.thread] ?: return
+        when (s.apply(e)) {
+            Change.NONE -> {}
+            Change.LIVE -> ui(e.thread).let { it.value = it.value.copy(live = s.liveTurns()) }
+            Change.TIMELINE -> publish(e.thread)
+        }
+    }
+}

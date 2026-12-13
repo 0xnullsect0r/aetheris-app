@@ -1,0 +1,107 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+
+package dev.nullsect0r.aetheris
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import dev.nullsect0r.aetheris.net.AppSettings
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * The instance, the device token and the cached settings. allowBackup is off, and the token is
+ * additionally encrypted with an Android Keystore key (AES-GCM) that never leaves this phone.
+ */
+class Prefs(context: Context) {
+    private val p: SharedPreferences = context.applicationContext.getSharedPreferences("aetheris", Context.MODE_PRIVATE)
+
+    private fun str(k: String) = p.getString(k, "") ?: ""
+
+    /** The instance origin ("https://aetheris.example.com"); empty before setup. */
+    var instanceUrl: String
+        get() = str("instanceUrl")
+        set(v) = p.edit().putString("instanceUrl", v).apply()
+    var instanceName: String
+        get() = str("instanceName").ifEmpty { "Aetheris" }
+        set(v) = p.edit().putString("instanceName", v).apply()
+    var deviceName: String
+        get() = str("deviceName")
+        set(v) = p.edit().putString("deviceName", v).apply()
+    var deviceId: String
+        get() = str("deviceId")
+        set(v) = p.edit().putString("deviceId", v).apply()
+
+    var token: String
+        get() = str("token").takeIf { it.isNotEmpty() }?.let { TokenVault.open(it) } ?: ""
+        set(v) = p.edit().putString("token", if (v.isEmpty()) "" else TokenVault.seal(v)).apply()
+
+    val paired: Boolean get() = instanceUrl.isNotEmpty() && token.isNotEmpty()
+
+    /** The newest persisted event id the app has seen (stream resume point and notification check). */
+    var lastSeenId: Long
+        get() = p.getLong("lastSeenId", -1)
+        set(v) = p.edit().putLong("lastSeenId", v).apply()
+
+    var settings: AppSettings
+        get() = AppSettings(
+            voiceReplies = p.getBoolean("voiceReplies", false),
+            dictation = p.getBoolean("dictation", false),
+            showThinking = p.getBoolean("showThinking", false),
+            notifyQuestions = p.getBoolean("notifyQuestions", true),
+        )
+        set(s) = p.edit()
+            .putBoolean("voiceReplies", s.voiceReplies)
+            .putBoolean("dictation", s.dictation)
+            .putBoolean("showThinking", s.showThinking)
+            .putBoolean("notifyQuestions", s.notifyQuestions)
+            .apply()
+
+    /** Composer target in project threads: thread id → "worker" | "aetheris". */
+    fun composeTarget(thread: String): String = p.getString("to:$thread", "worker") ?: "worker"
+    fun setComposeTarget(thread: String, to: String) = p.edit().putString("to:$thread", to).apply()
+
+    fun unpair() {
+        p.edit().clear().apply()
+    }
+}
+
+/** AES-GCM with a non-exportable Android Keystore key. */
+object TokenVault {
+    private const val ALIAS = "aetheris-device-token"
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        g.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return g.generateKey()
+    }
+
+    fun seal(plain: String): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, key())
+        val out = c.iv + c.doFinal(plain.toByteArray())
+        return "v1:" + Base64.encodeToString(out, Base64.NO_WRAP)
+    }
+
+    fun open(sealed: String): String? = runCatching {
+        if (!sealed.startsWith("v1:")) return null
+        val raw = Base64.decode(sealed.removePrefix("v1:"), Base64.NO_WRAP)
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw, 0, 12))
+        String(c.doFinal(raw, 12, raw.size - 12))
+    }.getOrNull()
+}

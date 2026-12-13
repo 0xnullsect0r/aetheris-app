@@ -1,0 +1,147 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+
+package dev.nullsect0r.aetheris.ui.settings
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import dev.nullsect0r.aetheris.BuildConfig
+import dev.nullsect0r.aetheris.StoreLinks
+import dev.nullsect0r.aetheris.core.InstanceUrl
+import dev.nullsect0r.aetheris.data.Repo
+import dev.nullsect0r.aetheris.net.BackendInfo
+import dev.nullsect0r.aetheris.ui.theme.Ae
+import dev.nullsect0r.aetheris.ui.theme.AeIcons
+import dev.nullsect0r.aetheris.ui.theme.AeType
+import dev.nullsect0r.aetheris.ui.theme.ConfirmDialog
+import dev.nullsect0r.aetheris.ui.theme.Hairline
+import dev.nullsect0r.aetheris.ui.theme.IconAction
+import dev.nullsect0r.aetheris.ui.theme.InfoRow
+import dev.nullsect0r.aetheris.ui.theme.LabelRule
+import dev.nullsect0r.aetheris.ui.theme.Mark
+import dev.nullsect0r.aetheris.ui.theme.Notice
+import dev.nullsect0r.aetheris.ui.theme.SecondaryButton
+import dev.nullsect0r.aetheris.ui.theme.SwitchRow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun SettingsScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val s by Repo.settings.collectAsState()
+    val authLost by Repo.authLost.collectAsState()
+    val prefs = Repo.prefs
+    var backend by remember { mutableStateOf<BackendInfo?>(null) }
+    var confirmUnpair by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        Repo.refreshSettings()
+        backend = runCatching { withContext(Dispatchers.IO) { Repo.api().info() } }.getOrNull()
+    }
+    if (confirmUnpair) ConfirmDialog(
+        "Unpair this phone?",
+        "The app forgets ${prefs.instanceName} and its token. Remove the device on the website too, under Settings → Devices.",
+        "Unpair", { Repo.unpair() }, { confirmUnpair = false },
+    )
+
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconAction(AeIcons.Back, "Back", onBack)
+            Text("Settings", style = AeType.name, color = Ae.c.bone)
+        }
+        Hairline(color = Ae.c.lineStrong)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 20.dp)) {
+            if (authLost) {
+                Notice("This phone was removed from the instance. Unpair, then pair again with a new code.", error = true)
+                Spacer(Modifier.height(16.dp))
+            }
+            LabelRule("Instance")
+            Spacer(Modifier.height(8.dp))
+            InfoRow("Name", backend?.name ?: prefs.instanceName)
+            InfoRow("Address", InstanceUrl.host(prefs.instanceUrl), mono = true)
+            backend?.version?.let { InfoRow("Version", it, mono = true) }
+            backend?.owner?.let { InfoRow("Owner", it) }
+            InfoRow("This device", prefs.deviceName.ifBlank { "This phone" })
+            Spacer(Modifier.height(12.dp))
+            SecondaryButton("Unpair this phone", { confirmUnpair = true }, Modifier.fillMaxWidth(), danger = true, icon = AeIcons.Unlink)
+
+            Spacer(Modifier.height(32.dp))
+            LabelRule("Voice")
+            SwitchRow(
+                "Voice replies",
+                if (backend?.voice?.tts == false) "Voice is off on your instance, so there's nothing to play."
+                else "Read new replies aloud in the open thread, in your instance's voice.",
+                s.voiceReplies, { Repo.updateSettings(s.copy(voiceReplies = it)) },
+            )
+            SwitchRow("Dictation", "A mic button in the composer, using this phone's speech recognition.", s.dictation, { Repo.updateSettings(s.copy(dictation = it)) })
+
+            Spacer(Modifier.height(24.dp))
+            LabelRule("Chat")
+            SwitchRow("Show thinking by default", "Open a running turn's thinking as it streams.", s.showThinking, { Repo.updateSettings(s.copy(showThinking = it)) })
+            SwitchRow("Notify me about questions", "When a worker asks you something while the app is closed. Checked about every 15 minutes.", s.notifyQuestions, { Repo.updateSettings(s.copy(notifyQuestions = it)) })
+            Text("These settings are kept on your instance and shared with the website.", style = AeType.small, color = Ae.c.label, modifier = Modifier.padding(top = 4.dp))
+
+            Spacer(Modifier.height(32.dp))
+            LabelRule("About")
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Mark(32.dp)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text("Aetheris", style = AeType.name, color = Ae.c.bone)
+                    Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${BuildConfig.STORE}", style = AeType.monoSmall, color = Ae.c.label)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Aetheris is free software under the Aethero General Public License (GNU AGPL-3.0).",
+                style = AeType.small, color = Ae.c.paper,
+            )
+            Spacer(Modifier.height(8.dp))
+            LinkRow("Source code", AeIcons.External) { StoreLinks.open(ctx, StoreLinks.SOURCE) }
+            LinkRow("License (GNU AGPL-3.0)", AeIcons.External) { StoreLinks.open(ctx, StoreLinks.LICENSE) }
+            LinkRow("Privacy", AeIcons.External) { StoreLinks.open(ctx, StoreLinks.privacy(prefs.instanceUrl)) }
+            if (BuildConfig.STORE == "play") LinkRow("Rate on Google Play", AeIcons.External) { StoreLinks.open(ctx, StoreLinks.playListing()) }
+            else LinkRow("Releases", AeIcons.External) { StoreLinks.open(ctx, StoreLinks.releases()) }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun LinkRow(text: String, icon: ImageVector, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onClick() },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = AeType.body, color = Ae.c.accentBright, modifier = Modifier.weight(1f))
+        Icon(icon, null, Modifier.size(18.dp), tint = Ae.c.label)
+    }
+}

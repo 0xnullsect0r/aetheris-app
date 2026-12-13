@@ -1,0 +1,603 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+
+package dev.nullsect0r.aetheris.ui.chat
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.ClipEntry
+import android.content.ClipData
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import dev.nullsect0r.aetheris.core.Format
+import dev.nullsect0r.aetheris.core.Item
+import dev.nullsect0r.aetheris.core.MessageItem
+import dev.nullsect0r.aetheris.core.QuestionItem
+import dev.nullsect0r.aetheris.core.SystemItem
+import dev.nullsect0r.aetheris.core.TurnItem
+import dev.nullsect0r.aetheris.core.WorkerWords
+import dev.nullsect0r.aetheris.data.Repo
+import dev.nullsect0r.aetheris.data.ThreadUi
+import dev.nullsect0r.aetheris.net.ApiError
+import dev.nullsect0r.aetheris.ui.theme.Ae
+import dev.nullsect0r.aetheris.ui.theme.AeIcons
+import dev.nullsect0r.aetheris.ui.theme.AeType
+import dev.nullsect0r.aetheris.ui.theme.Chip
+import dev.nullsect0r.aetheris.ui.theme.ConfirmDialog
+import dev.nullsect0r.aetheris.ui.theme.Hairline
+import dev.nullsect0r.aetheris.ui.theme.IconAction
+import dev.nullsect0r.aetheris.ui.theme.Mark
+import dev.nullsect0r.aetheris.ui.theme.Notice
+import dev.nullsect0r.aetheris.ui.theme.PlexMono
+import dev.nullsect0r.aetheris.ui.theme.SecondaryButton
+import dev.nullsect0r.aetheris.ui.theme.Square
+import dev.nullsect0r.aetheris.ui.theme.TextAction
+import dev.nullsect0r.aetheris.ui.theme.TurnSpinner
+import dev.nullsect0r.aetheris.ui.threads.stateColor
+import dev.nullsect0r.aetheris.voice.Dictation
+import dev.nullsect0r.aetheris.voice.VoicePlayer
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
+
+/** One drawn row of the chat (the timeline plus streaming replies). */
+private sealed interface Row_ {
+    val key: String
+    data class Of(val item: Item) : Row_ { override val key get() = item.key }
+    data class Streaming(val turn: String, val text: String) : Row_ { override val key get() = "live:$turn" }
+}
+
+/** Timeline items, with each running turn's streamed reply placed after that turn's last item. */
+private fun rows(ui: ThreadUi): List<Row_> {
+    val out = ui.items.map { Row_.Of(it) as Row_ }.toMutableList()
+    for ((turn, live) in ui.live) {
+        val text = live.replyText
+        if (text.isBlank()) continue
+        val at = out.indexOfLast { r ->
+            r is Row_.Of && ((r.item is TurnItem && (r.item as TurnItem).turn == turn) || (r.item is MessageItem && (r.item as MessageItem).turn == turn))
+        }
+        if (at >= 0) out.add(at + 1, Row_.Streaming(turn, text)) else out += Row_.Streaming(turn, text)
+    }
+    return out
+}
+
+@Composable
+fun ChatScreen(threadId: String, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val flow = remember(threadId) { Repo.thread(threadId) }
+    val ui by flow.collectAsState()
+    val threads by Repo.threads.collectAsState()
+    val settings by Repo.settings.collectAsState()
+    val info = threads.firstOrNull { it.id == threadId }
+    val isMain = threadId == "main"
+    val title = if (isMain) Repo.prefs.instanceName else info?.title?.ifBlank { null } ?: info?.project ?: threadId.removePrefix("project:")
+    val scope = rememberCoroutineScope()
+    val snack = remember { SnackbarHostState() }
+    val list = rememberLazyListState()
+    val all = remember(ui) { rows(ui) }
+    val reversed = remember(all) { all.asReversed() }
+    val playing by VoicePlayer.playing.collectAsState()
+
+    // Stick to the newest: a lazy list keeps its first visible item in place, so rows added at
+    // the bottom (index 0 of the reversed list) would land off screen. When the owner was at the
+    // bottom before the change (read here, before the new layout), follow the new row.
+    val newestKey = reversed.firstOrNull()?.key
+    val seen = remember { arrayOfNulls<String>(1) }
+    if (newestKey != seen[0]) {
+        val follow = seen[0] == null || list.firstVisibleItemIndex <= 1
+        seen[0] = newestKey
+        if (follow && newestKey != null) LaunchedEffect(newestKey) { list.scrollToItem(0) }
+    }
+
+    // Older history when the top comes into view.
+    LaunchedEffect(list, ui.more) {
+        snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .distinctUntilChanged()
+            .filter { it >= reversed.size - 4 && ui.more && ui.loaded }
+            .collect { Repo.loadOlder(threadId) }
+    }
+    // Voice replies: read out new replies in this thread while it's open.
+    LaunchedEffect(threadId, settings.voiceReplies) {
+        if (!settings.voiceReplies) return@LaunchedEffect
+        Repo.arrivals.filter { it.thread == threadId }.collect { e -> e.str("text")?.let { VoicePlayer.speak(ctx, it) } }
+    }
+    DisposableEffect(threadId) { onDispose { VoicePlayer.stop() } }
+    val voiceError by VoicePlayer.error.collectAsState()
+    LaunchedEffect(voiceError) { voiceError?.let { snack.showSnackbar("Voice reply: $it"); VoicePlayer.error.value = null } }
+
+    fun control(action: String) {
+        scope.launch {
+            Repo.control(threadId, action)
+                .onSuccess { snack.showSnackbar(it) }
+                .onFailure { snack.showSnackbar(Repo.describe(it)) }
+        }
+    }
+
+    var confirmStop by remember { mutableStateOf(false) }
+    if (confirmStop) ConfirmDialog(
+        "Stop the worker?", "The $title worker stops. It starts again with a new session when you or Aetheris give it work.",
+        "Stop", { control("stop") }, { confirmStop = false },
+    )
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+            TopBar(title, isMain, info, playing, onBack, ::control, { confirmStop = true })
+            Hairline(color = Ae.c.lineStrong)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    !ui.loaded && ui.loading && all.isEmpty() -> Centered { TurnSpinner(size = 20.dp) }
+                    !ui.loaded && ui.error != null && all.isEmpty() -> Centered {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+                            Text(ui.error!!, style = AeType.body, color = Ae.c.paper, textAlign = TextAlign.Center)
+                            Spacer(Modifier.height(16.dp))
+                            SecondaryButton("Try again", { Repo.reload(threadId) })
+                        }
+                    }
+                    ui.loaded && all.isEmpty() -> Centered { EmptyThread(isMain, title) }
+                    else -> LazyColumn(
+                        state = list, reverseLayout = true, modifier = Modifier.fillMaxSize(),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(reversed, key = { it.key }, contentType = { r -> if (r is Row_.Of) r.item::class.simpleName else "live" }) { r ->
+                            when (r) {
+                                is Row_.Streaming -> StreamingReply(r.text)
+                                is Row_.Of -> ItemView(r.item, ui, isMain, settings.showThinking, threadId)
+                            }
+                        }
+                        item("top") {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                                when {
+                                    ui.loadingOlder -> TurnSpinner(size = 14.dp, color = Ae.c.label)
+                                    !ui.more -> Text("Start of the conversation", style = AeType.label, color = Ae.c.label)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Jump to the newest when sending.
+            Composer(threadId, isMain, settings.dictation) { text, to ->
+                Repo.send(threadId, text, to)
+                scope.launch { list.animateScrollToItem(0) }
+            }
+        }
+        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp)) { d ->
+            Snackbar(d, shape = Square, containerColor = Ae.c.ink3, contentColor = Ae.c.bone, modifier = Modifier.border(1.dp, Ae.c.lineStrong))
+        }
+    }
+}
+
+@Composable
+private fun Centered(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
+}
+
+@Composable
+private fun EmptyThread(isMain: Boolean, title: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
+        Mark(40.dp)
+        Spacer(Modifier.height(16.dp))
+        Text(
+            if (isMain) "Ask Aetheris anything, or tell it what to build." else "Nothing in $title yet. Write to its worker, or switch to Aetheris below.",
+            style = AeType.body, color = Ae.c.paper, textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun TopBar(
+    title: String,
+    isMain: Boolean,
+    info: dev.nullsect0r.aetheris.net.ThreadInfo?,
+    playing: Boolean,
+    onBack: () -> Unit,
+    control: (String) -> Unit,
+    askStop: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconAction(AeIcons.Back, "Back", onBack)
+        Column(Modifier.weight(1f).padding(horizontal = 4.dp).semantics(mergeDescendants = true) { heading() }) {
+            Text(title, style = AeType.name, color = Ae.c.bone, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!isMain) {
+                val state = info?.chipState
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (state != null) Chip(WorkerWords.state(state), color = stateColor(state), dot = stateColor(state), pulse = state == "running")
+                    val sub = info?.worker?.kind ?: info?.cwd
+                    if (sub != null) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(sub, style = AeType.monoSmall, color = Ae.c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            } else Text("Main conversation", style = AeType.monoSmall, color = Ae.c.label)
+        }
+        if (playing) IconAction(AeIcons.VolumeOff, "Stop the voice reply", { VoicePlayer.stop() }, tint = Ae.c.accentBright)
+        if (!isMain) {
+            if (info?.running == true) IconAction(AeIcons.Interrupt, "Interrupt the current turn", { control("interrupt") }, tint = Ae.c.accentBright)
+            Box {
+                IconAction(AeIcons.More, "Worker controls", { menu = true })
+                DropdownMenu(menu, { menu = false }, shape = Square, containerColor = Ae.c.ink2, modifier = Modifier.border(1.dp, Ae.c.lineStrong)) {
+                    if (info?.running == true) MenuItem("Interrupt turn", AeIcons.Interrupt) { menu = false; control("interrupt") }
+                    if (info?.paused == true) MenuItem("Resume project", AeIcons.Play) { menu = false; control("resume") }
+                    else MenuItem("Pause project", AeIcons.Pause) { menu = false; control("pause") }
+                    MenuItem("Stop worker…", AeIcons.StopOutline, danger = true) { menu = false; askStop() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuItem(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, danger: Boolean = false, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(text, style = AeType.small, color = if (danger) Ae.c.danger else Ae.c.bone) },
+        leadingIcon = { Icon(icon, null, Modifier.size(18.dp), tint = if (danger) Ae.c.danger else Ae.c.paper) },
+        onClick = onClick, modifier = Modifier.heightIn(min = 48.dp),
+    )
+}
+
+@Composable
+private fun ItemView(item: Item, ui: ThreadUi, isMain: Boolean, showThinking: Boolean, threadId: String) {
+    when (item) {
+        is MessageItem -> when {
+            // What Aetheris writes to a worker (a brief, a follow-up) is user/aetheris: not the owner.
+            item.role == "user" && item.source == "aetheris" -> AetherisToWorker(item)
+            item.role == "user" -> OwnerBubble(item, threadId)
+            item.role == "assistant" -> AssistantMessage(item, isMain)
+            item.source == "events" -> EventsInput(item)
+            else -> SystemLine(item.text, "info")
+        }
+        is TurnItem -> TurnView(item, ui.live[item.turn], showThinking)
+        is QuestionItem -> QuestionCard(item)
+        is SystemItem -> SystemLine(item.text, item.level)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun OwnerBubble(m: MessageItem, threadId: String) {
+    val clip = LocalClipboard.current
+    val clipScope = androidx.compose.runtime.rememberCoroutineScope()
+    val ctx = LocalContext.current
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(max = maxWidth * 0.86f)) {
+            Box(
+                Modifier
+                    .border(1.dp, if (m.failed) Ae.c.danger else Ae.c.lineStrong)
+                    .background(Ae.c.ink3)
+                    .combinedClickable(onClick = {}, onLongClickLabel = "Copy", onLongClick = {
+                        clipScope.launch { clip.setClipEntry(ClipEntry(ClipData.newPlainText("text", m.text))) }; Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show()
+                    })
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .alpha(if (m.pending && !m.failed) 0.7f else 1f),
+            ) {
+                Text(m.text, style = AeType.body, color = Ae.c.bone)
+            }
+            val meta = when {
+                m.failed -> null
+                m.pending -> "Sending…"
+                else -> listOfNotNull(
+                    when (m.source) { "discord" -> "via Discord"; "voice" -> "by voice"; else -> null },
+                    Format.clock(m.ts),
+                ).joinToString(" · ")
+            }
+            if (m.failed) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Not sent", style = AeType.monoSmall, color = Ae.c.danger)
+                    TextAction("Retry", { Repo.retry(threadId, m.clientId ?: return@TextAction, Repo.prefs.composeTarget(threadId).takeIf { threadId != "main" }) })
+                    TextAction("Discard", { Repo.discard(threadId, m.clientId ?: return@TextAction) }, color = Ae.c.paper)
+                }
+            } else if (!meta.isNullOrEmpty()) {
+                Text(meta, style = AeType.monoSmall, color = Ae.c.label, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantMessage(m: MessageItem, isMain: Boolean) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        if (!isMain || m.source == "worker") {
+            val who = if (m.source == "worker") "WORKER" else "AETHERIS"
+            Text(who, style = AeType.labelBold, color = Ae.c.label, modifier = Modifier.padding(bottom = 6.dp))
+        }
+        SelectionContainer { MarkdownText(m.text) }
+        Text(Format.clock(m.ts), style = AeType.monoSmall, color = Ae.c.label, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+@Composable
+private fun StreamingReply(text: String) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+        MarkdownText(text + " ▍")
+    }
+}
+
+@Composable
+private fun SystemLine(text: String, level: String) {
+    val color = when (level) { "error" -> Ae.c.danger; "warn" -> Ae.c.bone; else -> Ae.c.label }
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).height(1.dp).background(Ae.c.line))
+        Text(
+            (if (level == "warn") "! " else if (level == "error") "× " else "") + text,
+            style = AeType.monoSmall, color = color, textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 300.dp).padding(horizontal = 10.dp),
+        )
+        Box(Modifier.weight(1f).height(1.dp).background(Ae.c.line))
+    }
+}
+
+@Composable
+private fun QuestionCard(q: QuestionItem) {
+    val scope = rememberCoroutineScope()
+    var sent by rememberSaveable(q.qid) { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var free by rememberSaveable(q.qid + "free") { mutableStateOf("") }
+    val answered = q.answer ?: sent
+    fun answer(a: String) {
+        if (busy || a.isBlank()) return
+        busy = true; error = null
+        scope.launch {
+            Repo.answer(q.qid, a.trim())
+                .onSuccess { sent = a.trim() }
+                .onFailure { error = if (it is ApiError && it.code == 409) "Already answered" else Repo.describe(it); if (it is ApiError && it.code == 409) sent = sent ?: "" }
+            busy = false
+        }
+    }
+    Column(
+        Modifier.fillMaxWidth().border(1.dp, if (answered == null) Ae.c.accentBright else Ae.c.line).background(Ae.c.ink2).padding(16.dp)
+            .semantics(mergeDescendants = false) { },
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(AeIcons.Question, null, Modifier.size(16.dp), tint = if (answered == null) Ae.c.accentBright else Ae.c.label)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                listOfNotNull("QUESTION", q.project?.uppercase(), if (q.urgency == "high" || q.urgency == "urgent") "URGENT" else null).joinToString(" · "),
+                style = AeType.labelBold, color = if (answered == null) Ae.c.accentBright else Ae.c.label,
+            )
+        }
+        SelectionContainer { MarkdownText(q.question) }
+        if (answered != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(AeIcons.Check, null, Modifier.size(16.dp), tint = Ae.c.ok)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    when {
+                        answered.isEmpty() -> "Answered"
+                        q.answeredBy == "aetheris" -> "Aetheris answered: $answered"
+                        else -> "Answered: $answered"
+                    },
+                    style = AeType.small, color = Ae.c.paper,
+                )
+            }
+        } else {
+            q.options.forEach { o ->
+                SecondaryButton(o, { answer(o) }, Modifier.fillMaxWidth(), enabled = !busy)
+            }
+            Row(Modifier.fillMaxWidth().border(1.dp, Ae.c.lineStrong).background(Ae.c.ink), verticalAlignment = Alignment.CenterVertically) {
+                BasicTextField(
+                    free, { free = it }, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp).semantics { contentDescription = "Your answer" },
+                    textStyle = AeType.body.copy(color = Ae.c.bone), cursorBrush = SolidColor(Ae.c.accentBright), maxLines = 4,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    decorationBox = { inner -> Box { if (free.isEmpty()) Text(if (q.options.isEmpty()) "Your answer" else "Or write an answer", style = AeType.body, color = Ae.c.label); inner() } },
+                )
+                IconAction(AeIcons.Send, "Send answer", { answer(free) }, enabled = free.isNotBlank() && !busy, tint = Ae.c.accentBright)
+            }
+            if (busy) Text("Sending…", style = AeType.monoSmall, color = Ae.c.label)
+        }
+        error?.let { Text(it, style = AeType.small, color = Ae.c.danger) }
+    }
+}
+
+@Composable
+private fun Composer(threadId: String, isMain: Boolean, dictationOn: Boolean, onSend: (String, String?) -> Unit) {
+    val ctx = LocalContext.current
+    var text by rememberSaveable(threadId) { mutableStateOf("") }
+    var to by rememberSaveable(threadId) { mutableStateOf(Repo.prefs.composeTarget(threadId)) }
+    var listening by remember { mutableStateOf(false) }
+    var base by remember { mutableStateOf("") }
+    var dictError by remember { mutableStateOf<String?>(null) }
+    val dictation = remember {
+        Dictation(ctx, onText = { t, _ -> text = (base + " " + t).trim() }, onEnd = { err -> listening = false; dictError = err })
+    }
+    DisposableEffect(Unit) { onDispose { dictation.stop() } }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) { base = text; listening = true; dictation.start() } else dictError = "Dictation needs the microphone permission"
+    }
+    fun mic() {
+        if (listening) { dictation.stop(); listening = false; return }
+        if (!dictation.available) { dictError = "No speech recogniser on this phone"; return }
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            base = text; listening = true; dictation.start()
+        } else askMic.launch(Manifest.permission.RECORD_AUDIO)
+    }
+    fun send() {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        if (listening) { dictation.stop(); listening = false }
+        onSend(t, if (isMain) null else to)
+        text = ""
+    }
+    val canSend by remember { derivedStateOf { text.isNotBlank() } }
+
+    Column(Modifier.fillMaxWidth().background(Ae.c.ink)) {
+        Hairline(color = Ae.c.lineStrong)
+        if (!isMain) {
+            Row(Modifier.padding(start = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("TO", style = AeType.label, color = Ae.c.label)
+                Spacer(Modifier.width(10.dp))
+                Segment("Worker", to == "worker") { to = "worker"; Repo.prefs.setComposeTarget(threadId, "worker") }
+                Segment("Aetheris", to == "aetheris") { to = "aetheris"; Repo.prefs.setComposeTarget(threadId, "aetheris") }
+            }
+        }
+        dictError?.let {
+            Text(it, style = AeType.small, color = Ae.c.danger, modifier = Modifier.padding(start = 16.dp, top = 6.dp))
+            LaunchedEffect(it) { kotlinx.coroutines.delay(4000); dictError = null }
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
+            Box(
+                Modifier.weight(1f).heightIn(min = 48.dp).border(1.dp, Ae.c.lineStrong).background(Ae.c.ink2).padding(horizontal = 12.dp, vertical = 12.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                val placeholder = when {
+                    listening -> "Listening…"
+                    isMain -> "Message Aetheris"
+                    to == "aetheris" -> "Ask Aetheris about this project"
+                    else -> "Message the worker"
+                }
+                BasicTextField(
+                    text, { text = it },
+                    Modifier.fillMaxWidth().semantics { contentDescription = placeholder },
+                    textStyle = AeType.body.copy(color = Ae.c.bone),
+                    cursorBrush = SolidColor(Ae.c.accentBright),
+                    maxLines = 7,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    keyboardActions = KeyboardActions.Default,
+                    decorationBox = { inner -> Box { if (text.isEmpty()) Text(placeholder, style = AeType.body, color = Ae.c.label); inner() } },
+                )
+            }
+            if (dictationOn) {
+                Spacer(Modifier.width(4.dp))
+                IconAction(AeIcons.Mic, if (listening) "Stop dictation" else "Dictate", ::mic, tint = if (listening) Ae.c.accentBright else Ae.c.paper)
+            }
+            Spacer(Modifier.width(4.dp))
+            Box(
+                Modifier.size(48.dp).background(if (canSend) Ae.c.accent else Ae.c.ink3)
+                    .clickable(enabled = canSend, role = Role.Button, onClickLabel = "Send") { send() }
+                    .semantics { contentDescription = "Send" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(AeIcons.Send, null, Modifier.size(22.dp), tint = if (canSend) Ae.c.ink else Ae.c.label)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Segment(text: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 48.dp)
+            .border(1.dp, if (on) Ae.c.accentBright else Ae.c.line)
+            .background(if (on) Ae.c.ink3 else Ae.c.ink)
+            .clickable(role = Role.RadioButton, onClickLabel = "Send to $text") { onClick() }
+            .semantics { selected = on }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text.uppercase(), style = AeType.labelBold.copy(fontFamily = PlexMono), color = if (on) Ae.c.accentBright else Ae.c.paper)
+    }
+}
+
+/** user/aetheris in a project thread: Aetheris briefing or following up with the worker. */
+@Composable
+private fun AetherisToWorker(m: MessageItem) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+            Mark(14.dp)
+            Spacer(Modifier.width(8.dp))
+            Text("AETHERIS → WORKER", style = AeType.labelBold, color = Ae.c.label)
+            Spacer(Modifier.width(8.dp))
+            Text(Format.clock(m.ts), style = AeType.monoSmall, color = Ae.c.label)
+        }
+        Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+            Box(Modifier.width(2.dp).fillMaxHeight().background(Ae.c.lineStrong))
+            Spacer(Modifier.width(12.dp))
+            SelectionContainer { MarkdownText(m.text, color = Ae.c.paper, style = AeType.small) }
+        }
+    }
+}
+
+/** system/events: the input of a background turn (worker events, the audit). Collapsed to one line. */
+@Composable
+private fun EventsInput(m: MessageItem) {
+    var open by rememberSaveable(m.key) { mutableStateOf(false) }
+    val lines = m.text.lines().count { it.isNotBlank() }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button, onClickLabel = if (open) "Hide events" else "Show events") { open = !open },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f).height(1.dp).background(Ae.c.line))
+            Text(
+                "Worker events" + (if (lines > 1) " · $lines" else "") + if (open) " ▴" else " ▾",
+                style = AeType.monoSmall, color = Ae.c.label, modifier = Modifier.padding(horizontal = 10.dp),
+            )
+            Box(Modifier.weight(1f).height(1.dp).background(Ae.c.line))
+        }
+        if (open) SelectionContainer {
+            Text(m.text, style = AeType.monoSmall, color = Ae.c.paper, modifier = Modifier.fillMaxWidth().border(1.dp, Ae.c.line).background(Ae.c.ink2).padding(12.dp))
+        }
+    }
+}

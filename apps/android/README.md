@@ -1,0 +1,77 @@
+# Aetheris for Android
+
+The phone client for a self-hosted Aetheris instance: chat with Aetheris and every project
+thread, with live Claude-Code-style turn activity. Kotlin, Jetpack Compose, Material 3; dark only,
+in the shared design system (square corners, hairline borders, IBM Plex Sans and Mono, Aetheris
+blue `#4AA8F5` / `#8DCBFA`).
+
+The app speaks the contract in [`docs/protocol.md`](../../docs/protocol.md): the web server's
+`/api/instance`, `/api/device/pair`, `/api/device/me`, `/api/settings` and the forwarded
+`/api/a/…` routes, with the device token as a Bearer header.
+
+## Build
+
+Needs JDK 17 and the Android SDK (platform 36). Put `sdk.dir=…` in `local.properties`
+(gitignored).
+
+```sh
+./gradlew :app:assembleGithubDebug :app:testGithubDebugUnitTest :app:assemblePlayRelease
+```
+
+| Variant | Output |
+| --- | --- |
+| `githubDebug` | `app/build/outputs/apk/github/debug/app-github-debug.apk` |
+| `githubRelease` | `app/build/outputs/apk/github/release/app-github-release.apk` (the GitHub APK) |
+| `playRelease` | `./gradlew :app:bundlePlayRelease` → `app/build/outputs/bundle/playRelease/app-play-release.aab` |
+
+Release builds are shrunk and obfuscated with R8; the mapping is in
+`app/build/outputs/mapping/<variant>Release/mapping.txt`.
+
+## Flavours
+
+`store` dimension, same applicationId (`dev.nullsect0r.aetheris`) and key, so a phone can move
+between them without reinstalling.
+
+| | `github` | `play` |
+| --- | --- | --- |
+| `BuildConfig.STORE` | `"github"` | `"play"` |
+| Updates | from GitHub releases (Settings → About → Releases; no self-updater yet) | Google Play |
+
+## Version and signing (environment)
+
+| Variable | Use |
+| --- | --- |
+| `AETHERIS_VERSION` | versionName (default `0.1.0`), e.g. `1.2.3` from the tag `v1.2.3` |
+| `AETHERIS_VERSION_CODE` | versionCode (default `1`), e.g. `10203` |
+| `ANDROID_KEYSTORE_FILE` | path to the release keystore; without it release builds use the debug key |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore password |
+| `ANDROID_KEY_ALIAS` | key alias |
+| `ANDROID_KEY_PASSWORD` | key password |
+
+A debug-signed release installs, but can't update a release-signed install, and Play rejects it.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `core/` | Pure Kotlin, unit-tested: events (`Events.kt`), the event → chat reducer (`Timeline.kt`: turns, tool call/result pairing, sub-agent nesting, live deltas, optimistic sends), the SSE line parser and backoff (`Sse.kt`), URL and pairing-link rules (`Instance.kt`), a compact Markdown reader (`Markdown.kt`), relative times and the spinner words (`Format.kt`) |
+| `net/` | OkHttp API client, kotlinx.serialization models, the stream (`Stream.kt`: Last-Event-ID resume, reconnect with backoff, the background drain) |
+| `data/Repo.kt` | Single source of truth: thread list, an in-memory cache of the 8 most recent threads, the live stream while the app is in front, settings |
+| `notify/` | Notification channels (questions, messages) and the 15-minute WorkManager check while the app is in the background |
+| `voice/` | Voice replies (`POST /api/a/tts`) and dictation (`SpeechRecognizer`) |
+| `ui/` | Setup (instance → pair by code, QR or `aetheris://pair` link), threads, chat, settings; `ui/theme` holds the tokens, icons and components |
+
+## Trying it without a backend
+
+Run the web app with the mock backend (`apps/web/scripts/mock-backend.mjs`), sign in, make a
+pairing code in Settings → Devices, then on an emulator:
+
+```sh
+adb reverse tcp:3000 tcp:3000
+adb shell am start -a android.intent.action.VIEW -d "'aetheris://pair?server=http%3A%2F%2Flocalhost%3A3000&code=ABCD2345'"
+```
+
+## License
+
+Aetheris is free software under the Aethero General Public License (GNU AGPL-3.0-or-later). IBM
+Plex is under the SIL Open Font License (`app/src/main/assets/licenses/IBMPlex-OFL.txt`).

@@ -1,0 +1,42 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+
+package dev.nullsect0r.aetheris
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import dev.nullsect0r.aetheris.core.PairLinks
+import dev.nullsect0r.aetheris.notify.Notifier
+import dev.nullsect0r.aetheris.ui.AppEvents
+import dev.nullsect0r.aetheris.ui.AppRoot
+import dev.nullsect0r.aetheris.ui.theme.AetherisTheme
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Dark only: light-on-dark system bars whatever the phone's own theme is.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handle(intent)
+        setContent { AetherisTheme { AppRoot() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent?) {
+        intent ?: return
+        if (intent.action == Intent.ACTION_VIEW) {
+            intent.dataString?.let(PairLinks::parse)?.let { AppEvents.pairLink.value = it }
+        }
+        intent.getStringExtra(Notifier.EXTRA_THREAD)?.let { AppEvents.openThread.value = it }
+    }
+}

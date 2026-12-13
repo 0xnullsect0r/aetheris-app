@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark only. Window colour = the ink ground, so there's no flash before Compose draws. -->
+    <style name="Theme.Aetheris" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#070907</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
