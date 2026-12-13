@@ -71,7 +71,7 @@ belong to no turn, including the `user`/`system` message that started it (it pre
 | `question` | yes | `qid`, `worker_id`, `project`, `question`, `options` (strings, may be empty), `urgency`. Sent to the project thread **and** to `main` (same `qid`), as is `question_answered`. |
 | `question_answered` | yes | `qid`, `answer`, `by` (`owner` · `aetheris`) |
 | `worker_state` | yes | `worker_id`, `project`, `state`, `activity` |
-| `notice` | yes | `text`, `level`: `info` · `warn` · `error` |
+| `notice` | yes | `text`, `level`: `info` · `warn` · `error`; `source`: `worker_note` (a worker's milestone note via `tell_owner`, then also `urgency`: `low` · `normal` · `urgent` · `critical`), absent on the backend's own notices |
 | `threads_changed` | no | `{}`: refetch the thread list (sent with `thread: "main"`; it concerns all threads) |
 
 Message sources in practice: the owner's own words are `user` with `app` / `discord` / `voice`.
@@ -142,7 +142,9 @@ Not for `main` (409).
 
 `POST questions/{qid}/answer` `{"answer": "…"}` → `{"ok": true}` or `409` (already answered). A bare option
 number (`"2"`) picks that option. Control: `interrupt` on a worker that is not running, `pause`/`resume`
-on a project that already is/isn't paused, and `interrupt`/`stop` without a worker are `409`.
+on a project that already is/isn't paused, `archive`/`unarchive` on a project that already is/isn't
+archived, `archive` while the worker is running (`"worker is running; interrupt or wait"`), and `interrupt`/`stop`
+without a worker are `409`.
 
 ## Images (attachments)
 

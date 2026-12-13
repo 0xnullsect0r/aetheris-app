@@ -13,8 +13,12 @@ on:
   workflow_dispatch:
     inputs:
       orchestrator_ref:
-        description: "Ref of 0xnullsect0r/aetheris to build the orchestrator image from (only that image is built)"
+        description: "Ref of 0xnullsect0r/aetheris to build the orchestrator image from"
         default: main
+      web_edge:
+        description: "Also build the web image from this branch as :edge (tests run first)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -26,7 +30,7 @@ concurrency:
 
 jobs:
   verify:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || inputs.web_edge
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,8 +68,9 @@ jobs:
           images: ghcr.io/${{ steps.owner.outputs.name }}/aetheris-${{ matrix.app }}
           flavor: latest=false
           tags: |
-            type=raw,value=${{ github.ref_name }}
-            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+            type=raw,value=${{ github.ref_name }},enable=${{ github.event_name == 'push' }}
+            type=raw,value=latest,enable=${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
+            type=raw,value=edge,enable=${{ github.event_name == 'workflow_dispatch' }}
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -123,6 +128,7 @@ jobs:
 
   apk:
     needs: verify
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -233,6 +239,7 @@ jobs:
 
   release:
     needs: [images, apk]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
