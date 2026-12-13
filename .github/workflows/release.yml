@@ -154,10 +154,13 @@ jobs:
           else
             echo "::warning::No release key in secrets; the APK is debug-signed and can't update an installed release."
           fi
-          ./gradlew --no-daemon --console=plain :app:assembleGithubRelease :app:bundlePlayRelease
+          ./gradlew --no-daemon --console=plain :app:assembleGithubRelease :app:bundlePlayRelease :wear:testDebugUnitTest :wear:bundleRelease :wear:assembleRelease
           mkdir -p "$GITHUB_WORKSPACE/dist"
                     cp app/build/outputs/apk/github/release/app-github-release.apk "$GITHUB_WORKSPACE/dist/Aetheris-$v.apk"
           cp app/build/outputs/bundle/playRelease/app-play-release.aab "$GITHUB_WORKSPACE/dist/Aetheris-$v-play.aab"
+          # The Wear OS app (same applicationId, versionCode 100000000 + the phone's).
+          cp wear/build/outputs/bundle/release/wear-release.aab "$GITHUB_WORKSPACE/dist/Aetheris-$v-wear.aab"
+          cp wear/build/outputs/apk/release/wear-release.apk "$GITHUB_WORKSPACE/dist/Aetheris-$v-wear.apk"
           # R8 mapping files (retrace crash stack traces), one per flavour, zipped for the release.
           (cd app/build/outputs/mapping && zip -q -r "$GITHUB_WORKSPACE/dist/Aetheris-$v-mapping.zip" playRelease/mapping.txt githubRelease/mapping.txt)
           # For the Play upload (not release assets): the play mapping and the native debug symbols.
@@ -223,7 +226,9 @@ jobs:
         if: steps.gate.outputs.upload == 'true'
         with: { name: play-extras, path: play }
       - name: Upload to Google Play (alpha)
-        if: steps.gate.outputs.upload == 'true'
+        # PLAY_SKIP_PHONE=true holds the phone bundle back (e.g. while the previous one is in review);
+        # unset it and re-run this job to upload it later.
+        if: steps.gate.outputs.upload == 'true' && vars.PLAY_SKIP_PHONE != 'true'
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
@@ -236,6 +241,18 @@ jobs:
           status: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
           whatsNewDirectory: distribution/whatsnew
           mappingFile: play/mapping.txt
+      # The watch app goes to its own form-factor track (Play Console: Closed testing, Wear OS only).
+      - name: Upload the Wear OS app to Google Play (wear:Wear alpha)
+        if: steps.gate.outputs.upload == 'true'
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: dev.nullsect0r.aetheris
+          releaseFiles: dist/Aetheris-*-wear.aab
+          releaseName: ${{ github.ref_name }} (Wear OS)
+          track: "wear:Wear alpha"
+          status: ${{ vars.PLAY_WEAR_RELEASE_STATUS || 'completed' }}
+          whatsNewDirectory: distribution/whatsnew
 
   release:
     needs: [images, apk]

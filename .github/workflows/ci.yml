@@ -38,4 +38,4 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew --no-daemon --console=plain :app:assembleGithubDebug :app:testGithubDebugUnitTest
+      - run: ./gradlew --no-daemon --console=plain :app:assembleGithubDebug :app:testGithubDebugUnitTest :wear:assembleDebug :wear:testDebugUnitTest
