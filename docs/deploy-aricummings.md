@@ -4,6 +4,18 @@ How Ari's own Aetheris instance joins the aricummings.com deploy stack, the same
 These changes live in two other repositories and are made by their own threads; this file is the
 brief. Nothing here is specific to other people's installs (they use the root `docker-compose.yml`).
 
+## Now (interim, 2026-12-13)
+
+Until 2. is done, Ari's instance runs standalone on the web host: `/opt/aetheris-web` (compose
+project `aetheris-web`, `.env` with SECRET_KEY, AETHERIS_APP_TOKEN, SETUP_TOKEN; image tag pinned
+with `AETHERIS_TAG`, no updater), bound to `10.83.6.10:8189`. NPM host 65 (aetheris.aricummings.com)
+forwards there with websockets on and `proxy_buffering off; proxy_read_timeout 1h;` (before: 8183,
+the projects-web tenant). The brain VM's API listens on 0.0.0.0:8787 (`AETHERIS_API_HOST` in its
+`aetheris.env`, `api.host` in config.yaml on both AriPC and the VM) with `AETHERIS_APP_TOKEN` set.
+Copies of the web secrets, the app token and the setup token: `~/.local/share/aetheris-app-keys/`
+on AriPC. Folding it into the stack (2.) means moving `/opt/aetheris-web`'s volume and `.env`
+values over and stopping that project.
+
 ## 1. The orchestrator (aetheris repo, the aetheris thread)
 
 - Merge branch `app-api` (clone `~/Projects/aetheris-app-backend`) and deploy as usual.
