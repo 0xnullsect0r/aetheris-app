@@ -22,3 +22,7 @@ export const SpeakerIcon = svg(<path {...P} d="M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 
 export const InterruptIcon = svg(<><circle {...P} cx="12" cy="12" r="8" /><path {...P} d="M9 9l6 6M15 9l-6 6" /></>);
 export const LogoutIcon = svg(<path {...P} d="M10 4H4v16h6M15 8l4 4-4 4M19 12H9" />);
 export const PlusIcon = svg(<path {...P} d="M12 5v14M5 12h14" />);
+export const ImageIcon = svg(<><rect {...P} x="3" y="5" width="18" height="14" /><path {...P} d="M3 16l5-5 4 4 3-3 6 6" /><circle {...P} cx="15.5" cy="9.5" r="1.5" /></>);
+export const DownloadIcon = svg(<path {...P} d="M12 4v11M7 10l5 5 5-5M5 20h14" />);
+export const XIcon = svg(<path {...P} d="M6 6l12 12M18 6L6 18" />);
+export const ArchiveIcon = svg(<><rect {...P} x="3" y="4" width="18" height="4" /><path {...P} d="M5 8v12h14V8M10 12h4" /></>);

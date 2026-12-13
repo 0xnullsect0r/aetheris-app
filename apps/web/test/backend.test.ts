@@ -19,4 +19,11 @@ describe("only the app protocol is forwarded", () => {
     expect(forwardPath(["threads", "a/../../ssh", "messages"], "POST")).toBe("threads/a%2F..%2F..%2Fssh/messages");
     expect(forwardPath([], "GET")).toBeNull();
   });
+  it("forwards image uploads and downloads by id only", () => {
+    expect(forwardPath(["attachments"], "POST")).toBe("attachments");
+    expect(forwardPath(["attachments", "att_0123456789abcdef"], "GET")).toBe("attachments/att_0123456789abcdef");
+    expect(forwardPath(["attachments"], "GET")).toBeNull();
+    expect(forwardPath(["attachments", "../threads"], "GET")).toBeNull();
+    expect(forwardPath(["attachments", "att_0123456789abcdef"], "POST")).toBeNull();
+  });
 });

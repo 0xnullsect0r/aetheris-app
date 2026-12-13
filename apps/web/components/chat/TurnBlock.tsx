@@ -3,6 +3,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ImageStrip } from "@/components/chat/Images";
 import { Markdown } from "@/components/chat/Markdown";
 import { bashCommand, fmtSeconds, gerundAt, liveCounts, nestSteps, toolLine, turnSummary, type Message, type Step, type ToolStep, type Turn } from "@/lib/timeline";
 
@@ -58,6 +59,7 @@ function StepRow({ step, nested }: { step: Step; nested: Step[] }) {
             <div>
               <p className="term__label">{step.result.isError ? "Error" : "Output"}{step.result.truncated ? " (cut)" : ""}</p>
               <div className={`term ${step.result.isError ? "term--err" : "term--out"}`}>{step.result.output || "(no output)"}</div>
+              <ImageStrip images={step.result.attachments ?? []} compact />
             </div>
           ) : (
             <p className="term__label">Running…</p>
@@ -139,7 +141,8 @@ export function TurnBlock({ turn, messages, showThinking, who }: { turn: Turn; m
             <span className="msg__who">{who}</span>
             <span className="msg__time">{clock(m.ts)}</span>
           </div>
-          <Markdown text={m.text} />
+          {m.text ? <Markdown text={m.text} /> : null}
+          <ImageStrip images={m.attachments ?? []} />
         </div>
       ))}
       {turn.liveText ? (

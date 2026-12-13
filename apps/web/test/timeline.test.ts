@@ -99,6 +99,22 @@ describe("events → timeline", () => {
     expect(tree[0].children).toHaveLength(1);
   });
 
+  it("carries images on messages (any role) and tool results; junk entries are dropped", () => {
+    const att = { id: "att_0123456789abcdef", name: "err.png", mime: "image/png", size: 10, width: 4, height: 3 };
+    const s = run([
+      ev("message", { role: "user", text: "", source: "app", attachments: [att, { nope: 1 }, "x"] }),
+      ev("tool_call", { call_id: "r1", name: "Read", input: {} }, "t5"),
+      ev("tool_result", { call_id: "r1", output: "", attachments: [att] }, "t5"),
+      ev("message", { role: "assistant", text: "see", source: "worker", attachments: [att] }, "t5"),
+    ]);
+    const m = s.items.find((i) => i.type === "message");
+    expect(m && m.type === "message" && m.message.attachments.map((a) => a.id)).toEqual(["att_0123456789abcdef"]);
+    const step = s.turns.t5.steps[0];
+    expect(step.type === "tool" && step.result?.attachments[0].width).toBe(4);
+    const turn = s.items.find((i) => i.type === "turn");
+    expect(turn && turn.type === "turn" && turn.messages[0].attachments).toHaveLength(1);
+  });
+
   it("ignores unknown kinds and malformed data", () => {
     const s = run([ev("mystery", {}), ev("tool_result", { call_id: "nope" }, "t3"), ev("message", { role: 5, text: null })]);
     expect(s.items.some((i) => i.type === "message")).toBe(true);

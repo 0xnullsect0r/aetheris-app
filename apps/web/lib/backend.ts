@@ -34,7 +34,13 @@ const ROUTES: [RegExp, string][] = [
   [/^questions\/[^/]+\/answer$/, "POST"],
   [/^stream$/, "GET"],
   [/^tts$/, "POST"],
+  [/^attachments$/, "POST"],
+  [/^attachments\/att_[0-9a-f]{8,64}$/, "GET"],
 ];
+
+/** Image uploads (docs/protocol.md, "Images"): raw bytes, at most this many. */
+export const MAX_UPLOAD = 10 * 1024 * 1024;
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 /** The backend path for URL segments, or null when not forwarded. Segments are re-encoded one by one. */
 export function forwardPath(segments: string[], method: string): string | null {
@@ -58,8 +64,17 @@ export async function forward(req: Request, path: string): Promise<Response> {
   const last = req.headers.get("last-event-id");
   if (isStream && last && /^\d+$/.test(last)) out.searchParams.set("since", last);
   const headers: Record<string, string> = { authorization: `Bearer ${token}` };
-  let body: string | undefined;
-  if (req.method === "POST") {
+  let body: string | ArrayBuffer | undefined;
+  if (req.method === "POST" && path === "attachments") {
+    const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!IMAGE_TYPES.has(type)) return Response.json({ error: "only PNG, JPEG, WebP or GIF images" }, { status: 415 });
+    if (Number(req.headers.get("content-length") ?? 0) > MAX_UPLOAD) return Response.json({ error: "image too large (10 MB at most)" }, { status: 413 });
+    body = await req.arrayBuffer();
+    if (body.byteLength > MAX_UPLOAD) return Response.json({ error: "image too large (10 MB at most)" }, { status: 413 });
+    headers["content-type"] = type;
+    const name = req.headers.get("x-filename");
+    if (name) headers["x-filename"] = encodeURIComponent(decodeURIComponentSafe(name)).slice(0, 300);
+  } else if (req.method === "POST") {
     body = await req.text();
     if (body.length > 256_000) return Response.json({ error: "too large" }, { status: 413 });
     headers["content-type"] = "application/json";
@@ -77,7 +92,22 @@ export async function forward(req: Request, path: string): Promise<Response> {
       headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" },
     });
   }
+  if (path.startsWith("attachments/") && res.ok) {
+    // Immutable by id; private (only the owner's browser caches it). nosniff: served as the stored type only.
+    return new Response(res.body, {
+      status: 200,
+      headers: { "content-type": IMAGE_TYPES.has(type.split(";")[0]) ? type : "application/octet-stream", "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox" },
+    });
+  }
   return new Response(res.body, { status: res.status, headers: { "content-type": type, "cache-control": "no-store" } });
+}
+
+function decodeURIComponentSafe(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }
 
 /** A JSON GET against the backend from server code (pages). Null when it fails. */

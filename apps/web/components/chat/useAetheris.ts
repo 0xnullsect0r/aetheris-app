@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJson } from "@/components/api";
-import { addPending, apply, cloneThread, emptyThread, markFailed, type AeEvent, type ThreadState } from "@/lib/timeline";
+import { addPending, apply, cloneThread, emptyThread, markFailed, type AeEvent, type Attachment, type ThreadState } from "@/lib/timeline";
 
 export interface WorkerInfo {
   id: string;
@@ -23,6 +23,9 @@ export interface ThreadInfo {
   cwd?: string;
   worker: WorkerInfo | null;
   paused: boolean;
+  /** The brain's project state; archived = done (docs/protocol.md, "Archived projects"). */
+  state?: string;
+  archived?: boolean;
   pending_questions: number;
   last: { ts: number; preview: string; event_id: number } | null;
 }
@@ -146,11 +149,11 @@ export function useAetheris() {
     [applyEvents],
   );
 
-  const send = useCallback(async (id: string, text: string, to?: "worker" | "aetheris") => {
+  const send = useCallback(async (id: string, text: string, to?: "worker" | "aetheris", attachments: Attachment[] = []) => {
     const clientId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    store.current[id] = cloneThread(addPending(thread(id), text, clientId, id));
+    store.current[id] = cloneThread(addPending(thread(id), text, clientId, id, attachments));
     bump();
-    const r = await postJson(`/api/a/threads/${encodeURIComponent(id)}/messages`, { text, client_id: clientId, ...(to ? { to } : {}) });
+    const r = await postJson(`/api/a/threads/${encodeURIComponent(id)}/messages`, { text, client_id: clientId, ...(to ? { to } : {}), ...(attachments.length ? { attachments: attachments.map((a) => a.id) } : {}) });
     if (!r.ok) {
       store.current[id] = cloneThread(markFailed(thread(id), clientId));
       bump();
@@ -158,7 +161,7 @@ export function useAetheris() {
     return r;
   }, [bump]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const control = useCallback(async (id: string, action: "interrupt" | "stop" | "pause" | "resume") => {
+  const control = useCallback(async (id: string, action: "interrupt" | "stop" | "pause" | "resume" | "archive" | "unarchive") => {
     const r = await postJson(`/api/a/threads/${encodeURIComponent(id)}/control`, { action });
     refetchSoon();
     return r;

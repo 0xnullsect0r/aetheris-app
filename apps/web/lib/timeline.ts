@@ -16,6 +16,32 @@ export interface AeEvent {
   data: Record<string, unknown>;
 }
 
+/** An image sent either way (docs/protocol.md, "Images"). `url` is set on the owner's own pending uploads. */
+export interface Attachment {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  url?: string;
+}
+
+export function attachmentsOf(v: unknown): Attachment[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((a): a is Record<string, unknown> => !!a && typeof a === "object" && typeof (a as { id?: unknown }).id === "string")
+    .map((a) => ({
+      id: String(a.id),
+      name: typeof a.name === "string" ? a.name : "image",
+      mime: typeof a.mime === "string" ? a.mime : "image/png",
+      size: typeof a.size === "number" ? a.size : 0,
+      width: typeof a.width === "number" ? a.width : null,
+      height: typeof a.height === "number" ? a.height : null,
+    }))
+    .slice(0, 16);
+}
+
 export interface ToolStep {
   type: "tool";
   callId: string;
@@ -24,7 +50,7 @@ export interface ToolStep {
   summary: string;
   input: unknown;
   parent: string | null;
-  result?: { output: string; isError: boolean; truncated: boolean };
+  result?: { output: string; isError: boolean; truncated: boolean; attachments: Attachment[] };
   ts: number;
 }
 export interface ThinkingStep {
@@ -69,6 +95,7 @@ export interface Message {
   pending?: boolean;
   failed?: boolean;
   urgency?: string;
+  attachments: Attachment[];
 }
 
 export interface Question {
@@ -174,6 +201,7 @@ export function apply(s: ThreadState, e: AeEvent): ThreadState {
         turn: turnId,
         clientId: str(d.client_id) || undefined,
         urgency: str(d.urgency) || undefined,
+        attachments: attachmentsOf(d.attachments),
       };
       // The echo of an optimistic message replaces it.
       if (m.clientId) {
@@ -239,7 +267,7 @@ export function apply(s: ThreadState, e: AeEvent): ThreadState {
       if (!turnId) return s;
       const t = turnItem(s, turnId, e.ts).turn;
       const step = t.steps.find((x): x is ToolStep => x.type === "tool" && x.callId === str(d.call_id));
-      const result = { output: str(d.output), isError: d.is_error === true, truncated: d.truncated === true };
+      const result = { output: str(d.output), isError: d.is_error === true, truncated: d.truncated === true, attachments: attachmentsOf(d.attachments) };
       if (step) step.result = result;
       return s;
     }
@@ -295,8 +323,8 @@ export function apply(s: ThreadState, e: AeEvent): ThreadState {
 }
 
 /** A message the owner just sent, shown until its echo (same client_id) arrives. */
-export function addPending(s: ThreadState, text: string, clientId: string, thread: string): ThreadState {
-  const m: Message = { key: `p:${clientId}`, ts: Date.now() / 1000, role: "user", text, source: "app", clientId, pending: true };
+export function addPending(s: ThreadState, text: string, clientId: string, thread: string, attachments: Attachment[] = []): ThreadState {
+  const m: Message = { key: `p:${clientId}`, ts: Date.now() / 1000, role: "user", text, source: "app", clientId, pending: true, attachments };
   void thread;
   s.items.push({ type: "message", key: m.key, message: m });
   return s;

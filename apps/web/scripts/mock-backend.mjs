@@ -6,6 +6,7 @@
 // turn: streamed thinking, a few tool calls (one bash), streamed text, then the reply.
 //
 //   MOCK_PORT=8787 AETHERIS_APP_TOKEN=dev-token node scripts/mock-backend.mjs
+import { readFileSync } from "node:fs";
 import http from "node:http";
 
 const PORT = Number(process.env.MOCK_PORT || 8787);
@@ -26,6 +27,21 @@ const threads = {
   "project:route-planner": { id: "project:route-planner", kind: "project", title: "route-planner", project: "route-planner", cwd: "~/Projects/route-planner", worker: { id: "w9e01", kind: "planner", state: "suspended", turns: 4, steps: 52, activity: "", task: "Plan the route planner" }, paused: true },
 };
 const questions = {};
+// Archived (done) projects, as the brain's project_state marks them.
+threads["project:multiforge"] = { id: "project:multiforge", kind: "project", title: "multiforge", project: "multiforge", cwd: "~/MultiForge", worker: null, paused: false, state: "done", archived: true };
+const attachments = {};
+const attach = (buf, mime, name) => {
+  const id = "att_" + Math.random().toString(16).slice(2).padEnd(16, "0").slice(0, 16);
+  attachments[id] = { buf, meta: { id, name, mime, size: buf.length, width: null, height: null } };
+  return attachments[id].meta;
+};
+const sampleImage = () => {
+  try {
+    return attach(readFileSync(new URL("../public/icon-512.png", import.meta.url)), "image/png", "screenshot.png");
+  } catch {
+    return null;
+  }
+};
 
 function emit(thread, kind, data, turn, persist = true) {
   const e = { ts: now(), thread, kind, ...(turn ? { turn } : {}), data };
@@ -78,9 +94,14 @@ async function scriptedTurn(thread, text, actor = "aetheris") {
     emit(thread, "tool_result", { call_id: id, output: c.out, is_error: false, truncated: false }, turn);
     c.kind === "bash" ? bash++ : tools++;
   }
+  const withImage = /image|screenshot|picture/i.test(text);
   const reply = `Here's where things stand:\n\n- **lapboard** — idle after 12 turns; last commit \`3141a2e\` re-synced the brand.\n- **aetheris-app** — the builder is running (88 steps so far).\n\n\`\`\`sh\ngit log --oneline -1\n3141a2e Vendored brand re-synced\n\`\`\`\n\nWant me to start anything else?`;
   await streamText(thread, turn, "text_delta", reply, 1);
   emit(thread, "message", { role: "assistant", text: reply, source: actor === "aetheris" ? "aetheris" : "worker" }, turn);
+  if (withImage) {
+    const img = sampleImage();
+    if (img) emit(thread, "message", { role: "assistant", text: "Here's the screenshot you asked about.", source: actor === "aetheris" ? "aetheris" : "worker", attachments: [img] }, turn);
+  }
   const secs = now() - t0;
   emit(thread, "turn_end", { seconds: Math.round(secs * 10) / 10, thinking_seconds: Math.max(1, Math.round((now() - ts) / 3)), tool_calls: tools, bash_calls: bash, status: "done" }, turn);
   if (w && actor !== "aetheris") w.state = "idle";
@@ -104,7 +125,7 @@ function threadList() {
   return Object.values(threads).map((t) => {
     const last = [...events].reverse().find((e) => e.thread === t.id && e.kind === "message");
     const pend = Object.values(questions).filter((q) => !q.answer && `project:${q.project}` === t.id).length;
-    return { ...t, pending_questions: pend, last: last ? { ts: last.ts, preview: String(last.data.text).slice(0, 100), event_id: last.id } : null };
+    return { state: t.state ?? (t.paused ? "paused" : "active"), archived: !!t.archived, ...t, pending_questions: pend, last: last ? { ts: last.ts, preview: String(last.data.text).slice(0, 100), event_id: last.id } : null };
   });
 }
 
@@ -141,12 +162,13 @@ http
     }
     if (seg[0] === "threads" && seg[2] === "messages" && req.method === "POST") {
       const b = await body(req);
-      if (!b?.text) return json(res, 422, { error: "text required" });
+      const atts = Array.isArray(b?.attachments) ? b.attachments.map((id) => attachments[id]?.meta).filter(Boolean) : [];
+      if (!b?.text && !atts.length) return json(res, 422, { error: "text required" });
       const t = threads[seg[1]];
       if (!t) return json(res, 404, { error: "unknown thread" });
-      const e = emit(seg[1], "message", { role: "user", text: b.text, source: "app", client_id: b.client_id });
+      const e = emit(seg[1], "message", { role: "user", text: b.text || "", source: "app", client_id: b.client_id, ...(atts.length ? { attachments: atts } : {}) });
       json(res, 202, { ok: true, event_id: e.id });
-      void scriptedTurn(seg[1], b.text, t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris");
+      void scriptedTurn(seg[1], (b.text || "") + (atts.length ? " image" : ""), t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris");
       return;
     }
     if (seg[0] === "threads" && seg[2] === "control" && req.method === "POST") {
@@ -156,6 +178,8 @@ http
       if (b.action === "pause") t.paused = true;
       if (b.action === "resume") t.paused = false;
       if (b.action === "stop" && t.worker) t.worker.state = "stopped";
+      if (b.action === "archive") { t.archived = true; t.state = "done"; }
+      if (b.action === "unarchive") { t.archived = false; t.state = "active"; }
       emit(seg[1], "notice", { text: `${b.action} by the owner`, level: "info" });
       emit(seg[1], "threads_changed", {}, undefined, false);
       return json(res, 200, { ok: true, text: `${b.action}: done` });
@@ -169,6 +193,21 @@ http
       emit(`project:${q.project}`, "question_answered", { qid: q.qid, answer: b.answer, by: "owner" });
       emit("main", "question_answered", { qid: q.qid, answer: b.answer, by: "owner" });
       return json(res, 200, { ok: true });
+    }
+    if (p === "attachments" && req.method === "POST") {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const buf = Buffer.concat(chunks);
+      const mime = (req.headers["content-type"] || "").split(";")[0];
+      if (!/^image\/(png|jpeg|webp|gif)$/.test(mime)) return json(res, 415, { error: "not an image" });
+      if (buf.length > 10 * 1024 * 1024) return json(res, 413, { error: "too large" });
+      return json(res, 201, { attachment: attach(buf, mime, decodeURIComponent(req.headers["x-filename"] || "image")) });
+    }
+    if (seg[0] === "attachments" && seg[1]) {
+      const a = attachments[seg[1]];
+      if (!a) return json(res, 404, { error: "unknown attachment" });
+      res.writeHead(200, { "content-type": a.meta.mime, "cache-control": "private, max-age=31536000, immutable" });
+      return res.end(a.buf);
     }
     if (p === "tts") return json(res, 404, { error: "voice is off" });
     if (p === "stream") {

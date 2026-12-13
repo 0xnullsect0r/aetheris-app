@@ -6,11 +6,12 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "@/components/chat/Composer";
+import { ImageStrip } from "@/components/chat/Images";
 import { Markdown } from "@/components/chat/Markdown";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { clock, TurnBlock } from "@/components/chat/TurnBlock";
 import { useAetheris, type ThreadInfo } from "@/components/chat/useAetheris";
-import { BackIcon, GearIcon, InterruptIcon, PauseIcon, PlayIcon, SpeakerIcon, StopIcon } from "@/components/icons";
+import { ArchiveIcon, BackIcon, GearIcon, InterruptIcon, PauseIcon, PlayIcon, SpeakerIcon, StopIcon } from "@/components/icons";
 import { Mark } from "@/components/Mark";
 import type { AeEvent, Item, ThreadState } from "@/lib/timeline";
 
@@ -40,7 +41,7 @@ function Rail({ threads, current, connected }: { threads: ThreadInfo[] | null; c
       </div>
       <div className="rail__list">
         {threads == null ? <p className="eyebrow px-4 py-3">Loading…</p> : null}
-        {threads?.map((t, i) => {
+        {threads?.filter((t) => !t.archived).map((t, i) => {
           const st = threadState(t);
           return (
             <div key={t.id}>
@@ -59,6 +60,20 @@ function Rail({ threads, current, connected }: { threads: ThreadInfo[] | null; c
             </div>
           );
         })}
+        {threads && threads.some((t) => t.archived) ? (
+          <details className="rail__archived" open={!!threads.find((t) => t.archived && t.id === current)}>
+            <summary className="eyebrow">
+              <span>Archived ({threads.filter((t) => t.archived).length})</span>
+              <span className="activity__chev" aria-hidden>›</span>
+            </summary>
+            {threads.filter((t) => t.archived).map((t) => (
+              <Link key={t.id} className="tlink tlink--archived" href={`/chat/${encodeURIComponent(t.id)}`} aria-current={current === t.id ? "page" : undefined}>
+                <span className="tlink__name">{t.title}</span>
+                <span className="tlink__time">{t.last ? ago(t.last.ts) : ""}</span>
+              </Link>
+            ))}
+          </details>
+        ) : null}
       </div>
       <div className="rail__foot">
         <Link className="icon-btn" href="/settings" data-variant="ghost">
@@ -87,7 +102,8 @@ function ItemView({ item, showThinking, who, onAnswer }: { item: Item; showThink
               <span className="msg__who">{m.source === "aetheris" ? "Aetheris → worker" : "You"}</span>
               <span className="msg__time">{m.failed ? "not sent" : m.pending ? "sending" : clock(m.ts)}</span>
             </div>
-            <div className="msg__body">{m.text}</div>
+            {m.text ? <div className="msg__body">{m.text}</div> : null}
+            <ImageStrip images={m.attachments ?? []} />
           </div>
         );
       }
@@ -96,6 +112,7 @@ function ItemView({ item, showThinking, who, onAnswer }: { item: Item; showThink
           <div className="msg msg--system">
             <div className="msg__label"><span className="msg__src">{m.source === "events" ? "Worker events" : "System"} · {clock(m.ts)}</span></div>
             <div className="msg__body"><Markdown text={m.text} /></div>
+            <ImageStrip images={m.attachments ?? []} />
           </div>
         );
       }
@@ -106,7 +123,8 @@ function ItemView({ item, showThinking, who, onAnswer }: { item: Item; showThink
             <span className="msg__time">{clock(m.ts)}</span>
             {m.urgency && m.urgency !== "normal" && m.urgency !== "low" ? <span className="state" data-state="error">{m.urgency}</span> : null}
           </div>
-          <Markdown text={m.text} />
+          {m.text ? <Markdown text={m.text} /> : null}
+          <ImageStrip images={m.attachments ?? []} />
         </div>
       );
     }
@@ -164,8 +182,9 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
   }, [settings?.voiceReplies, app, id]);
 
   const running = !!state && Object.values(state.turns).some((t) => !t.end) ;
-  const ctl = async (action: "interrupt" | "stop" | "pause" | "resume") => {
+  const ctl = async (action: "interrupt" | "stop" | "pause" | "resume" | "archive" | "unarchive") => {
     if (action === "stop" && !confirm("Stop this worker? Its session is kept; a new message resumes it.")) return;
+    if (action === "archive" && !confirm("Archive this project? It leaves the list (find it under Archived) and Aetheris treats it as done. You can restore it.")) return;
     setBusy(action);
     const r = await app.control(id, action);
     setBusy(null);
@@ -180,6 +199,7 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
         <div className="min-w-0">
           <p className="bar__title">{info ? (info.kind === "main" ? "Aetheris" : info.title) : "…"}</p>
           <p className="bar__sub">
+            {info?.archived ? "Archived · " : ""}
             {info?.kind === "main" ? "Your main conversation" : info?.worker ? `${info.worker.kind} ${info.worker.id} · ${info.paused ? "paused" : info.worker.state}${info.cwd ? ` · ${info.cwd}` : ""}` : info?.cwd ?? ""}
           </p>
         </div>
@@ -187,7 +207,10 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
           {speaking ? (
             <button type="button" className="icon-btn" onClick={() => { speaking.pause(); setSpeaking(null); }} aria-label="Stop reading aloud"><SpeakerIcon /> Stop</button>
           ) : null}
-          {project ? (
+          {project && info?.archived ? (
+            <button type="button" className="icon-btn" disabled={busy != null} onClick={() => ctl("unarchive")}><ArchiveIcon /> <span className="hidden sm:inline">Restore</span></button>
+          ) : null}
+          {project && !info?.archived ? (
             <>
               {info?.worker?.state === "running" || running ? (
                 <button type="button" className="icon-btn" disabled={busy != null} onClick={() => ctl("interrupt")} title="End the current turn; the session stays"><InterruptIcon /> <span className="hidden sm:inline">Interrupt</span></button>
@@ -198,6 +221,7 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
                 <button type="button" className="icon-btn" disabled={busy != null} onClick={() => ctl("pause")}><PauseIcon /> <span className="hidden sm:inline">Pause</span></button>
               )}
               <button type="button" className="icon-btn" data-tone="danger" disabled={busy != null || !info?.worker} onClick={() => ctl("stop")}><StopIcon /> <span className="hidden sm:inline">Stop</span></button>
+              <button type="button" className="icon-btn" disabled={busy != null} onClick={() => ctl("archive")} title="Archive this project"><ArchiveIcon /> <span className="hidden lg:inline">Archive</span></button>
             </>
           ) : null}
         </div>
@@ -225,9 +249,9 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
         project={project}
         draftKey={id}
         dictation={!!settings?.dictation}
-        onSend={(text, to) => {
+        onSend={(text, to, attachments) => {
           atBottom.current = true;
-          void app.send(id, text, to);
+          void app.send(id, text, to, attachments);
         }}
       />
     </section>

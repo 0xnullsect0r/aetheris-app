@@ -6,6 +6,8 @@ const config: NextConfig = {
   output: "standalone",
   serverExternalPackages: ["@node-rs/argon2"],
   poweredByHeader: false,
+  // Image uploads pass through the proxy (proxy.ts) on their way to /api/a/attachments: 10 MB each.
+  experimental: { proxyClientMaxBodySize: "11mb" },
   async headers() {
     return [
       {
