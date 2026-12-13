@@ -95,7 +95,7 @@ pnpm typecheck && pnpm test && pnpm style   # types, unit tests, the shared styl
 node e2e/shots.mjs                          # walks setup → chat → activity → settings, screenshots
 ```
 
-Android: see [apps/android/README.md](apps/android/README.md).
+Android: see [apps/android/README.md](apps/android/README.md). Wear OS watch: [docs/wear.md](docs/wear.md) (install from Play or sideload with adb).
 
 The website follows the shared design system of Ari's sites (vendored in `apps/web/vendor/brand`
 at a pinned commit; `scripts/sync-brand.sh <commit>` updates it, CI checks the pin and runs the
