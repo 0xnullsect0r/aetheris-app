@@ -22,7 +22,7 @@ enum class AppIcon(
     val background: Long,
 ) {
     DEFAULT("LauncherDefault", "Aetheris", "The mark in Aetheris blue on ink.", R.drawable.ic_launcher_foreground, 0xFF070907),
-    LINE("LauncherLine", "Line", "White outlines on black, to sit with Arcticons-style icon packs.", R.drawable.ic_launcher_line_foreground, 0xFF000000);
+    LINE("LauncherLine", "Line", "White outlines on a transparent background, sized like Arcticons icons.", R.drawable.ic_launcher_line_foreground, 0x00000000);
 
     /** The alias's full class name ("dev.nullsect0r.aetheris.LauncherLine"). */
     fun className(pkg: String) = "$pkg.$alias"
