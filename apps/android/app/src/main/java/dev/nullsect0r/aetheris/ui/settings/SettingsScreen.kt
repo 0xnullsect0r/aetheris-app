@@ -311,7 +311,7 @@ private fun NotificationDelivery() {
             dismissButton = { TextAction("Close", { picker = false }, color = Ae.c.paper) },
         )
     }
-    SwitchRow(
+    if (LiveService.available) SwitchRow(
         "Keep a live connection",
         "Without push: a small always-on service keeps the app's own connection open (an ongoing notification; a little more battery). Otherwise the app checks about every 15 minutes.",
         live,

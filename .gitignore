@@ -19,3 +19,6 @@ apps/android/local.properties
 !apps/android/app/src/*/java/dev/nullsect0r/aetheris/data/
 apps/android/.kotlin/
 !apps/web/.data-keep
+
+# Gradle output of every Android module
+apps/android/*/build/

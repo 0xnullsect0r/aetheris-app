@@ -3,6 +3,7 @@
 
 package dev.nullsect0r.aetheris.notify
 
+import dev.nullsect0r.aetheris.BuildConfig
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
@@ -58,8 +59,16 @@ class LiveService : Service() {
     companion object {
         private const val ID = 7
 
+        /**
+         * Only the GitHub build has the live connection: Google Play requires a foreground-service
+         * declaration for it, and push (UnifiedPush) covers Play installs. The play flavour's manifest
+         * removes the service and its permissions (src/play/AndroidManifest.xml).
+         */
+        val available: Boolean get() = BuildConfig.STORE == "github"
+
         /** Start or stop to match the setting. */
         fun sync(ctx: Context) {
+            if (!available) return
             val prefs = Repo.init(ctx).prefs
             val i = Intent(ctx, LiveService::class.java)
             if (prefs.liveConnection && prefs.paired && !prefs.demo) runCatching { ContextCompat.startForegroundService(ctx, i) }
