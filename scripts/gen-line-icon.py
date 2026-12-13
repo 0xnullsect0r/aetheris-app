@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Aetheris — Copyright (C) 2026 Ari Cummings
-# SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+# SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 """The Line app icon (Arcticons style) from one geometry.
 
 The Aetheris mark (nullsector-brand logos/aetheris/mark.svg, its three shapes) as outlines, at

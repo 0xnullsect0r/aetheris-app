@@ -1,5 +1,5 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
-// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 /** Line icons, square caps and joins (the house has no curves to speak of). 24-unit grid. */
 const P = { fill: "none", stroke: "currentColor", strokeWidth: 1.75, strokeLinecap: "square" as const, strokeLinejoin: "miter" as const };
 const svg = (d: React.ReactNode) =>

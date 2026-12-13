@@ -1,5 +1,5 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
-// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { ActionBox, ButtonLink, FactsLine, NumberedRows, Section, SpecTable } from "@/vendor/brand/components/parts";
 import { APK_URL, APP_REPO_URL, REPO_URL } from "@/components/site/Frame";
 
@@ -102,7 +102,7 @@ export function Landing() {
             ["Can I sign in here?", "Only its owner can: this site runs its author's own instance. Run yours and you are the owner of that one."],
             ["Does it need Discord?", "No. The app is the way to talk to it. Discord still works as an optional second surface."],
             ["Does it talk?", "If you want: replies read aloud (ElevenLabs or a local voice) and dictation are settings, both off by default."],
-            ["What is the licence?", "The Aethero General Public License, which is the GNU AGPL-3.0: use it, change it, share it; if you run a changed version for others, offer them its source."],
+            ["What is the licence?", "The GNU Affero General Public License v3 (AGPL-3.0-or-later): use it, change it, share it; if you run a changed version for others, offer them its source."],
           ].map(([q, a]) => (
             <div key={q}>
               <dt className="h3">{q}</dt>

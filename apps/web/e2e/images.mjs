@@ -1,5 +1,5 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
-// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 // Images and archiving against the mock backend: attach (file picker and paste), send, the reply's
 // image, the viewer, archive and restore. BASE=http://localhost:3000 OUT=/tmp/x node e2e/images.mjs
 import { mkdirSync } from "node:fs";

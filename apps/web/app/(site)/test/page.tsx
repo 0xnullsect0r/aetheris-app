@@ -1,5 +1,5 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
-// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import type { Metadata } from "next";
 import { APK_URL, PLAY_OPT_IN_URL, TESTERS_GROUP_URL } from "@/components/site/Frame";
 import { Section } from "@/vendor/brand/components/parts";

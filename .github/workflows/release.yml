@@ -1,4 +1,4 @@
-# Aetheris — SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+# Aetheris — SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 # Push a v* tag -> test, publish the web image to GHCR, build the
 # signed Android APK (github flavour, self-updating) and Play bundle (play flavour), upload the
 # bundle to Google Play's closed "alpha" track (docs/play.md), and cut a GitHub Release with

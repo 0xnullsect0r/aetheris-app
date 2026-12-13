@@ -1,5 +1,5 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
-// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { cookieFrom, SLOW } from "@/lib/auth-flow";

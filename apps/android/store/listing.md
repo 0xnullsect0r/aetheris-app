@@ -55,7 +55,7 @@ PRIVACY
 
 OPEN SOURCE
 
-Aetheris is free software under the Aethero General Public License (GNU AGPL-3.0).
+Aetheris is free software under the GNU Affero General Public License v3 (AGPL-3.0-or-later).
 Source: https://github.com/0xnullsect0r/aetheris-app
 
 ## App access (Play Console → App content → App access)

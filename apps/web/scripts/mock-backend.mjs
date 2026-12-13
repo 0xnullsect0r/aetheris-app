@@ -1,5 +1,5 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
-// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 //
 // A stand-in for the Aetheris backend's app API (docs/protocol.md), for developing and testing
 // the web and Android clients without a real brain. It answers every message with a scripted

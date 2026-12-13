@@ -1,5 +1,5 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
-// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import type { Metadata } from "next";
 import { Section } from "@/vendor/brand/components/parts";
 
@@ -12,7 +12,7 @@ export default function TermsPage() {
       <Section label="The software" id="software">
         <div className="reading rich">
           <p>
-            Aetheris and its app are free software under the Aethero General Public License, which is the GNU Affero General Public License, version 3 or later.
+            Aetheris and its app are free software under the GNU Affero General Public License v3, or (at your option) any later version.
             They come with no warranty. The licence&apos;s full text is in each repository.
           </p>
           <p>

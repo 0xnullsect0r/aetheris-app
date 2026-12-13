@@ -1,5 +1,5 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
-// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 
 package dev.nullsect0r.aetheris.ui.settings
 
@@ -191,7 +191,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "Aetheris is free software under the Aethero General Public License (GNU AGPL-3.0).",
+                "Aetheris is free software under the GNU Affero General Public License v3 (AGPL-3.0-or-later).",
                 style = AeType.small, color = Ae.c.paper,
             )
             Spacer(Modifier.height(8.dp))

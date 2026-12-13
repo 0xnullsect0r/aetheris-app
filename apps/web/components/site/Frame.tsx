@@ -1,5 +1,5 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
-// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import type { ReactNode } from "react";
 import { Mark } from "@/components/Mark";
 import { CrossNav } from "@/vendor/brand/components/cross-nav";
@@ -50,7 +50,7 @@ export function SiteFrame({ projects, children }: { projects: readonly ProjectEn
             <a className="nav-link" href="/terms">Terms</a>
           </>
         }
-        note="Aetheris is free software under the Aethero General Public License (GNU AGPL-3.0). Every instance is self-hosted; this site runs its author's own."
+        note="Aetheris is free software under the GNU Affero General Public License v3 (AGPL-3.0-or-later). Every instance is self-hosted; this site runs its author's own."
       />
     </div>
   );

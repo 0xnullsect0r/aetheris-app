@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Aetheris — Copyright (C) 2026 Ari Cummings
-     SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License) -->
+     SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3) -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />

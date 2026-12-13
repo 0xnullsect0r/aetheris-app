@@ -110,6 +110,6 @@ GitHub Release with the APK, the compose file and `.env.example`. The `updater` 
 
 ## License
 
-Aetheris is free software, released under the **Aethero General Public License**, which is the
-[GNU Affero General Public License v3.0 or later](LICENSE) (AGPL-3.0-or-later). If you run a
+Aetheris is free software, released under the **GNU Affero General Public License v3** or
+(at your option) any later version ([LICENSE](LICENSE), SPDX `AGPL-3.0-or-later`). If you run a
 modified Aetheris for others over a network, you must offer them its source.

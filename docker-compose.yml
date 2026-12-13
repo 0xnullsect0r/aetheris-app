@@ -5,7 +5,7 @@
 # Runs the published images and follows AETHERIS_TAG (default "latest"); the updater recreates
 # them when a new release is pushed. To build the web app from this checkout instead:
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
-# Aetheris is free software: the Aethero General Public License (GNU AGPL-3.0-or-later).
+# Aetheris is free software: the GNU Affero General Public License v3 (AGPL-3.0-or-later).
 name: aetheris
 
 services:

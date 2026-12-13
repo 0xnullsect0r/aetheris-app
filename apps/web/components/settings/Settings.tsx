@@ -1,5 +1,5 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
-// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 "use client";
 
 import { useEffect, useState } from "react";
@@ -230,7 +230,7 @@ export function Settings(p: Props) {
           </tbody>
         </table>
         <p className="text-paper text-sm mt-4">
-          Aetheris is free software under the Aethero General Public License (the GNU AGPL-3.0). Source:{" "}
+          Aetheris is free software under the GNU Affero General Public License v3 (AGPL-3.0-or-later). Source:{" "}
           <a className="link" href="https://github.com/0xnullsect0r/aetheris-app" target="_blank" rel="noreferrer">aetheris-app</a> and{" "}
           <a className="link" href="https://github.com/0xnullsect0r/aetheris" target="_blank" rel="noreferrer">aetheris</a>.
         </p>

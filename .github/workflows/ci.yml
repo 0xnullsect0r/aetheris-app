@@ -1,5 +1,5 @@
 # Every push and pull request: brand pin, style guard, typecheck, unit tests, build, Android build + tests.
-# Aetheris — SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+# Aetheris — SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 name: ci
 
 on:

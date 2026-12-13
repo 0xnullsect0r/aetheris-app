@@ -1,5 +1,5 @@
 # Aetheris — Copyright (C) 2026 Ari Cummings
-# SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+# SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 #
 # R8 rules for the release builds (both store flavours). OkHttp, WorkManager, CameraX, coroutines
 # and kotlinx.serialization ship their own consumer rules; what's here is what R8 can't see.

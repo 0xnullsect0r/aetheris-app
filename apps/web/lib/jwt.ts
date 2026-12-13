@@ -1,5 +1,5 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
-// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { randomUUID } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import { subKey } from "@/lib/secret";

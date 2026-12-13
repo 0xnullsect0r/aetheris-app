@@ -1,5 +1,5 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
-// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 // Walks a fresh instance (with the mock backend) through setup, chat, a sent message, the
 // expanded activity of a turn, a question, settings and the phone layout; saves screenshots.
 //   BASE=http://localhost:3000 OUT=/tmp/shots node e2e/shots.mjs

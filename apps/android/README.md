@@ -183,5 +183,5 @@ adb shell am start -a android.intent.action.VIEW -d "'aetheris://pair?server=htt
 
 ## License
 
-Aetheris is free software under the Aethero General Public License (GNU AGPL-3.0-or-later). IBM
+Aetheris is free software under the GNU Affero General Public License v3 (AGPL-3.0-or-later). IBM
 Plex is under the SIL Open Font License (`app/src/main/assets/licenses/IBMPlex-OFL.txt`).

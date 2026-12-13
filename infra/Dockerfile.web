@@ -1,6 +1,6 @@
 # Aetheris web (Next.js standalone, node:sqlite). Build from the repo root:
 #   docker build -f infra/Dockerfile.web .
-# Aetheris — SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+# Aetheris — SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 ARG NODE_VERSION=24
 
 FROM node:${NODE_VERSION}-bookworm-slim AS base
