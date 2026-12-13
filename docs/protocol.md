@@ -37,6 +37,12 @@ A thread is one conversation the owner can read and write to.
 (no process, resumes on the next message) · `exited` · `stopped` · `new`. `worker` is `null` for
 `main` and for a project without a worker record.
 
+**Archived projects.** Each project thread also has `"state"` (the brain's project state: `active`,
+`waiting`, `paused` or `done`; `active` when unset) and `"archived": true` when its state is `done`
+(Aetheris's "mark done", or the app's archive action). `GET threads` lists archived projects too
+(every project the brain has a state for), after the others; clients leave them out of the main list
+and show them in an Archived section, from which they can be opened and restored.
+
 ## Events
 
 Everything that happens in a thread is an event:
@@ -127,14 +133,49 @@ option number picks that option). A project without a worker sends the message t
 `to` is ignored. The turn runs in the background: an unknown thread is `404`, a missing/empty `text` or
 a bad `to`/`client_id` is `422`.
 
-`POST threads/{id}/control` `{"action": "interrupt" | "stop" | "pause" | "resume"}` →
+`POST threads/{id}/control` `{"action": "interrupt" | "stop" | "pause" | "resume" | "archive" | "unarchive"}` →
 `{"ok": true, "text": "…"}`. `interrupt` ends the worker's current turn (the session stays and
 resumes with the next message); `stop` stops the worker; `pause`/`resume` as Aetheris's project
-pause. Not for `main` (409).
+pause. `archive` marks the project done (as Aetheris's mark done: its thread leaves the main list,
+an idle worker is suspended, the proactive loop leaves it alone); `unarchive` marks it active again.
+Not for `main` (409).
 
 `POST questions/{qid}/answer` `{"answer": "…"}` → `{"ok": true}` or `409` (already answered). A bare option
 number (`"2"`) picks that option. Control: `interrupt` on a worker that is not running, `pause`/`resume`
 on a project that already is/isn't paused, and `interrupt`/`stop` without a worker are `409`.
+
+## Images (attachments)
+
+Images go both ways: the owner sends screenshots to Aetheris or a worker (they reach the model as
+real image input, as when pasting an image into Claude Code), and Aetheris and the workers send
+images to the owner (they show inline, tap to enlarge and save).
+
+An **attachment** is `{"id": "att_<hex>", "name": "screen.png", "mime": "image/png", "size": 123456,
+"width": 1080, "height": 2400}` (`width`/`height` may be null). Types: `image/png`, `image/jpeg`,
+`image/webp`, `image/gif`; at most 10 MB each. Stored by the backend under its data directory.
+
+- `POST attachments` with the raw image as the body (`Content-Type` = its type, optional header
+  `X-Filename`) → `201 {"attachment": Attachment}`. `413` too large, `415` not an image type.
+- `GET attachments/{id}` → the bytes, its `Content-Type`, `Cache-Control: private, max-age=31536000,
+  immutable`. `404` unknown.
+- `POST threads/{id}/messages` takes `"attachments": ["att_…", …]` (at most 8, uploaded first); `text`
+  may then be empty. The echoed `message` event carries the full attachment objects.
+- A `message` event's `data.attachments` (any role) is a list of attachments; clients show them under
+  the text. A `tool_result` may carry `data.attachments` too (a worker that read an image file); clients
+  show them in the expanded timeline.
+- Owner images reach the brain as image content blocks of that turn, and a worker as image blocks of
+  its stream-json user message. Large images are downscaled by the backend to at most 1568 px on the
+  long side before they go to the model (the stored original is kept for the owner).
+
+Agents attaching images:
+
+- **Workers** (Claude Code): the worker MCP tool `send_image(path, caption="", also_main=false)` reads
+  a PNG/JPEG/WebP/GIF on the worker's machine and posts it to the API (`POST /attach` with the worker
+  token, body `{"worker_id", "name", "mime", "data" (base64), "caption", "also_main"}`); it appears as
+  an assistant `message` (source `worker`) with the image in the project's thread, and in `main` too
+  when `also_main`.
+- **Aetheris** (the brain): its `notify` tool takes an optional `image_path` (a file on the worker
+  host, fetched over its ssh link); the delivered message carries the image. No new brain tool.
 
 ## Other
 
