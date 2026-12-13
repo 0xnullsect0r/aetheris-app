@@ -7,6 +7,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- Dictation: the system speech input (falls back to Wear's input picker without one) -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
+
     <application
         android:name=".WearApp"
         android:allowBackup="false"
@@ -24,6 +31,7 @@
         <activity
             android:name=".WearActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:taskAffinity=""
             android:theme="@android:style/Theme.DeviceDefault">
             <intent-filter>
@@ -40,6 +48,24 @@
                 <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
                 <data android:scheme="wear" android:host="*" android:pathPrefix="/aetheris/" />
             </intent-filter>
+        </service>
+
+        <!-- Complication: waiting questions (SHORT_TEXT), tap opens the app -->
+        <service
+            android:name=".QuestionsComplicationService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_aetheris"
+            android:label="Aetheris questions"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="SHORT_TEXT" />
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="900" />
         </service>
 
         <!-- The tile: running agents and waiting questions -->

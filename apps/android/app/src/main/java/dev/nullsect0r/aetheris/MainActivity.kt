@@ -43,6 +43,10 @@ class MainActivity : ComponentActivity() {
             else IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
             if (uris.isNotEmpty()) AppEvents.shared.value = uris.take(Uploads.MAX_PER_MESSAGE)
         }
+        if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "aetheris" && intent.data?.host == "open") {
+            intent.data?.getQueryParameter("thread")?.takeIf { it.isNotBlank() }?.let { AppEvents.openThread.value = it }
+            return
+        }
         if (intent.action == Intent.ACTION_VIEW) {
             intent.dataString?.let(PairLinks::parse)?.let { AppEvents.pairLink.value = it }
         }

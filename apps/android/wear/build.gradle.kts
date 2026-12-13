@@ -83,6 +83,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     // Setup from the phone (Settings → Set up watch) over the Wearable Data Layer.
     implementation("com.google.android.gms:play-services-wearable:20.0.1")
+    // Open on phone (a long question) and the complication.
+    implementation("androidx.wear:wear-remote-interactions:1.2.0")
+    implementation("androidx.wear.watchface:watchface-complications-data-source-ktx:1.3.0")
     // The tile.
     implementation("androidx.wear.tiles:tiles:1.5.0")
     implementation("androidx.wear.protolayout:protolayout:1.3.0")

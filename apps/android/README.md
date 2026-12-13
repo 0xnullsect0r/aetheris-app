@@ -95,6 +95,19 @@ running agents and waiting questions.
 - **Build**: `./gradlew :wear:assembleDebug :wear:testDebugUnitTest :wear:bundleRelease`
   → `wear/build/outputs/bundle/release/wear-release.aab` (APK: `:wear:assembleRelease` →
   `wear/build/outputs/apk/release/wear-release.apk`). Signed from the same `ANDROID_*` env as the phone.
+- **Pair with a code** (on the watch, when the phone can't hand over: a Play phone app and a
+  sideloaded watch app have different signing keys, so the Data Layer won't join them): the
+  instance address, then an 8-character code from the website (Settings → Phones → Pair a phone)
+  or from the phone app (Settings → Pairing code for another device, `POST /api/device/pair-code`).
+- Watch screens: home with a summary ("2 agents working · 1 question") and state dots; a
+  conversation with sender labels and times, long messages folded (tap to read all), image
+  thumbnails (tap for full screen), a worker's running turn as "Pondering… 12 s" plus its current
+  step, finished turns as "Worked 2 min · 5 steps"; dictation (one tap → speech, then a confirm
+  screen, or straight away with Settings → Send dictation immediately); quick replies that put an
+  open question's options first (editable on the watch); a full-screen question with "Open on
+  phone" (`aetheris://open?thread=…`, which the phone app handles). Tile: counts and the newest
+  question (tap opens it), refreshed when the app sees the numbers change and every 15 minutes.
+  Complication: waiting questions (SHORT_TEXT).
 - Phone notifications carry **Answer** (a question's options as choices) and **Reply** (quick
   replies) actions, so they can be answered from the watch's bridged notifications too.
 

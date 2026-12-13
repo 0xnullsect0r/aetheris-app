@@ -30,11 +30,22 @@ class AetherisTileService : TileService() {
 
     override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<TileBuilders.Tile> = scope.future {
         val repo = WearRepo.init(applicationContext)
-        val counts = if (repo.paired.value) withTimeoutOrNull(8000) { runCatching { WearModel.counts(repo.api().threads()) }.getOrNull() } else null
+        // Counts, and the newest open question (its first line; tap opens it).
+        val data = if (!repo.paired.value) null else withTimeoutOrNull(8000) {
+            runCatching {
+                val api = repo.api()
+                val threads = api.threads()
+                val asking = threads.filter { it.pendingQuestions > 0 && !it.archived }.take(4)
+                val byThread = asking.associate { t ->
+                    t.id to dev.nullsect0r.aetheris.core.ThreadStore(t.id).apply { addPage(api.events(t.id, limit = 40).events, false) }.timeline
+                }
+                WearModel.counts(threads) to WearModel.newestQuestion(byThread)
+            }.getOrNull()
+        }
         TileBuilders.Tile.Builder()
             .setResourcesVersion("1")
-            .setFreshnessIntervalMillis(10 * 60 * 1000)
-            .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(layout(repo.paired.value, counts)))
+            .setFreshnessIntervalMillis(15 * 60 * 1000)
+            .setTileTimeline(TimelineBuilders.Timeline.fromLayoutElement(layout(repo.paired.value, data?.first, data?.second)))
             .build()
     }
 
@@ -59,11 +70,14 @@ class AetherisTileService : TileService() {
         .addContent(text(label, 13f, PAPER))
         .build()
 
-    private fun layout(paired: Boolean, counts: Pair<Int, Int>?): LayoutElementBuilders.LayoutElement {
+    private fun layout(paired: Boolean, counts: Pair<Int, Int>?, question: Pair<String, dev.nullsect0r.aetheris.core.QuestionItem>?): LayoutElementBuilders.LayoutElement {
+        val activity = ActionBuilders.AndroidActivity.Builder().setPackageName(packageName).setClassName(WearActivity::class.java.name)
+        if (question != null) {
+            activity.addKeyToExtraMapping(WearActivity.EXTRA_THREAD, ActionBuilders.AndroidStringExtra.Builder().setValue(question.first).build())
+            activity.addKeyToExtraMapping(WearActivity.EXTRA_QID, ActionBuilders.AndroidStringExtra.Builder().setValue(question.second.qid).build())
+        }
         val open = ModifiersBuilders.Clickable.Builder().setId("open").setOnClick(
-            ActionBuilders.LaunchAction.Builder().setAndroidActivity(
-                ActionBuilders.AndroidActivity.Builder().setPackageName(packageName).setClassName(WearActivity::class.java.name).build(),
-            ).build(),
+            ActionBuilders.LaunchAction.Builder().setAndroidActivity(activity.build()).build(),
         ).build()
         val col = LayoutElementBuilders.Column.Builder()
             .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
@@ -78,7 +92,20 @@ class AetherisTileService : TileService() {
                     .addContent(LayoutElementBuilders.Spacer.Builder().setWidth(dp(22f)).build())
                     .addContent(stat(counts.second, if (counts.second == 1) "question" else "questions", if (counts.second > 0) ACCENT else BONE))
                     .build(),
-            )
+            ).also {
+                if (question != null) {
+                    col.addContent(LayoutElementBuilders.Spacer.Builder().setHeight(dp(8f)).build())
+                    // A fixed width, so the line wraps inside the round screen.
+                    col.addContent(LayoutElementBuilders.Box.Builder().setWidth(dp(176f)).addContent(
+                        LayoutElementBuilders.Text.Builder()
+                            .setText(WearModel.firstLine(question.second.question, 44))
+                            .setMaxLines(2)
+                            .setMultilineAlignment(LayoutElementBuilders.TEXT_ALIGN_CENTER)
+                            .setFontStyle(LayoutElementBuilders.FontStyle.Builder().setSize(sp(14f)).setColor(argb(BONE)).build())
+                            .build(),
+                    ).build())
+                }
+            }
         }
         return LayoutElementBuilders.Box.Builder()
             .setWidth(expand()).setHeight(expand())

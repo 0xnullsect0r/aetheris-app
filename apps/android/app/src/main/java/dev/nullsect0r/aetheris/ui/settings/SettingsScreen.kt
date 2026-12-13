@@ -4,6 +4,8 @@
 package dev.nullsect0r.aetheris.ui.settings
 
 import android.widget.Toast
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -131,6 +133,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             SecondaryButton("Unpair this phone", { confirmUnpair = true }, Modifier.fillMaxWidth(), danger = true, icon = AeIcons.Unlink)
             if (WatchSetup.available) WatchRow()
+            CompanionCodeRow()
             }
 
             Spacer(Modifier.height(32.dp))
@@ -364,5 +367,53 @@ private fun WatchRow() {
             )
         }
         Text(if (busy) "…" else "Set up", style = AeType.control, color = Ae.c.accentBright)
+    }
+}
+
+/**
+ * Settings → Pairing code for another device: POST /api/device/pair-code, shown big, for a watch
+ * (or another phone) that pairs itself by code; the path when the Data Layer can't be used
+ * (a Play phone app with a sideloaded watch app have different signing keys).
+ */
+@Composable
+private fun CompanionCodeRow() {
+    val scope = rememberCoroutineScope()
+    var code by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    Spacer(Modifier.height(8.dp))
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = !busy, role = Role.Button) {
+            busy = true; error = null
+            scope.launch {
+                runCatching { withContext(Dispatchers.IO) { dev.nullsect0r.aetheris.net.Api(Repo.prefs.instanceUrl, Repo.prefs.token).pairCode("Watch") } }
+                    .onSuccess { code = it }
+                    .onFailure { error = if ((it as? dev.nullsect0r.aetheris.net.ApiError)?.code == 404) "Your instance is too old for this. Use the website: Settings → Phones." else Repo.describe(it) }
+                busy = false
+            }
+        }.padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Pairing code for another device", style = AeType.bodyStrong, color = Ae.c.bone)
+            Text(error ?: "For a watch or phone that pairs with a code. It becomes its own device.", style = AeType.small, color = if (error != null) Ae.c.danger else Ae.c.paper)
+        }
+        Text(if (busy) "…" else "Show", style = AeType.control, color = Ae.c.accentBright)
+    }
+    code?.let { c ->
+        AlertDialog(
+            onDismissRequest = { code = null },
+            shape = Square, containerColor = Ae.c.ink2, modifier = Modifier.border(1.dp, Ae.c.lineStrong),
+            title = { Text("Pairing code", style = AeType.title(20.sp), color = Ae.c.bone) },
+            text = {
+                Column {
+                    Text(c.take(4) + " " + c.drop(4), style = AeType.title(40.sp).copy(letterSpacing = 4.sp), color = Ae.c.accentBright,
+                        modifier = Modifier.semantics { contentDescription = "Code " + c.toList().joinToString(" ") })
+                    Spacer(Modifier.height(12.dp))
+                    Text("On the watch: Pair with a code. Single use; it lasts 10 minutes.", style = AeType.small, color = Ae.c.paper)
+                }
+            },
+            confirmButton = { TextAction("Done", { code = null }) },
+        )
     }
 }

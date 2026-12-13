@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.graphics.asImageBitmap
 import java.security.KeyStore
 import java.util.UUID
 import javax.crypto.Cipher
@@ -54,9 +55,12 @@ object WearRepo {
     private val incoming = Channel<Event>(Channel.UNLIMITED)
     private var streamJob: Job? = null
 
+    private lateinit var app: Context
+
     fun init(ctx: Context): WearRepo {
         if (::p.isInitialized) return this
-        p = ctx.applicationContext.getSharedPreferences("aetheris-wear", Context.MODE_PRIVATE)
+        app = ctx.applicationContext
+        p = app.getSharedPreferences("aetheris-wear", Context.MODE_PRIVATE)
         paired.value = url.isNotEmpty() && token.isNotEmpty()
         scope.launch(serial) { for (e in incoming) handle(e) }
         return this
@@ -74,6 +78,58 @@ object WearRepo {
         scope.launch { refresh() }
     }
 
+    // ---- watch settings (kept on the watch)
+
+    /** Settings → Send dictation immediately: no confirm screen after speaking. */
+    var sendImmediately: Boolean
+        get() = p.getBoolean("sendImmediately", false)
+        set(v) { p.edit().putBoolean("sendImmediately", v).apply(); settingsVersion.value++ }
+
+    /** Settings → Quick replies (empty: the defaults). */
+    var quickReplies: List<String>
+        get() = p.getString("quickReplies", null)?.let { runCatching { Event.json.decodeFromString<List<String>>(it) }.getOrNull() } ?: WearModel.QUICK
+        set(v) { p.edit().putString("quickReplies", Event.json.encodeToString(v.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(12))).apply(); settingsVersion.value++ }
+
+    /** Bumped on every settings change, so screens recompose. */
+    val settingsVersion = MutableStateFlow(0)
+
+    /** A spoken message waiting for Send on the confirm screen. */
+    val draft = MutableStateFlow<String?>(null)
+
+    // ---- pairing on the watch (the code path, for when the phone can't hand over)
+
+    /** GET /api/instance on [url] → its name. */
+    suspend fun checkInstance(url: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching { Api(url).instance().name.ifBlank { "Aetheris" } }
+    }
+
+    /** POST /api/device/pair with an 8-character code from the website (or the phone app). */
+    suspend fun pairWithCode(url: String, code: String, instanceName: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val r = Api(url).pair(code, "Watch")
+            pair(url, r.token, r.instance.name.ifBlank { instanceName })
+        }
+    }
+
+    // ---- images (attachments) with the watch's token, small and cached in memory
+
+    private val images = object : android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(8 * 1024) {
+        override fun sizeOf(key: String, value: androidx.compose.ui.graphics.ImageBitmap) = (value.width * value.height * 4 / 1024).coerceAtLeast(1)
+    }
+
+    suspend fun image(a: dev.nullsect0r.aetheris.core.Attachment, maxPx: Int): androidx.compose.ui.graphics.ImageBitmap = withContext(Dispatchers.IO) {
+        val key = "${a.id}@$maxPx"
+        images.get(key)?.let { return@withContext it }
+        val (bytes, _) = api().attachment(a.id)
+        val bmp = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))) { d, info, _ ->
+            val s = maxPx.toFloat() / maxOf(info.size.width, info.size.height)
+            if (s < 1f) d.setTargetSize(maxOf(1, (info.size.width * s).toInt()), maxOf(1, (info.size.height * s).toInt()))
+            d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+        }.asImageBitmap()
+        images.put(key, bmp)
+        bmp
+    }
+
     fun unpair() {
         stopStream()
         p.edit().clear().apply()
@@ -87,8 +143,11 @@ object WearRepo {
     suspend fun refresh() {
         if (!paired.value) return
         try {
+            val before = WearModel.counts(threads.value)
             threads.value = withContext(Dispatchers.IO) { api().threads() }
             error.value = null
+            // The tile and the complication show these numbers: ask for a redraw when they change.
+            if (WearModel.counts(threads.value) != before) Surfaces.update(app)
         } catch (e: Exception) {
             error.value = describe(e)
         }

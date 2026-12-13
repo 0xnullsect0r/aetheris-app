@@ -33,6 +33,8 @@ class WearModelTest {
         val b = WearModel.bubbles(items)
         assertEquals(3, b.size)
         assertTrue(b[0].mine)
+        assertEquals("You", b[0].who)
+        assertEquals("Aetheris", b[1].who)
         assertEquals("Hello", b[1].text)
         assertEquals(1, b[1].images)
         assertEquals("Aetheris → worker", b[2].who)
@@ -68,5 +70,73 @@ class WearModelTest {
         assertNull(WearModel.parsePairing("""{"url":"nope","token":"x"}"""))
         assertNull(WearModel.parsePairing("""{"url":"https://a.b","token":""}"""))
         assertNull(WearModel.parsePairing("garbage"))
+    }
+
+    @Test fun quickRepliesPutAQuestionsOptionsFirst() {
+        val q = Timeline.build(listOf(ev(1, "question", """{"qid":"q1","question":"Ship?","options":["Ship it","Wait"]}"""))).single() as dev.nullsect0r.aetheris.core.QuestionItem
+        assertEquals(listOf("Ship it", "Wait") + WearModel.QUICK, WearModel.quickReplies(q, emptyList()))
+        assertEquals(listOf("Ship it", "Wait", "Hi"), WearModel.quickReplies(q, listOf("Hi", "Wait")))
+        assertEquals(WearModel.QUICK, WearModel.quickReplies(null, emptyList()))
+        assertTrue("Stop" in WearModel.QUICK)
+        assertEquals(WearModel.QUICK, WearModel.quickReplies(q.copy(answer = "Wait"), emptyList()))
+    }
+
+    @Test fun foldingAndTimes() {
+        val long = "x".repeat(400)
+        assertEquals(WearModel.FOLD + 1, WearModel.folded(long, false).length)
+        assertEquals(long, WearModel.folded(long, true))
+        assertEquals("short", WearModel.folded("short", false))
+        assertEquals("now", WearModel.ago(100.0, 130.0))
+        assertEquals("5 min", WearModel.ago(100.0, 400.0))
+        assertEquals("3 h", WearModel.ago(0.0, 3 * 3600.0 + 5))
+        assertEquals("2 d", WearModel.ago(0.0, 2 * 86400.0 + 5))
+    }
+
+    @Test fun summaryHeader() {
+        assertEquals("All quiet", WearModel.summary(listOf(ThreadInfo("main", "main", "Aetheris"))))
+        val all = listOf(
+            ThreadInfo("project:a", worker = WorkerInfo("w1", state = "running")),
+            ThreadInfo("project:b", worker = WorkerInfo("w2", state = "running"), pendingQuestions = 1),
+        )
+        assertEquals("2 agents working · 1 question", WearModel.summary(all))
+        assertEquals("1 agent working", WearModel.summary(all.take(1)))
+    }
+
+    @Test fun turnsAsOneLineAndTheRunningStep() {
+        val items = Timeline.build(listOf(
+            ev(1, "turn_start", """{"actor":"w1"}""", "a"),
+            ev(2, "tool_call", """{"call_id":"x","name":"Bash","kind":"bash","summary":"","input":{}}""", "a"),
+            ev(3, "turn_end", """{"seconds":125,"thinking_seconds":0,"tool_calls":3,"bash_calls":2,"status":"done"}""", "a"),
+            ev(4, "turn_start", """{"actor":"w1"}""", "b"),
+            ev(5, "tool_call", """{"call_id":"y","name":"Bash","kind":"bash","summary":"Running tests","input":{}}""", "b"),
+        ))
+        val rows = WearModel.rows(items)
+        assertEquals(listOf("Worked 2 min 5 s · 5 steps"), rows.filterIsInstance<WearModel.Turn>().map { it.line })
+        assertEquals("Running tests", WearModel.runningStep(items))
+        val interrupted = Timeline.build(listOf(
+            ev(1, "turn_start", """{"actor":"w1"}""", "c"),
+            ev(2, "turn_end", """{"seconds":4,"thinking_seconds":0,"tool_calls":0,"bash_calls":0,"status":"interrupted"}""", "c"),
+        )).single() as dev.nullsect0r.aetheris.core.TurnItem
+        assertEquals("Worked 4 s · stopped", WearModel.turnLine(interrupted))
+    }
+
+    @Test fun newestQuestionForTheTile() {
+        val a = Timeline.build(listOf(ev(1, "question", """{"qid":"q1","question":"Old one?"}""", ts = 10.0)))
+        val b = Timeline.build(listOf(ev(2, "question", """{"qid":"q2","question":"**Newer** one, with a long tail that goes on and on and on?"}""", ts = 20.0)))
+        val (thread, q) = WearModel.newestQuestion(mapOf("project:a" to a, "project:b" to b))!!
+        assertEquals("project:b", thread)
+        assertEquals("q2", q.qid)
+        assertEquals("Newer one, with a long…", WearModel.firstLine(q.question, 24))
+        assertNull(WearModel.newestQuestion(emptyMap()))
+    }
+
+    @Test fun pairingByVoiceOrKeyboard() {
+        assertEquals("https://aetheris.aricummings.com", WearModel.spokenUrl("aetheris.aricummings.com"))
+        assertEquals("https://aetheris.example.com", WearModel.spokenUrl("Aetheris dot example dot com"))
+        assertEquals("http://10.0.2.2:3000", WearModel.spokenUrl("http://10.0.2.2:3000"))
+        assertNull(WearModel.spokenUrl("hello"))
+        assertEquals("ABCD2345", WearModel.spokenCode("a b c d 2 3 4 5"))
+        assertEquals("ABCD2345", WearModel.spokenCode("abcd-2345"))
+        assertNull(WearModel.spokenCode("abc"))
     }
 }

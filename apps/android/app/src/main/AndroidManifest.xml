@@ -48,6 +48,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="aetheris" android:host="pair" />
             </intent-filter>
+            <!-- aetheris://open?thread=… : the watch's "Open on phone" -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="aetheris" android:host="open" />
+            </intent-filter>
             <!-- Images shared into the app (screenshots from the gallery, …): pick a thread, then send -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

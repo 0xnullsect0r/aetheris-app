@@ -3,7 +3,10 @@
 
 package dev.nullsect0r.aetheris.wear
 
+import dev.nullsect0r.aetheris.core.Attachment
+import dev.nullsect0r.aetheris.core.Event
 import dev.nullsect0r.aetheris.core.Gerunds
+import dev.nullsect0r.aetheris.core.InstanceUrl
 import dev.nullsect0r.aetheris.core.Item
 import dev.nullsect0r.aetheris.core.Markdown
 import dev.nullsect0r.aetheris.core.MdCode
@@ -14,15 +17,22 @@ import dev.nullsect0r.aetheris.core.MdQuote
 import dev.nullsect0r.aetheris.core.MdRule
 import dev.nullsect0r.aetheris.core.MdTable
 import dev.nullsect0r.aetheris.core.MessageItem
+import dev.nullsect0r.aetheris.core.PairCode
 import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.TurnItem
 import dev.nullsect0r.aetheris.core.TurnSummary
 import dev.nullsect0r.aetheris.net.ThreadInfo
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** What the watch shows, from the shared models. Pure, unit-tested. */
 object WearModel {
-    /** Quick replies under the mic. */
-    val QUICK = listOf("Yes", "No", "Go ahead", "Status?", "Thanks")
+    /** Default quick replies (editable on the watch: Settings → Quick replies). */
+    val QUICK = listOf("Yes", "No", "Go ahead", "Status?", "Stop", "Thanks")
+
+    /** Quick replies for a thread: an open question's options first, then the owner's list. */
+    fun quickReplies(question: QuestionItem?, custom: List<String>): List<String> =
+        ((question?.takeIf { !it.answered }?.options ?: emptyList()) + custom.ifEmpty { QUICK }).distinct()
 
     /** Markdown → plain text for a small screen: code blocks become "[code]", lists keep a dash. */
     fun plain(md: String): String = Markdown.parse(md).joinToString("\n") { b ->
@@ -39,22 +49,67 @@ object WearModel {
 
     private fun inline(s: String) = Markdown.inline(s).joinToString("") { it.text }
 
-    /** A message as one bubble: who, text, and an image count when it has images. */
-    data class Bubble(val key: String, val mine: Boolean, val who: String?, val text: String, val images: Int)
+    /** Long messages start folded; tap to read the rest. */
+    const val FOLD = 280
 
-    /** The last [n] messages of a thread as bubbles (oldest first). */
-    fun bubbles(items: List<Item>, n: Int = 20): List<Bubble> = items.filterIsInstance<MessageItem>()
-        .filter { it.role != "system" }
-        .takeLast(n)
-        .map { m ->
-            val who = when {
-                m.role == "user" && m.source == "aetheris" -> "Aetheris → worker"
-                m.role == "user" -> null
-                m.source == "worker" -> "Worker"
-                else -> null
-            }
-            Bubble(m.key, m.role == "user" && m.source != "aetheris", who, plain(m.text), m.attachments.size)
+    fun folded(text: String, open: Boolean): String = if (open || text.length <= FOLD) text else text.take(FOLD).trimEnd() + "…"
+
+    /** "now", "5 min", "3 h", "2 d": short, under a bubble. */
+    fun ago(ts: Double, nowS: Double): String {
+        val s = (nowS - ts).toLong().coerceAtLeast(0)
+        return when {
+            s < 60 -> "now"
+            s < 3600 -> "${s / 60} min"
+            s < 86400 -> "${s / 3600} h"
+            else -> "${s / 86400} d"
         }
+    }
+
+    /** A message as one bubble: who, text, time and images. */
+    data class Bubble(
+        val key: String, val mine: Boolean, val who: String, val text: String,
+        val ts: Double = 0.0, val attachments: List<Attachment> = emptyList(),
+    ) {
+        val images get() = attachments.size
+    }
+
+    /** One row of the conversation: a message, or a finished turn's line. */
+    sealed interface Row { val key: String }
+    data class Msg(val b: Bubble) : Row { override val key get() = b.key }
+    data class Turn(override val key: String, val line: String) : Row
+
+    /** Messages and finished turns, oldest first, the last [n]. */
+    fun rows(items: List<Item>, n: Int = 30): List<Row> = items.mapNotNull { i ->
+        when (i) {
+            is MessageItem -> if (i.role == "system") null else Msg(bubble(i))
+            is TurnItem -> if (i.running) null else Turn(i.key, turnLine(i))
+            else -> null
+        }
+    }.takeLast(n)
+
+    /** The last [n] messages as bubbles (oldest first). */
+    fun bubbles(items: List<Item>, n: Int = 20): List<Bubble> =
+        items.filterIsInstance<MessageItem>().filter { it.role != "system" }.takeLast(n).map(::bubble)
+
+    private fun bubble(m: MessageItem): Bubble {
+        val who = when {
+            m.role == "user" && m.source == "aetheris" -> "Aetheris → worker"
+            m.role == "user" -> "You"
+            m.source == "worker" -> "Worker"
+            else -> "Aetheris"
+        }
+        return Bubble(m.key, m.role == "user" && m.source != "aetheris", who, plain(m.text), m.ts, m.attachments)
+    }
+
+    /** A finished turn in one short line: "Worked 2 min · 5 steps". */
+    fun turnLine(t: TurnItem): String {
+        val steps = t.end?.let { it.toolCalls + it.bashCalls }?.takeIf { it > 0 } ?: TurnItem.allCalls(t.toolSteps).size
+        val secs = t.end?.seconds ?: 0.0
+        val head = if (secs > 0) "Worked ${TurnSummary.duration(secs)}" else "Worked"
+        val tail = if (steps > 0) " · $steps ${if (steps == 1) "step" else "steps"}" else ""
+        val status = when (t.end?.status) { "interrupted" -> " · stopped"; "error" -> " · failed"; else -> "" }
+        return head + tail + status
+    }
 
     /** The calm status line of the running turn ("Pondering… 12 s"), or null when nothing runs. */
     fun status(items: List<Item>, nowS: Double): String? {
@@ -63,36 +118,71 @@ object WearModel {
         return "${Gerunds.at(elapsed)}… ${TurnSummary.duration(elapsed.toDouble())}"
     }
 
+    /** What the running turn is doing now: its newest tool call's summary ("pnpm test"). */
+    fun runningStep(items: List<Item>): String? =
+        items.filterIsInstance<TurnItem>().lastOrNull { it.running }?.lastCall()?.let { c -> c.summary.ifBlank { c.name } }
+
     /** Unanswered questions in a thread, newest first. */
     fun openQuestions(items: List<Item>): List<QuestionItem> = items.filterIsInstance<QuestionItem>().filter { !it.answered }.reversed()
+
+    /** The newest open question across threads, with its thread (for the tile). */
+    fun newestQuestion(byThread: Map<String, List<Item>>): Pair<String, QuestionItem>? =
+        byThread.flatMap { (t, items) -> openQuestions(items).map { t to it } }.maxByOrNull { it.second.ts }
+
+    /** A question's first line, short enough for a tile. */
+    fun firstLine(s: String, n: Int = 60): String =
+        plain(s).lineSequence().firstOrNull().orEmpty().let { if (it.length > n) it.take(n - 1).trimEnd() + "…" else it }
 
     /** Projects for the list: archived ones left out, those waiting on the owner first. */
     fun projects(all: List<ThreadInfo>): List<ThreadInfo> =
         all.filter { !it.isMain && !it.archived }.sortedByDescending { it.pendingQuestions > 0 }
 
-    /** The tile's two numbers. */
+    /** Agents working and questions waiting. */
     fun counts(all: List<ThreadInfo>): Pair<Int, Int> =
         all.count { it.worker?.state == "running" && !it.archived } to all.filter { !it.archived }.sumOf { it.pendingQuestions }
 
-    /** Words for a state chip. */
-    fun state(t: ThreadInfo): String? = when (t.chipState) {
+    /** The home header: "2 agents working · 1 question", or "All quiet". */
+    fun summary(all: List<ThreadInfo>): String {
+        val (running, questions) = counts(all)
+        return listOfNotNull(
+            if (running > 0) "$running ${if (running == 1) "agent" else "agents"} working" else null,
+            if (questions > 0) "$questions ${if (questions == 1) "question" else "questions"}" else null,
+        ).joinToString(" · ").ifEmpty { "All quiet" }
+    }
+
+    /** Words for a state. */
+    fun state(t: ThreadInfo): String? = when (val s = t.chipState) {
         null -> null
         "running" -> "Running"
         "idle" -> "Idle"
         "paused" -> "Paused"
         "suspended" -> "Asleep"
         "exited", "stopped" -> "Stopped"
-        else -> t.chipState!!.replaceFirstChar { it.uppercase() }
+        else -> s.replaceFirstChar { it.uppercase() }
     }
 
     /** The pairing message from the phone: {"url","name","token"}. */
     data class Pairing(val url: String, val name: String, val token: String)
 
     fun parsePairing(json: String): Pairing? = runCatching {
-        val o = dev.nullsect0r.aetheris.core.Event.json.parseToJsonElement(json) as kotlinx.serialization.json.JsonObject
-        fun s(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content
-        val url = dev.nullsect0r.aetheris.core.InstanceUrl.normalize(s("url") ?: return null) ?: return null
+        val o = Event.json.parseToJsonElement(json) as JsonObject
+        fun s(k: String) = (o[k] as? JsonPrimitive)?.content
+        val url = InstanceUrl.normalize(s("url") ?: return null) ?: return null
         val token = s("token")?.takeIf { it.isNotBlank() } ?: return null
         Pairing(url, s("name")?.ifBlank { null } ?: "Aetheris", token)
     }.getOrNull()
+
+    /**
+     * Pairing on the watch: what was spoken or typed → an instance address. Voice gives
+     * "aetheris dot example dot com"; spaces go, spoken dots and slashes become real ones.
+     */
+    fun spokenUrl(input: String): String? {
+        val s = input.trim().lowercase()
+            .replace(Regex("\\s+dot\\s+"), ".").replace(Regex("\\s+colon\\s+"), ":").replace(Regex("\\s+slash\\s+"), "/")
+            .replace(" ", "")
+        return InstanceUrl.normalize(s)
+    }
+
+    /** A spoken or typed pairing code ("A B C D 2 3 4 5", "abcd-2345") → 8 characters, or null. */
+    fun spokenCode(input: String): String? = PairCode.clean(input).takeIf { it.length == PairCode.LENGTH }
 }
