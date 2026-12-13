@@ -4,7 +4,7 @@
 """The Line app icon (Arcticons style) from one geometry.
 
 The Aetheris mark (nullsector-brand logos/aetheris/mark.svg, its three shapes) as outlines, at
-Arcticons' proportions: a 48-unit grid, the glyph's outer edge on 2-46, round caps and joins, no
+Arcticons' proportions: a 48-unit grid, the glyph's outer edge on 4-44, round caps and joins, no
 fills, white on a fully transparent background.
 
 The launcher icon is a plain (non-adaptive) vector drawable on purpose. A launcher masks an
@@ -35,7 +35,7 @@ MARK = [
     [(14.148, 18.5), (18.727, 18.5), (19.09, 22), (12.21, 22)],
 ]
 STROKE = 1.15           # grid units (see above); the Arcticons source file keeps the pack's 1
-OUTER = (2.0, 46.0)     # the glyph's outer edge, stroke included
+OUTER = (4.0, 44.0)     # the glyph's outer edge, stroke included (2-46 read slightly big beside the pack on Ari's dock)
 
 xs = [x for s in MARK for x, _ in s]
 ys = [y for s in MARK for _, y in s]
