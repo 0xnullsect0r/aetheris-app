@@ -5,6 +5,7 @@ package dev.nullsect0r.aetheris.data
 
 import android.content.Context
 import dev.nullsect0r.aetheris.Prefs
+import dev.nullsect0r.aetheris.core.Attachment
 import dev.nullsect0r.aetheris.core.Change
 import dev.nullsect0r.aetheris.core.Event
 import dev.nullsect0r.aetheris.core.Item
@@ -19,6 +20,8 @@ import dev.nullsect0r.aetheris.net.PairResult
 import dev.nullsect0r.aetheris.net.StreamSignal
 import dev.nullsect0r.aetheris.net.ThreadInfo
 import dev.nullsect0r.aetheris.notify.CheckWorker
+import dev.nullsect0r.aetheris.notify.Notifier
+import dev.nullsect0r.aetheris.notify.PushRules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -69,6 +72,10 @@ object Repo {
     private val serial = Dispatchers.Default.limitedParallelism(1)
 
     val foreground = MutableStateFlow(false)
+    /** The thread on screen (its notifications are not shown). */
+    val visibleThread = MutableStateFlow<String?>(null)
+    /** The live-connection service is running: the stream notifies (PushRules), app open or not. */
+    @Volatile var liveNotify = false
     val paired = MutableStateFlow(false)
     /** The token was refused (401): the device was removed on the website. */
     val authLost = MutableStateFlow(false)
@@ -93,6 +100,8 @@ object Repo {
         if (::app.isInitialized) return this
         app = context.applicationContext
         prefs = Prefs(app)
+        Images.init(app)
+        DemoBackend.assets = { path -> runCatching { app.assets.open(path).use { it.readBytes() } }.getOrNull() }
         paired.value = prefs.paired
         demo.value = prefs.demo
         settings.value = prefs.settings
@@ -127,6 +136,7 @@ object Repo {
     /** Setup → Try the demo. */
     fun startDemo() {
         DemoBackend.reset()
+        Images.clear(demo = true)
         prefs.unpair()
         prefs.demo = true
         prefs.instanceName = "Aetheris"
@@ -142,10 +152,12 @@ object Repo {
     fun exitDemo() {
         unpair()
         DemoBackend.reset()
+        Images.clear(demo = true)
     }
 
     fun unpair() {
         stopStream()
+        Images.clear(demo = false)
         demo.value = false
         CheckWorker.cancel(app)
         prefs.unpair()
@@ -260,12 +272,12 @@ object Repo {
     // ------------------------------------------------------------------ writing
 
     /** Optimistic send: shown at once, matched to the echo by its client_id. */
-    fun send(id: String, text: String, to: String?) {
+    fun send(id: String, text: String, to: String?, attachments: List<Attachment> = emptyList()) {
         val cid = "c-" + UUID.randomUUID().toString()
         scope.launch(serial) {
-            store(id).addPending(text, cid, System.currentTimeMillis() / 1000.0)
+            store(id).addPending(text, cid, System.currentTimeMillis() / 1000.0, attachments)
             publish(id)
-            post(id, text, cid, to)
+            post(id, text, cid, to, attachments.map { it.id })
         }
     }
 
@@ -273,7 +285,17 @@ object Repo {
         scope.launch(serial) {
             val m = stores[id]?.retryPending(clientId) ?: return@launch
             publish(id)
-            post(id, m.text, clientId, to)
+            post(id, m.text, clientId, to, m.attachments.map { it.id })
+        }
+    }
+
+    /** POST attachments for a prepared image; keeps its bytes so it shows without a download. */
+    suspend fun upload(p: Images.Prepared): Attachment = withContext(Dispatchers.IO) {
+        try {
+            api().uploadAttachment(p.bytes, p.mime, p.name).also { Images.put(it.id, p.bytes) }
+        } catch (e: Exception) {
+            noteError(e)
+            throw e
         }
     }
 
@@ -281,10 +303,10 @@ object Repo {
         scope.launch(serial) { stores[id]?.dropPending(clientId); publish(id) }
     }
 
-    private fun post(id: String, text: String, cid: String, to: String?) {
+    private fun post(id: String, text: String, cid: String, to: String?, attachments: List<String>) {
         scope.launch(Dispatchers.IO) {
             try {
-                api().send(id, text, cid, to)
+                api().send(id, text, cid, to, attachments)
                 requestThreads()
             } catch (e: Exception) {
                 noteError(e)
@@ -363,6 +385,9 @@ object Repo {
 
     private fun handle(e: Event) {
         e.id?.let(::seen)
+        if (liveNotify) PushRules.classify(e, settings.value)?.let { p ->
+            if (!PushRules.suppressed(p, foreground.value, visibleThread.value)) Notifier.show(app, p)
+        }
         when (e.kind) {
             "threads_changed", "message", "turn_start", "turn_end", "question", "question_answered", "worker_state" -> requestThreads()
         }

@@ -28,6 +28,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
+import dev.nullsect0r.aetheris.net.ThreadLists
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -84,7 +89,8 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
     val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) { if (Build.VERSION.SDK_INT >= 33) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS) }
 
-    val sorted = remember(threads) { threads.filter { it.isMain } + threads.filterNot { it.isMain } }
+    val split = remember(threads) { ThreadLists.split(threads) }
+    var showArchived by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -114,11 +120,11 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
                         Notice(err, Modifier.padding(16.dp), error = true, action = "Retry", onAction = { scope.launch { Repo.refreshThreads() } })
                     }
                 }
-                val main = sorted.firstOrNull { it.isMain }
+                val main = split.main
                 if (main != null) {
                     item(main.id) { ThreadRow(main, now) { onOpen(main.id) } }
                 }
-                val projects = sorted.filterNot { it.isMain }
+                val projects = split.projects
                 if (projects.isNotEmpty()) {
                     item("projects") { LabelRule("Projects", Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 8.dp)) }
                     items(projects, key = { it.id }) { t -> ThreadRow(t, now) { onOpen(t.id) } }
@@ -128,6 +134,25 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
                             "No project threads yet. When Aetheris starts a worker for a project, it shows up here.",
                             style = AeType.small, color = Ae.c.label, modifier = Modifier.padding(20.dp),
                         )
+                    }
+                }
+                // Archived projects (done): one row at the bottom that opens the list.
+                if (split.archived.isNotEmpty()) {
+                    item("archived") {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                                .clickable(role = Role.Button, onClickLabel = if (showArchived) "Hide archived" else "Show archived") { showArchived = !showArchived }
+                                .padding(horizontal = 20.dp).padding(top = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(AeIcons.Archive, null, Modifier.size(18.dp), tint = Ae.c.label)
+                            Spacer(Modifier.width(12.dp))
+                            Text("Archived (${split.archived.size})", style = AeType.name.copy(fontSize = AeType.small.fontSize), color = Ae.c.paper, modifier = Modifier.weight(1f))
+                            Icon(AeIcons.ChevronDown, null, Modifier.size(18.dp).rotate(if (showArchived) 180f else 0f), tint = Ae.c.label)
+                        }
+                    }
+                    if (showArchived) items(split.archived, key = { it.id }) { t ->
+                        Box(Modifier.alpha(0.72f)) { ThreadRow(t, now) { onOpen(t.id) } }
                     }
                 }
                 if (!list.loadedOnce && list.loading) item("loading") {

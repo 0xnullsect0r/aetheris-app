@@ -111,6 +111,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     // Networking: plain OkHttp; the SSE reader is our own (net/Sse.kt) so it can track Last-Event-ID.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Push without Google (docs/push.md): UnifiedPush; the connector does WebPush keys and decryption.
+    implementation("org.unifiedpush.android:connector:3.3.6")
     // Pairing QR: CameraX preview + analysis, decoded with zxing core (pure Java, no Play services).
     val camerax = "1.4.2"
     implementation("androidx.camera:camera-core:$camerax")

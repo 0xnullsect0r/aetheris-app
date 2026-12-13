@@ -4,6 +4,20 @@
 package dev.nullsect0r.aetheris.ui.settings
 
 import android.widget.Toast
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import dev.nullsect0r.aetheris.notify.LiveService
+import dev.nullsect0r.aetheris.notify.Push
+import dev.nullsect0r.aetheris.ui.theme.Square
+import dev.nullsect0r.aetheris.ui.theme.TextAction
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -131,7 +145,12 @@ fun SettingsScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(24.dp))
             LabelRule("Chat")
             SwitchRow("Show thinking by default", "Open a running turn's thinking as it streams.", s.showThinking, { Repo.updateSettings(s.copy(showThinking = it)) })
-            SwitchRow("Notify me about questions", "When a worker asks you something while the app is closed. Checked about every 15 minutes.", s.notifyQuestions, { Repo.updateSettings(s.copy(notifyQuestions = it)) })
+            Spacer(Modifier.height(24.dp))
+            LabelRule("Notifications")
+            if (!demo) NotificationDelivery()
+            SwitchRow("Worker questions", "When an agent asks you something.", s.notifyQuestions, { Repo.updateSettings(s.copy(notifyQuestions = it)) })
+            SwitchRow("Messages", "What Aetheris writes to you, in any thread.", s.notifyMessages, { Repo.updateSettings(s.copy(notifyMessages = it)) })
+            SwitchRow("Milestones", "An agent's own progress notes: releases, builds done, blockers.", s.notifyMilestones, { Repo.updateSettings(s.copy(notifyMilestones = it)) })
             Text(if (demo) "In the demo these stay on this phone." else "These settings are kept on your instance and shared with the website.", style = AeType.small, color = Ae.c.label, modifier = Modifier.padding(top = 4.dp))
 
             Spacer(Modifier.height(32.dp))
@@ -216,4 +235,98 @@ private fun IconChoice(choice: AppIcon, selected: Boolean, onClick: () -> Unit) 
         }
         RadioButton(selected, null, colors = RadioButtonDefaults.colors(selectedColor = Ae.c.accentBright, unselectedColor = Ae.c.lineStrong))
     }
+}
+
+/** Push (UnifiedPush distributor), Keep a live connection, and a test (docs/push.md). */
+@Composable
+private fun NotificationDelivery() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val push by Push.state.collectAsState()
+    var live by remember { mutableStateOf(Repo.prefs.liveConnection) }
+    var picker by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { Push.refresh(ctx) }
+    val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    fun ensurePermission() {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    val on = push.registered
+    val status = when {
+        push.busy -> "Registering…"
+        on -> "On, through ${Push.label(ctx, push.distributor)}. New things arrive within seconds."
+        push.error != null -> "Not working: ${push.error}"
+        else -> "Off. Needs a UnifiedPush distributor app such as ntfy."
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) {
+            ensurePermission()
+            val ds = Push.distributors(ctx)
+            if (!on && ds.size == 1) Push.enable(ctx, ds.single()) else picker = true
+        }.padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Push", style = AeType.bodyStrong, color = Ae.c.bone)
+            Text(status, style = AeType.small, color = if (push.error != null && !on) Ae.c.danger else Ae.c.paper)
+        }
+        Text(if (on) Push.label(ctx, push.distributor) else "Off", style = AeType.control, color = Ae.c.accentBright)
+    }
+    if (picker) {
+        val ds = remember { Push.distributors(ctx) }
+        AlertDialog(
+            onDismissRequest = { picker = false },
+            shape = Square, containerColor = Ae.c.ink2, modifier = Modifier.border(1.dp, Ae.c.lineStrong),
+            title = { Text("Push", style = AeType.title(20.sp), color = Ae.c.bone) },
+            text = {
+                Column {
+                    if (ds.isEmpty()) {
+                        Text(
+                            "Push needs a UnifiedPush distributor: an app that keeps one connection to a push server for all your apps. " +
+                                "ntfy is free and open source. Install it, then come back here.",
+                            style = AeType.small, color = Ae.c.paper,
+                        )
+                    } else {
+                        Text("Which app delivers the notifications?", style = AeType.small, color = Ae.c.paper)
+                        ds.forEach { d ->
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = on && push.distributor == d, role = Role.RadioButton) {
+                                    picker = false; Push.enable(ctx, d)
+                                },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(on && push.distributor == d, null, colors = RadioButtonDefaults.colors(selectedColor = Ae.c.accentBright, unselectedColor = Ae.c.lineStrong))
+                                Spacer(Modifier.width(12.dp))
+                                Text(Push.label(ctx, d), style = AeType.body, color = Ae.c.bone)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (ds.isEmpty()) TextAction("Get ntfy", { picker = false; StoreLinks.open(ctx, listOf("market://details?id=io.heckel.ntfy", "https://f-droid.org/packages/io.heckel.ntfy/")) })
+                else if (on) TextAction("Turn off", { picker = false; Push.disable(ctx) }, color = Ae.c.danger)
+            },
+            dismissButton = { TextAction("Close", { picker = false }, color = Ae.c.paper) },
+        )
+    }
+    SwitchRow(
+        "Keep a live connection",
+        "Without push: a small always-on service keeps the app's own connection open (an ongoing notification; a little more battery). Otherwise the app checks about every 15 minutes.",
+        live,
+        { v ->
+            ensurePermission()
+            live = v
+            Repo.prefs.liveConnection = v
+            LiveService.sync(ctx)
+        },
+    )
+    if (on) TextAction("Send a test notification", {
+        scope.launch {
+            Push.test()
+                .onSuccess { n -> Toast.makeText(ctx, if (n > 0) "Sent. It should arrive in a few seconds." else "The instance has no push endpoint for this phone yet.", Toast.LENGTH_SHORT).show() }
+                .onFailure { Toast.makeText(ctx, "Couldn't send: ${Repo.describe(it)}", Toast.LENGTH_SHORT).show() }
+        }
+    })
 }

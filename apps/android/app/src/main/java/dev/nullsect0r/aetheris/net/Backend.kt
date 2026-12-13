@@ -3,6 +3,7 @@
 
 package dev.nullsect0r.aetheris.net
 
+import dev.nullsect0r.aetheris.core.Attachment
 import dev.nullsect0r.aetheris.core.Event
 
 /**
@@ -13,7 +14,13 @@ import dev.nullsect0r.aetheris.core.Event
 interface Backend {
     fun threads(): List<ThreadInfo>
     fun events(thread: String, before: Long? = null, limit: Int = 200): EventPage
-    fun send(thread: String, text: String, clientId: String, to: String?): OkText
+    fun send(thread: String, text: String, clientId: String, to: String?, attachments: List<String> = emptyList()): OkText
+
+    /** POST attachments: the raw image → its attachment object. */
+    fun uploadAttachment(bytes: ByteArray, mime: String, name: String): Attachment
+
+    /** GET attachments/{id} → the bytes and their type. */
+    fun attachment(id: String): Pair<ByteArray, String>
     fun control(thread: String, action: String): OkText
     fun answer(qid: String, answer: String): OkText
     fun info(): BackendInfo

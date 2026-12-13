@@ -3,7 +3,9 @@
 
 package dev.nullsect0r.aetheris.net
 
+import dev.nullsect0r.aetheris.core.Attachment
 import dev.nullsect0r.aetheris.core.Event
+import dev.nullsect0r.aetheris.core.Uploads
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -77,6 +79,19 @@ class Api(private val server: String, private val token: String = "") : Backend 
         return runCatching { json.decodeFromString<AppSettings>(t) }.getOrDefault(s)
     }
 
+    // ---- push (docs/push.md)
+
+    fun pushInfo(): PushInfo = get(url("api", "device", "push"))
+
+    /** The phone's UnifiedPush endpoint and WebPush keys (p256dh, auth: base64url). */
+    fun putPush(endpoint: String, p256dh: String, auth: String) {
+        text(req(url("api", "device", "push")).put(body(buildJsonObject { put("endpoint", endpoint); put("p256dh", p256dh); put("auth", auth) })).build())
+    }
+
+    fun deletePush() { text(req(url("api", "device", "push")).delete().build()) }
+
+    fun testPush(): PushTest = json.decodeFromString(text(req(url("api", "device", "push")).post(body(JsonObject(emptyMap()))).build()))
+
     // ---- forwarded to the backend (/api/a/…)
 
     override fun threads(): List<ThreadInfo> = get<ThreadList>(url("api", "a", "threads")).threads
@@ -89,9 +104,33 @@ class Api(private val server: String, private val token: String = "") : Backend 
         return EventPage(evs, (o["more"] as? JsonPrimitive)?.booleanOrNull ?: false)
     }
 
-    override fun send(thread: String, text: String, clientId: String, to: String?): OkText = json.decodeFromString(text(req(url("api", "a", "threads", thread, "messages")).post(body(buildJsonObject {
-        put("text", text); put("client_id", clientId); if (to != null) put("to", to)
-    })).build()))
+    override fun send(thread: String, text: String, clientId: String, to: String?, attachments: List<String>): OkText =
+        json.decodeFromString(text(sendRequest(thread, text, clientId, to, attachments)))
+
+    /** POST threads/{id}/messages; attachments are the uploaded ids (text may then be empty). */
+    fun sendRequest(thread: String, text: String, clientId: String, to: String?, attachments: List<String>): Request =
+        req(url("api", "a", "threads", thread, "messages")).post(body(buildJsonObject {
+            put("text", text); put("client_id", clientId); if (to != null) put("to", to)
+            if (attachments.isNotEmpty()) put("attachments", JsonArray(attachments.map { JsonPrimitive(it) }))
+        })).build()
+
+    /** POST attachments: the raw bytes with their type, and the name in X-Filename. */
+    fun uploadRequest(bytes: ByteArray, mime: String, name: String): Request =
+        req(url("api", "a", "attachments"))
+            .header("x-filename", Uploads.headerFilename(name))
+            .post(bytes.toRequestBody(mime.toMediaType()))
+            .build()
+
+    override fun uploadAttachment(bytes: ByteArray, mime: String, name: String): Attachment =
+        json.decodeFromString<AttachmentUpload>(text(uploadRequest(bytes, mime, name))).attachment
+
+    override fun attachment(id: String): Pair<ByteArray, String> {
+        val r = req(url("api", "a", "attachments", id)).header("accept", "image/*").get().build()
+        client.newCall(r).execute().use { res ->
+            if (!res.isSuccessful) throw error(res.code, res.body?.string().orEmpty())
+            return (res.body?.bytes() ?: ByteArray(0)) to (res.header("content-type") ?: "image/png")
+        }
+    }
 
     override fun control(thread: String, action: String): OkText = json.decodeFromString(text(req(url("api", "a", "threads", thread, "control")).post(body(buildJsonObject {
         put("action", action)

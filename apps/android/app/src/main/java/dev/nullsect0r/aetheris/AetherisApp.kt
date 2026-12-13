@@ -9,6 +9,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.nullsect0r.aetheris.data.Repo
 import dev.nullsect0r.aetheris.notify.CheckWorker
+import dev.nullsect0r.aetheris.notify.LiveService
 import dev.nullsect0r.aetheris.notify.Notifier
 import dev.nullsect0r.aetheris.ui.AppIcons
 
@@ -31,9 +32,11 @@ class AetherisApp : Application() {
                 // Icon switches are applied only now: disabling the alias the open task was
                 // launched from makes Android close that task, so it must not happen in front.
                 AppIcons.reconcile(this@AetherisApp)
-                repo.stopStream()
+                // With Keep a live connection on, the service keeps the stream (and notifies).
+                if (!repo.liveNotify) repo.stopStream()
             }
         })
         if (repo.prefs.paired) CheckWorker.schedule(this)
+        LiveService.sync(this)
     }
 }

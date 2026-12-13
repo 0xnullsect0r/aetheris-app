@@ -21,6 +21,8 @@ import dev.nullsect0r.aetheris.R
 object Notifier {
     const val CHANNEL_QUESTIONS = "questions"
     const val CHANNEL_MESSAGES = "messages"
+    const val CHANNEL_MILESTONES = "milestones"
+    const val CHANNEL_CONNECTION = "connection"
     const val EXTRA_THREAD = "dev.nullsect0r.aetheris.THREAD"
     private const val ACCENT = 0xFF4AA8F5.toInt()
 
@@ -33,7 +35,18 @@ object Notifier {
         )
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_MESSAGES, "Messages from Aetheris", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "New replies in your main conversation"
+                description = "What Aetheris writes to you"
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_MILESTONES, "Milestones", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "An agent's own progress notes: releases, builds done, blockers"
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_CONNECTION, "Live connection", NotificationManager.IMPORTANCE_MIN).apply {
+                description = "Shown while Keep a live connection is on"
+                setShowBadge(false)
             },
         )
     }
@@ -83,6 +96,29 @@ object Notifier {
             .setContentIntent(open(ctx, "main", 1))
             .build()
         runCatching { NotificationManagerCompat.from(ctx).notify(MESSAGES_ID, n) }
+    }
+
+    /**
+     * One pushed (or live-connection) notification: on its kind's channel, grouped by thread, tap
+     * opens the thread. The event id is the notification id, so the same event never shows twice.
+     */
+    fun show(ctx: Context, p: PushPayload) {
+        if (!canPost(ctx)) return
+        val id = PushRules.notificationId(p.eventId)
+        val n = NotificationCompat.Builder(ctx, PushRules.channel(p.kind))
+            .setSmallIcon(R.drawable.ic_stat_aetheris)
+            .setColor(ACCENT)
+            .setContentTitle(p.title)
+            .setContentText(p.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(p.body))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(if (p.kind == "question") NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setGroup("thread:${p.thread}")
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setContentIntent(open(ctx, p.thread, ("${p.thread}#$id").hashCode()))
+            .build()
+        runCatching { NotificationManagerCompat.from(ctx).notify("ev", id, n) }
     }
 
     fun clearAll(ctx: Context) = NotificationManagerCompat.from(ctx).cancelAll()

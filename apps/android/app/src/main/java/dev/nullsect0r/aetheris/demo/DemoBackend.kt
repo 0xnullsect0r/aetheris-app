@@ -3,7 +3,10 @@
 
 package dev.nullsect0r.aetheris.demo
 
+import dev.nullsect0r.aetheris.core.Attachment
 import dev.nullsect0r.aetheris.core.Event
+import dev.nullsect0r.aetheris.core.ImageInfo
+import dev.nullsect0r.aetheris.core.Uploads
 import dev.nullsect0r.aetheris.net.ApiError
 import dev.nullsect0r.aetheris.net.AppSettings
 import dev.nullsect0r.aetheris.net.Backend
@@ -41,8 +44,15 @@ import java.util.concurrent.CopyOnWriteArrayList
 object DemoBackend : Backend {
     private class T(
         val id: String, val kind: String, val title: String, val project: String?,
-        var worker: WorkerInfo?, var paused: Boolean,
+        var worker: WorkerInfo?, var paused: Boolean, var state: String = "active",
     )
+
+    private class Stored(val attachment: Attachment, val bytes: ByteArray)
+    private val attachments = HashMap<String, Stored>()
+    private var nextAtt = 1
+
+    /** Reads a bundled file (assets/demo/…) for the seeded images; set by the app (null in tests). */
+    @Volatile var assets: ((String) -> ByteArray?)? = null
 
     private class Q(val qid: String, val workerId: String, val project: String, val question: String, val options: List<String>, var answer: String? = null)
 
@@ -66,8 +76,8 @@ object DemoBackend : Backend {
         synchronized(lock) {
             scope.cancel()
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            events.clear(); threads.clear(); questions.clear(); running.clear()
-            nextId = 1; nextTurn = 1; nextCall = 1
+            events.clear(); threads.clear(); questions.clear(); running.clear(); attachments.clear()
+            nextId = 1; nextTurn = 1; nextCall = 1; nextAtt = 1
             settings = AppSettings()
             seeded = false
         }
@@ -83,15 +93,25 @@ object DemoBackend : Backend {
         return e
     }
 
-    private fun ids(): Pair<String, List<String>> = synchronized(lock) {
-        "demo-t${nextTurn++}" to DemoScript.calls.map { "demo-call-${nextCall++}" }
+    private fun ids(calls: Int): Pair<String, List<String>> = synchronized(lock) {
+        "demo-t${nextTurn++}" to (1..calls).map { "demo-call-${nextCall++}" }
     }
 
-    private fun steps(thread: String, text: String, actor: String): List<DemoStep> {
+    private fun steps(thread: String, text: String, actor: String, images: List<Attachment> = emptyList()): List<DemoStep> {
         val w = threads[thread]?.worker
-        val (turn, callIds) = ids()
-        return DemoScript.turn(text, actor, w?.id, w?.kind, turn, callIds)
+        val (turn, callIds) = ids(DemoScript.calls.size + if (images.isEmpty()) 0 else 1)
+        return DemoScript.turn(text, actor, w?.id, w?.kind, turn, callIds, images)
     }
+
+    /** Stores an image as an attachment (uploads, and the seeded ones). */
+    private fun store(bytes: ByteArray, mime: String, name: String): Attachment = synchronized(lock) {
+        val dims = ImageInfo.size(bytes)
+        val a = Attachment("att_demo${nextAtt++}", name, mime, bytes.size.toLong(), dims?.first, dims?.second)
+        attachments[a.id] = Stored(a, bytes)
+        a
+    }
+
+    private fun json(a: List<Attachment>) = JsonArray(a.map { Event.json.encodeToJsonElement(Attachment.serializer(), it) })
 
     /** History so a fresh demo has something to show: the scripts replayed in the past, instantly. */
     private fun seed() {
@@ -103,7 +123,9 @@ object DemoBackend : Backend {
         threads["project:aetheris-app"] = T("project:aetheris-app", "project", "aetheris-app", "aetheris-app",
             WorkerInfo("w7c3d", "builder", "idle", 3, 88, "", "Build the Aetheris app", "aetheris-app"), false)
         threads["project:route-planner"] = T("project:route-planner", "project", "route-planner", "route-planner",
-            WorkerInfo("w9e01", "planner", "suspended", 4, 52, "", "Plan the route planner", "route-planner"), true)
+            WorkerInfo("w9e01", "planner", "suspended", 4, 52, "", "Plan the route planner", "route-planner"), true, "paused")
+        threads["project:old-site"] = T("project:old-site", "project", "old-site", "old-site",
+            WorkerInfo("w3f10", "builder", "suspended", 9, 210, "", "Retire the old site", "old-site"), false, "done")
 
         var ts = now() - 3 * 3600
         fun past(thread: String, kind: String, data: JsonObject, turn: String? = null) { emit(thread, kind, data, turn, ts = ts); ts += 5 }
@@ -124,8 +146,22 @@ object DemoBackend : Backend {
         threads.getValue("project:lapboard").worker = threads.getValue("project:lapboard").worker?.copy(state = "exited")
         past("project:lapboard", "notice", buildJsonObject { put("text", "worker w1a2b exited (0). Send a message to resume it."); put("level", "warn") })
         ts += 1800
+        past("project:old-site", "message", msg("user", "Redirect every old page to the new site, then shut it down.", "app"))
+        pastTurn("project:old-site", "Redirect every old page", "worker")
+        past("project:old-site", "message", msg("assistant", "All 41 old URLs now redirect; the server is off. Marked done.", "worker"))
+        ts += 1800
         past("project:aetheris-app", "message", msg("user", "Build the web app first, then Android.", "app"))
         pastTurn("project:aetheris-app", "Build the web app first", "worker")
+        // A worker sending images (send_image): screenshots of the app, bundled in assets/demo.
+        val shots = listOf("demo/threads.jpg" to "threads.jpg", "demo/chat.jpg" to "chat.jpg")
+            .mapNotNull { (path, name) -> assets?.invoke(path)?.let { store(it, "image/jpeg", name) } }
+        if (shots.isNotEmpty()) {
+            past("project:aetheris-app", "message", buildJsonObject {
+                put("role", "assistant"); put("source", "worker")
+                put("text", "The Android app on the emulator: the thread list and a chat with a finished turn.")
+                put("attachments", json(shots))
+            })
+        }
         val q = Q("demo-q1", "w7c3d", "aetheris-app",
             "Should the Android app use the same package-name style as Lapboard (dev.nullsect0r.aetheris)?",
             listOf("Yes, dev.nullsect0r.aetheris", "Use com.aricummings.aetheris"))
@@ -139,10 +175,10 @@ object DemoBackend : Backend {
     }
 
     /** Plays a scripted turn in real time; worker turns mark the worker running, then idle. */
-    private fun play(thread: String, text: String, actor: String) {
+    private fun play(thread: String, text: String, actor: String, images: List<Attachment> = emptyList()) {
         val t = threads[thread] ?: return
         val byWorker = actor == "worker" && t.worker != null
-        val steps = steps(thread, text, actor)
+        val steps = steps(thread, text, actor, images)
         val turn = steps.first().turn!!
         val job = scope.launch {
             try {
@@ -171,13 +207,14 @@ object DemoBackend : Backend {
 
     override fun threads(): List<ThreadInfo> = synchronized(lock) {
         seed()
-        threads.values.map { t ->
+        threads.values.sortedBy { it.state == "done" }.map { t ->
             val last = events.lastOrNull { it.thread == t.id && it.kind == "message" }
             ThreadInfo(
                 id = t.id, kind = t.kind, title = t.title, project = t.project,
                 cwd = t.project?.let { "~/Projects/$it" }, worker = t.worker, paused = t.paused,
                 pendingQuestions = questions.values.count { it.answer == null && "project:${it.project}" == t.id },
-                last = last?.let { LastInfo(it.ts, it.str("text")?.take(100), it.id) },
+                last = last?.let { LastInfo(it.ts, it.str("text")?.takeIf { x -> x.isNotBlank() }?.take(100) ?: "Image", it.id) },
+                state = t.state.takeIf { t.kind == "project" }, archived = t.state == "done",
             )
         }
     }
@@ -188,15 +225,20 @@ object DemoBackend : Backend {
         EventPage(all.takeLast(limit.coerceIn(1, 500)), all.size > limit)
     }
 
-    override fun send(thread: String, text: String, clientId: String, to: String?): OkText {
+    override fun send(thread: String, text: String, clientId: String, to: String?, attachments: List<String>): OkText {
         val t = synchronized(lock) { seed(); threads[thread] } ?: throw ApiError(404, "Unknown thread")
-        if (text.isBlank()) throw ApiError(422, "Text required")
-        val e = emit(thread, "message", buildJsonObject { put("role", "user"); put("text", text); put("source", "app"); put("client_id", clientId) }, null)
+        if (attachments.size > Uploads.MAX_PER_MESSAGE) throw ApiError(422, "At most ${Uploads.MAX_PER_MESSAGE} images")
+        val images = synchronized(lock) { attachments.map { this.attachments[it]?.attachment ?: throw ApiError(422, "Unknown attachment") } }
+        if (text.isBlank() && images.isEmpty()) throw ApiError(422, "Text required")
+        val e = emit(thread, "message", buildJsonObject {
+            put("role", "user"); put("text", text); put("source", "app"); put("client_id", clientId)
+            if (images.isNotEmpty()) put("attachments", json(images))
+        }, null)
         // A worker-bound message answers its pending question, as on a real instance.
         if (t.kind == "project" && to != "aetheris") {
             questions.values.firstOrNull { it.answer == null && "project:${it.project}" == thread }?.let { answerQuestion(it, text) }
         }
-        play(thread, text, if (t.kind == "project" && to != "aetheris") "worker" else "aetheris")
+        play(thread, text.ifBlank { "(images)" }, if (t.kind == "project" && to != "aetheris") "worker" else "aetheris", images)
         return OkText(true, null, e.id)
     }
 
@@ -207,6 +249,16 @@ object DemoBackend : Backend {
             "pause" -> { t.paused = true; "Project paused" }
             "resume" -> { t.paused = false; "Project resumed" }
             "stop" -> { synchronized(lock) { running[thread] }?.second?.cancel(); t.worker = t.worker?.copy(state = "stopped"); "Worker stopped" }
+            "archive" -> {
+                if (t.state == "done") throw ApiError(409, "Already archived")
+                t.state = "done"
+                if (t.worker?.state == "idle") t.worker = t.worker?.copy(state = "suspended")
+                "Project archived"
+            }
+            "unarchive" -> {
+                if (t.state != "done") throw ApiError(409, "Not archived")
+                t.state = "active"; "Project restored"
+            }
             "interrupt" -> {
                 val job = synchronized(lock) { running[thread] }?.second ?: throw ApiError(409, "Nothing is running")
                 job.cancel(); "Turn interrupted"
@@ -233,6 +285,17 @@ object DemoBackend : Backend {
     }
 
     override fun info() = BackendInfo("Aetheris", "demo", "You", VoiceInfo(false, null), false)
+
+    override fun uploadAttachment(bytes: ByteArray, mime: String, name: String): Attachment {
+        if (bytes.size > Uploads.MAX_BYTES) throw ApiError(413, "Images can be at most 10 MB")
+        if (mime !in Uploads.TYPES) throw ApiError(415, "Not an image type the backend takes")
+        return store(bytes, mime, name)
+    }
+
+    override fun attachment(id: String): Pair<ByteArray, String> = synchronized(lock) {
+        val s = attachments[id] ?: throw ApiError(404, "Unknown attachment")
+        s.bytes to s.attachment.mime
+    }
 
     override fun tts(text: String): Pair<ByteArray, String> = throw ApiError(404, "Voice replies aren't available in the demo")
 

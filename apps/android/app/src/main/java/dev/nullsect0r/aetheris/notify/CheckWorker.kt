@@ -29,7 +29,8 @@ class CheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
         val repo = Repo.init(applicationContext)
         val prefs = repo.prefs
         // The demo has no instance: nothing to check, and no network at all.
-        if (!prefs.paired || prefs.demo || repo.foreground.value) return@withContext Result.success()
+        // The last resort: nothing to do when push or the live connection already notify.
+        if (!prefs.paired || prefs.demo || repo.foreground.value || prefs.pushEndpoint.isNotEmpty() || prefs.liveConnection) return@withContext Result.success()
         val since = prefs.lastSeenId
         try {
             val api = dev.nullsect0r.aetheris.net.Api(prefs.instanceUrl, prefs.token)

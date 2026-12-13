@@ -3,6 +3,9 @@
 
 package dev.nullsect0r.aetheris.demo
 
+import dev.nullsect0r.aetheris.core.Attachment
+import dev.nullsect0r.aetheris.core.Event
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -77,7 +80,24 @@ object DemoScript {
      * The steps of one turn. [actor]: "aetheris", or "worker" with its [workerId] and [workerKind].
      * [turn] and [callIds] (one per entry of [calls]) are the ids to use.
      */
-    fun turn(text: String, actor: String, workerId: String?, workerKind: String?, turn: String, callIds: List<String>): List<DemoStep> {
+    /** The image-reading call that comes first when the owner sent images: its result carries them. */
+    fun imageCall(images: List<Attachment>) = Call(
+        "Read", "tool",
+        buildJsonObject { put("file_path", "attachments/" + images.first().name) },
+        if (images.size == 1) images.first().name else "${images.size} images",
+        images.joinToString("\n") { "[image ${it.name}" + (if (it.width != null && it.height != null) ", ${it.width}×${it.height}" else "") + "]" },
+    )
+
+    fun imageReply(n: Int) = if (n == 1) "Got the screenshot: I can see it fine. " else "Got all $n images: I can see them fine. "
+
+    /**
+     * [images]: what the owner attached to the message that started the turn. With any, the turn
+     * reads them first (that call's result carries them, as a worker reading an image file does)
+     * and the reply says so. [callIds] needs one id per call ([calls], plus one with images).
+     */
+    fun turn(text: String, actor: String, workerId: String?, workerKind: String?, turn: String, callIds: List<String>, images: List<Attachment> = emptyList()): List<DemoStep> {
+        val turnCalls = (if (images.isEmpty()) emptyList() else listOf(imageCall(images))) + calls
+        val answer = (if (images.isEmpty()) "" else imageReply(images.size)) + this.reply
         val byWorker = actor == "worker" && workerId != null
         val source = if (byWorker) "worker" else "aetheris"
         val steps = ArrayList<DemoStep>()
@@ -94,25 +114,26 @@ object DemoScript {
         steps += DemoStep(0, "thinking", buildJsonObject { put("block", 0); put("text", th); put("seconds", round1(thinkingSeconds)) }, turn)
         steps += DemoStep(CHUNK_MS, "message", buildJsonObject { put("role", "assistant"); put("text", FIRST); put("source", source) }, turn)
 
-        calls.forEachIndexed { i, c ->
+        turnCalls.forEachIndexed { i, c ->
             val id = callIds[i]
             steps += DemoStep(CHUNK_MS, "tool_call", buildJsonObject {
                 put("call_id", id); put("name", c.name); put("input", c.input); put("kind", c.kind); put("summary", c.summary); put("parent", JsonNull)
             }, turn)
             steps += DemoStep(TOOL_MS, "tool_result", buildJsonObject {
                 put("call_id", id); put("output", c.output); put("is_error", false); put("truncated", false)
+                if (i == 0 && images.isNotEmpty()) put("attachments", JsonArray(images.map { Event.json.encodeToJsonElement(Attachment.serializer(), it) }))
             }, turn)
         }
 
-        chunks(reply).forEach { c -> steps += DemoStep(CHUNK_MS, "text_delta", buildJsonObject { put("block", 1); put("text", c) }, turn, persist = false) }
-        steps += DemoStep(0, "message", buildJsonObject { put("role", "assistant"); put("text", reply); put("source", source) }, turn)
+        chunks(answer).forEach { c -> steps += DemoStep(CHUNK_MS, "text_delta", buildJsonObject { put("block", 1); put("text", c) }, turn, persist = false) }
+        steps += DemoStep(0, "message", buildJsonObject { put("role", "assistant"); put("text", answer); put("source", source) }, turn)
 
         val total = steps.sumOf { it.delayMs } / 1000.0
         steps += DemoStep(0, "turn_end", buildJsonObject {
             put("seconds", round1(total))
             put("thinking_seconds", max(1.0, thinkingSeconds.roundToLong().toDouble()))
-            put("tool_calls", calls.count { it.kind != "bash" })
-            put("bash_calls", calls.count { it.kind == "bash" })
+            put("tool_calls", turnCalls.count { it.kind != "bash" })
+            put("bash_calls", turnCalls.count { it.kind == "bash" })
             put("status", "done")
         }, turn)
         steps += DemoStep(0, "threads_changed", JsonObject(emptyMap()), null, persist = false)

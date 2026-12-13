@@ -6,6 +6,17 @@ package dev.nullsect0r.aetheris.ui.chat
 import android.Manifest
 import android.content.pm.PackageManager
 import android.widget.Toast
+import android.net.Uri
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import dev.nullsect0r.aetheris.core.Attachment
+import dev.nullsect0r.aetheris.core.Uploads
+import dev.nullsect0r.aetheris.data.Images
+import dev.nullsect0r.aetheris.ui.AppEvents
+import kotlinx.coroutines.Job
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -170,7 +181,13 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
         if (!settings.voiceReplies) return@LaunchedEffect
         Repo.arrivals.filter { it.thread == threadId }.collect { e -> e.str("text")?.let { VoicePlayer.speak(ctx, it) } }
     }
-    DisposableEffect(threadId) { onDispose { VoicePlayer.stop() } }
+    DisposableEffect(threadId) {
+        Repo.visibleThread.value = threadId
+        onDispose {
+            VoicePlayer.stop()
+            if (Repo.visibleThread.value == threadId) Repo.visibleThread.value = null
+        }
+    }
     val voiceError by VoicePlayer.error.collectAsState()
     LaunchedEffect(voiceError) { voiceError?.let { snack.showSnackbar("Voice reply: $it"); VoicePlayer.error.value = null } }
 
@@ -182,6 +199,11 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
         }
     }
 
+    var confirmArchive by remember { mutableStateOf(false) }
+    if (confirmArchive) ConfirmDialog(
+        "Archive $title?", "It moves to Archived at the bottom of the thread list and an idle worker is suspended. Restore it any time.",
+        "Archive", { control("archive") }, { confirmArchive = false }, danger = false,
+    )
     var confirmStop by remember { mutableStateOf(false) }
     if (confirmStop) ConfirmDialog(
         "Stop the worker?", "The $title worker stops. It starts again with a new session when you or Aetheris give it work.",
@@ -190,7 +212,7 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-            TopBar(title, isMain, info, playing, onBack, ::control, { confirmStop = true })
+            TopBar(title, isMain, info, playing, onBack, ::control, { confirmStop = true }, { confirmArchive = true })
             Hairline(color = Ae.c.lineStrong)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
@@ -226,8 +248,11 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
                 }
             }
             // Jump to the newest when sending.
-            Composer(threadId, isMain, settings.dictation) { text, to ->
-                Repo.send(threadId, text, to)
+            if (info?.archived == true) {
+                Notice("Archived. Restore it to bring it back to the thread list.", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), action = "Restore", onAction = { control("unarchive") })
+            }
+            Composer(threadId, isMain, settings.dictation) { text, to, images ->
+                Repo.send(threadId, text, to, images)
                 scope.launch { list.animateScrollToItem(0) }
             }
         }
@@ -263,6 +288,7 @@ private fun TopBar(
     onBack: () -> Unit,
     control: (String) -> Unit,
     askStop: () -> Unit,
+    askArchive: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -291,6 +317,8 @@ private fun TopBar(
                     if (info?.paused == true) MenuItem("Resume project", AeIcons.Play) { menu = false; control("resume") }
                     else MenuItem("Pause project", AeIcons.Pause) { menu = false; control("pause") }
                     MenuItem("Stop worker…", AeIcons.StopOutline, danger = true) { menu = false; askStop() }
+                    if (info?.archived == true) MenuItem("Restore project", AeIcons.Restore) { menu = false; control("unarchive") }
+                    else MenuItem("Archive project…", AeIcons.Archive) { menu = false; askArchive() }
                 }
             }
         }
@@ -331,7 +359,10 @@ private fun OwnerBubble(m: MessageItem, threadId: String) {
     val ctx = LocalContext.current
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(max = maxWidth * 0.86f)) {
-            Box(
+            if (m.attachments.isNotEmpty()) {
+                AttachmentImages(m.attachments, Modifier.padding(bottom = if (m.text.isBlank()) 0.dp else 6.dp).alpha(if (m.pending && !m.failed) 0.7f else 1f), alignEnd = true)
+            }
+            if (m.text.isNotBlank()) Box(
                 Modifier
                     .border(1.dp, if (m.failed) Ae.c.danger else Ae.c.lineStrong)
                     .background(Ae.c.ink3)
@@ -371,7 +402,8 @@ private fun AssistantMessage(m: MessageItem, isMain: Boolean) {
             val who = if (m.source == "worker") "WORKER" else "AETHERIS"
             Text(who, style = AeType.labelBold, color = Ae.c.label, modifier = Modifier.padding(bottom = 6.dp))
         }
-        SelectionContainer { MarkdownText(m.text) }
+        if (m.text.isNotBlank()) SelectionContainer { MarkdownText(m.text) }
+        AttachmentImages(m.attachments, Modifier.padding(top = if (m.text.isBlank()) 0.dp else 10.dp))
         Text(Format.clock(m.ts), style = AeType.monoSmall, color = Ae.c.label, modifier = Modifier.padding(top = 6.dp))
     }
 }
@@ -462,8 +494,30 @@ private fun QuestionCard(q: QuestionItem) {
 }
 
 @Composable
-private fun Composer(threadId: String, isMain: Boolean, dictationOn: Boolean, onSend: (String, String?) -> Unit) {
+private fun Composer(threadId: String, isMain: Boolean, dictationOn: Boolean, onSend: (String, String?, List<Attachment>) -> Unit) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // Images for the next message: each uploads as soon as it's picked.
+    val picks = remember(threadId) { mutableStateListOf<Pick>() }
+    var n by remember { mutableIntStateOf(1) }
+    fun upload(p: Pick) {
+        p.error = null
+        p.job = scope.launch {
+            runCatching { Repo.upload(Images.prepare(ctx, p.uri, p.n)) }
+                .onSuccess { p.attachment = it }
+                .onFailure { if (it !is kotlinx.coroutines.CancellationException) p.error = Repo.describe(it) }
+        }
+    }
+    fun add(uris: List<Uri>) {
+        val room = Uploads.MAX_PER_MESSAGE - picks.size
+        if (uris.size > room) Toast.makeText(ctx, "At most ${Uploads.MAX_PER_MESSAGE} images a message", Toast.LENGTH_SHORT).show()
+        uris.take(room.coerceAtLeast(0)).forEach { u -> Pick(u, n++).also { picks += it; upload(it) } }
+    }
+    val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(Uploads.MAX_PER_MESSAGE)) { add(it) }
+    // Images shared into the app for this thread.
+    LaunchedEffect(threadId) {
+        AppEvents.compose.collect { c -> if (c != null && c.first == threadId) { AppEvents.compose.value = null; add(c.second) } }
+    }
     var text by rememberSaveable(threadId) { mutableStateOf("") }
     var to by rememberSaveable(threadId) { mutableStateOf(Repo.prefs.composeTarget(threadId)) }
     var listening by remember { mutableStateOf(false) }
@@ -483,14 +537,16 @@ private fun Composer(threadId: String, isMain: Boolean, dictationOn: Boolean, on
             base = text; listening = true; dictation.start()
         } else askMic.launch(Manifest.permission.RECORD_AUDIO)
     }
+    val ready by remember { derivedStateOf { picks.all { it.attachment != null } } }
+    val canSend by remember { derivedStateOf { (text.isNotBlank() || picks.isNotEmpty()) && ready } }
     fun send() {
         val t = text.trim()
-        if (t.isEmpty()) return
+        if (!canSend) return
         if (listening) { dictation.stop(); listening = false }
-        onSend(t, if (isMain) null else to)
+        onSend(t, if (isMain) null else to, picks.mapNotNull { it.attachment })
         text = ""
+        picks.clear()
     }
-    val canSend by remember { derivedStateOf { text.isNotBlank() } }
 
     Column(Modifier.fillMaxWidth().background(Ae.c.ink)) {
         Hairline(color = Ae.c.lineStrong)
@@ -506,13 +562,26 @@ private fun Composer(threadId: String, isMain: Boolean, dictationOn: Boolean, on
             Text(it, style = AeType.small, color = Ae.c.danger, modifier = Modifier.padding(start = 16.dp, top = 6.dp))
             LaunchedEffect(it) { kotlinx.coroutines.delay(4000); dictError = null }
         }
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
+        if (picks.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                picks.forEach { p -> PickThumb(p, onRemove = { p.job?.cancel(); picks.remove(p) }, onRetry = { upload(p) }) }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
+            IconAction(AeIcons.Attach, "Attach images", {
+                if (picks.size >= Uploads.MAX_PER_MESSAGE) Toast.makeText(ctx, "At most ${Uploads.MAX_PER_MESSAGE} images a message", Toast.LENGTH_SHORT).show()
+                else pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }, tint = Ae.c.paper)
             Box(
                 Modifier.weight(1f).heightIn(min = 48.dp).border(1.dp, Ae.c.lineStrong).background(Ae.c.ink2).padding(horizontal = 12.dp, vertical = 12.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 val placeholder = when {
                     listening -> "Listening…"
+                    picks.isNotEmpty() -> "Add a message (optional)"
                     isMain -> "Message Aetheris"
                     to == "aetheris" -> "Ask Aetheris about this project"
                     else -> "Message the worker"
@@ -574,7 +643,10 @@ private fun AetherisToWorker(m: MessageItem) {
         Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
             Box(Modifier.width(2.dp).fillMaxHeight().background(Ae.c.lineStrong))
             Spacer(Modifier.width(12.dp))
-            SelectionContainer { MarkdownText(m.text, color = Ae.c.paper, style = AeType.small) }
+            Column {
+                if (m.text.isNotBlank()) SelectionContainer { MarkdownText(m.text, color = Ae.c.paper, style = AeType.small) }
+                AttachmentImages(m.attachments, Modifier.padding(top = 8.dp), small = true)
+            }
         }
     }
 }
@@ -598,6 +670,41 @@ private fun EventsInput(m: MessageItem) {
         }
         if (open) SelectionContainer {
             Text(m.text, style = AeType.monoSmall, color = Ae.c.paper, modifier = Modifier.fillMaxWidth().border(1.dp, Ae.c.line).background(Ae.c.ink2).padding(12.dp))
+        }
+    }
+}
+
+/** An image picked for the next message: uploading, uploaded ([attachment]) or failed ([error]). */
+private class Pick(val uri: Uri, val n: Int) {
+    var attachment by mutableStateOf<Attachment?>(null)
+    var error by mutableStateOf<String?>(null)
+    var job: Job? = null
+}
+
+/** A composer thumbnail with its remove button; a spinner while uploading, tap to retry a failed one. */
+@Composable
+private fun PickThumb(p: Pick, onRemove: () -> Unit, onRetry: () -> Unit) {
+    Box(Modifier.size(88.dp)) {
+        Box(
+            Modifier.align(Alignment.BottomStart).size(72.dp)
+                .border(1.dp, if (p.error != null) Ae.c.danger else Ae.c.lineStrong)
+                .clickable(enabled = p.error != null, role = Role.Button, onClickLabel = "Retry the upload") { onRetry() }
+                .semantics { contentDescription = when { p.error != null -> "Image, upload failed: ${p.error}"; p.attachment == null -> "Image, uploading"; else -> "Image, ready" } },
+        ) {
+            LocalThumb(p.uri, 72.dp)
+            if (p.attachment == null) Box(Modifier.matchParentSize().background(Ae.c.scrim), contentAlignment = Alignment.Center) {
+                if (p.error != null) Icon(AeIcons.Refresh, null, Modifier.size(20.dp), tint = Ae.c.danger) else TurnSpinner(size = 14.dp)
+            }
+        }
+        // The remove button: a 48 dp target over the thumbnail's corner.
+        Box(
+            Modifier.align(Alignment.TopEnd).size(48.dp).clickable(role = Role.Button, onClickLabel = "Remove") { onRemove() }
+                .semantics { contentDescription = "Remove image" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(24.dp).background(Ae.c.ink3).border(1.dp, Ae.c.lineStrong), contentAlignment = Alignment.Center) {
+                Icon(AeIcons.Close, null, Modifier.size(14.dp), tint = Ae.c.bone)
+            }
         }
     }
 }

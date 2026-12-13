@@ -31,6 +31,8 @@ data class AppSettings(
     val dictation: Boolean = false,
     val showThinking: Boolean = false,
     val notifyQuestions: Boolean = true,
+    val notifyMessages: Boolean = true,
+    val notifyMilestones: Boolean = true,
 )
 
 @Serializable
@@ -60,12 +62,31 @@ data class ThreadInfo(
     val paused: Boolean = false,
     @SerialName("pending_questions") val pendingQuestions: Int = 0,
     val last: LastInfo? = null,
+    /** The brain's project state: active, waiting, paused or done (null: active). */
+    val state: String? = null,
+    /** Done (mark done, or the app's archive action): listed apart, in Archived. */
+    val archived: Boolean = false,
 ) {
     val isMain get() = id == "main"
     val running get() = worker?.state == "running"
     /** The chip's state: paused wins over the worker's own state. */
-    val chipState: String? get() = if (paused) "paused" else worker?.state
+    val chipState: String? get() = if (archived) "archived" else if (paused) "paused" else worker?.state
 }
+
+/** The thread list split for the screen: archived projects leave the main list (pure, unit-tested). */
+object ThreadLists {
+    data class Split(val main: ThreadInfo?, val projects: List<ThreadInfo>, val archived: List<ThreadInfo>)
+
+    fun split(all: List<ThreadInfo>): Split = Split(
+        main = all.firstOrNull { it.isMain },
+        projects = all.filter { !it.isMain && !it.archived },
+        archived = all.filter { !it.isMain && it.archived },
+    )
+}
+
+/** POST attachments → 201 {"attachment": …} */
+@Serializable
+data class AttachmentUpload(val attachment: dev.nullsect0r.aetheris.core.Attachment)
 
 @Serializable
 data class ThreadList(val threads: List<ThreadInfo> = emptyList())
@@ -76,6 +97,14 @@ data class VoiceInfo(val tts: Boolean = false, val provider: String? = null)
 /** GET info */
 @Serializable
 data class BackendInfo(val name: String = "Aetheris", val version: String? = null, val owner: String? = null, val voice: VoiceInfo? = null, val discord: Boolean = false)
+
+/** GET /api/device/push */
+@Serializable
+data class PushInfo(val vapidPublicKey: String? = null)
+
+/** POST /api/device/push (test) */
+@Serializable
+data class PushTest(val ok: Boolean = false, val sent: Int = 0)
 
 @Serializable
 data class OkText(val ok: Boolean = false, val text: String? = null, @SerialName("event_id") val eventId: Long? = null)

@@ -73,6 +73,27 @@ socket (checked in airplane mode) and schedules no background check. A bar on ev
 "Demo — not connected to an instance" with **Exit demo**, which returns to setup and forgets the
 demo's state. For Google Play review, the demo is the app-access path (`store/listing.md`).
 
+## Images, archive and notifications
+
+- **Images** (docs/protocol.md "Images"): the composer's attach button opens the photo picker (up to
+  8); images shared into the app ask for a thread first. Each is uploaded at once (`POST
+  attachments`; HEIC and anything over 10 MB re-encoded to JPEG first) and sent as `attachments`.
+  Message and tool-result images show inline; tap for the viewer (swipe, pinch or double-tap zoom,
+  Save to Pictures/Aetheris, Share). `data/Images.kt` fetches through the Backend with the device
+  token, caches originals on disk by id and decoded bitmaps in memory.
+- **Archive**: archived projects leave the thread list for an "Archived (N)" section; a project's
+  menu has Archive (confirmed) and Restore.
+- **Notifications** (docs/push.md), Settings → Notifications:
+  - **Push**: UnifiedPush (`org.unifiedpush.android:connector`, which makes the WebPush keys and
+    decrypts). With one distributor installed (ntfy) it registers at once; with several, the owner
+    picks; with none, a link to ntfy. The endpoint and keys go to `PUT /api/device/push`;
+    `notify/AetherisPushService` shows each payload on its channel (Worker questions, Messages,
+    Milestones), grouped by thread, the event id as notification id, never for the thread on screen.
+  - **Keep a live connection**: `notify/LiveService`, a `remoteMessaging` foreground service that
+    keeps the event stream open and notifies with `PushRules.classify` (a port of
+    `apps/web/lib/push.ts`); started again after a reboot.
+  - Neither on: the 15-minute WorkManager check.
+
 ## App icons
 
 Settings → App icon switches the launcher icon between **Aetheris** (default: the mark in blue on

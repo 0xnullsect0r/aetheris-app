@@ -253,6 +253,8 @@ private fun ToolCallView(s: ToolStep, depth: Int) {
                     r.output.isBlank() -> Text(if (r.isError) "Failed with no output" else "No output", style = AeType.monoSmall, color = if (r.isError) Ae.c.danger else Ae.c.label)
                     else -> Clipped(r.output) { CodeBlock(it, if (r.isError) "error" else "output", color = if (r.isError) Ae.c.danger else Ae.c.bone) }
                 }
+                // A tool that read an image file (data.attachments on the result).
+                if (r != null && r.attachments.isNotEmpty()) AttachmentImages(r.attachments, small = true)
                 if (r?.truncated == true) Text("Output cut at 64 KB by the backend", style = AeType.monoSmall, color = Ae.c.label)
             }
         }

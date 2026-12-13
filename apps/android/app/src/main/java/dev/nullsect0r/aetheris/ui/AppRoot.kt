@@ -43,6 +43,10 @@ import androidx.navigation.navArgument
 import dev.nullsect0r.aetheris.core.PairLink
 import dev.nullsect0r.aetheris.data.Repo
 import dev.nullsect0r.aetheris.ui.chat.ChatScreen
+import dev.nullsect0r.aetheris.ui.chat.ImageViewer
+import dev.nullsect0r.aetheris.ui.chat.ShareTargetDialog
+import dev.nullsect0r.aetheris.net.ThreadInfo
+import dev.nullsect0r.aetheris.net.ThreadLists
 import dev.nullsect0r.aetheris.ui.settings.SettingsScreen
 import dev.nullsect0r.aetheris.ui.setup.SetupScreen
 import dev.nullsect0r.aetheris.ui.theme.Ae
@@ -54,6 +58,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 object AppEvents {
     val pairLink = MutableStateFlow<PairLink?>(null)
     val openThread = MutableStateFlow<String?>(null)
+    /** Images shared into the app, waiting for the owner to pick a thread. */
+    val shared = MutableStateFlow<List<android.net.Uri>?>(null)
+    /** Images handed to a thread's composer (thread id → uris), taken by that composer. */
+    val compose = MutableStateFlow<Pair<String, List<android.net.Uri>>?>(null)
+    /** The full-screen image viewer: a message's images and the one tapped. */
+    val viewer = MutableStateFlow<Pair<List<dev.nullsect0r.aetheris.core.Attachment>, Int>?>(null)
 }
 
 object Routes {
@@ -66,10 +76,14 @@ object Routes {
 @Composable
 fun AppRoot() {
     val demo by Repo.demo.collectAsState()
-    Column(Modifier.fillMaxSize().background(Ae.c.ink)) {
-        if (demo) DemoBar()
-        // Under the demo bar the screens' own status-bar padding is already taken.
-        Box(Modifier.weight(1f).then(if (demo) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) { Screens() }
+    val viewer by AppEvents.viewer.collectAsState()
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().background(Ae.c.ink)) {
+            if (demo) DemoBar()
+            // Under the demo bar the screens' own status-bar padding is already taken.
+            Box(Modifier.weight(1f).then(if (demo) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) { Screens() }
+        }
+        viewer?.let { (list, i) -> ImageViewer(list, i) { AppEvents.viewer.value = null } }
     }
 }
 
@@ -107,6 +121,17 @@ private fun Screens() {
                 onConfirm = { Repo.unpair() },
                 onDismiss = { if (Repo.paired.value) AppEvents.pairLink.value = null },
             )
+        }
+        // Images shared into the app: pick the thread, then they wait in its composer.
+        val shared by AppEvents.shared.collectAsState()
+        val threads by Repo.threads.collectAsState()
+        shared?.let { uris ->
+            val targets = ThreadLists.split(threads).let { listOfNotNull(it.main ?: ThreadInfo("main", "main", "Aetheris")) + it.projects }
+            ShareTargetDialog(uris.size, targets, onPick = { id ->
+                AppEvents.compose.value = id to uris
+                AppEvents.shared.value = null
+                AppEvents.openThread.value = id
+            }, onDismiss = { AppEvents.shared.value = null })
         }
         val nav = rememberNavController()
         val open by AppEvents.openThread.collectAsState()

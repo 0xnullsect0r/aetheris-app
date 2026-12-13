@@ -6,6 +6,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Settings → Keep a live connection: a foreground service holding the event stream -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Pairing QR scan (asked for only when the scanner opens) -->
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Dictation (asked for only when Settings → Dictation is on and the mic is tapped) -->
@@ -44,7 +48,48 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="aetheris" android:host="pair" />
             </intent-filter>
+            <!-- Images shared into the app (screenshots from the gallery, …): pick a thread, then send -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
+
+        <!-- UnifiedPush (docs/push.md): the distributor wakes this with endpoints and messages -->
+        <service
+            android:name=".notify.AetherisPushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- Keep a live connection (the fallback when there is no distributor) -->
+        <service
+            android:name=".notify.LiveService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
+        <receiver
+            android:name=".notify.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Share an attachment image (Images.share): a cache copy, read-only -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- App icons (Settings → App icon, ui/AppIcons.kt): exactly one alias is enabled. Each is
              only a launcher entry pointing at MainActivity. Their names are also the Arcticons

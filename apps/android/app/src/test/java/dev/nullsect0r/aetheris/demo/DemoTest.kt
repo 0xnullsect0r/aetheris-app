@@ -97,7 +97,7 @@ class DemoBackendTest {
 
     @Test fun seededThreadsAndHistory() {
         val t = DemoBackend.threads()
-        assertEquals(listOf("main", "project:lapboard", "project:aetheris-app", "project:route-planner"), t.map { it.id })
+        assertEquals(listOf("main", "project:lapboard", "project:aetheris-app", "project:route-planner", "project:old-site"), t.map { it.id })
         assertEquals(1, t.first { it.id == "project:aetheris-app" }.pendingQuestions)
         assertTrue(t.first { it.id == "project:route-planner" }.paused)
         val main = ThreadStore("main").apply { addPage(DemoBackend.events("main").events, more = false) }

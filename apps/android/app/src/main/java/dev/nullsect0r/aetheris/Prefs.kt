@@ -61,13 +61,30 @@ class Prefs(context: Context) {
             dictation = p.getBoolean("dictation", false),
             showThinking = p.getBoolean("showThinking", false),
             notifyQuestions = p.getBoolean("notifyQuestions", true),
+            notifyMessages = p.getBoolean("notifyMessages", true),
+            notifyMilestones = p.getBoolean("notifyMilestones", true),
         )
         set(s) = p.edit()
             .putBoolean("voiceReplies", s.voiceReplies)
             .putBoolean("dictation", s.dictation)
             .putBoolean("showThinking", s.showThinking)
             .putBoolean("notifyQuestions", s.notifyQuestions)
+            .putBoolean("notifyMessages", s.notifyMessages)
+            .putBoolean("notifyMilestones", s.notifyMilestones)
             .apply()
+
+    /** UnifiedPush: the endpoint registered with the instance (empty: push off). */
+    var pushEndpoint: String
+        get() = str("pushEndpoint")
+        set(v) = p.edit().putString("pushEndpoint", v).apply()
+    /** Why push isn't working, for Settings (empty: fine). */
+    var pushError: String
+        get() = str("pushError")
+        set(v) = p.edit().putString("pushError", v).apply()
+    /** Settings → Keep a live connection (the foreground service). */
+    var liveConnection: Boolean
+        get() = p.getBoolean("liveConnection", false)
+        set(v) = p.edit().putBoolean("liveConnection", v).apply()
 
     /** Composer target in project threads: thread id → "worker" | "aetheris". */
     fun composeTarget(thread: String): String = p.getString("to:$thread", "worker") ?: "worker"

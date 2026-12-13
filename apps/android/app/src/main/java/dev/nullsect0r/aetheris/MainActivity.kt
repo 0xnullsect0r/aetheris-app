@@ -4,6 +4,9 @@
 package dev.nullsect0r.aetheris
 
 import android.content.Intent
+import android.net.Uri
+import androidx.core.content.IntentCompat
+import dev.nullsect0r.aetheris.core.Uploads
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -34,6 +37,12 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(intent: Intent?) {
         intent ?: return
+        // Images shared into the app: AppRoot asks which thread they go to.
+        if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            val uris = if (intent.action == Intent.ACTION_SEND) listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            else IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            if (uris.isNotEmpty()) AppEvents.shared.value = uris.take(Uploads.MAX_PER_MESSAGE)
+        }
         if (intent.action == Intent.ACTION_VIEW) {
             intent.dataString?.let(PairLinks::parse)?.let { AppEvents.pairLink.value = it }
         }

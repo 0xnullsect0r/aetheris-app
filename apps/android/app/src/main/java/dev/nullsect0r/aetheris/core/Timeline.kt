@@ -28,6 +28,8 @@ data class MessageItem(
     /** Optimistic (not yet echoed by the server). */
     val pending: Boolean = false,
     val failed: Boolean = false,
+    /** Images under the text (data.attachments; for a pending send, the uploaded ones). */
+    val attachments: List<Attachment> = emptyList(),
 ) : Item {
     val mine get() = role == "user"
 }
@@ -43,7 +45,7 @@ data class TurnEnd(
 
 sealed interface Step
 data class ThinkingStep(val block: Int, val text: String, val seconds: Double) : Step
-data class ToolResult(val output: String, val isError: Boolean, val truncated: Boolean)
+data class ToolResult(val output: String, val isError: Boolean, val truncated: Boolean, val attachments: List<Attachment> = emptyList())
 data class ToolStep(
     val callId: String,
     val name: String,
@@ -212,8 +214,8 @@ class ThreadStore(val threadId: String) {
     }
 
     // Optimistic sends
-    fun addPending(text: String, clientId: String, ts: Double) {
-        pending += MessageItem("c$clientId", null, ts, "user", text, "app", clientId, null, pending = true)
+    fun addPending(text: String, clientId: String, ts: Double, attachments: List<Attachment> = emptyList()) {
+        pending += MessageItem("c$clientId", null, ts, "user", text, "app", clientId, null, pending = true, attachments = attachments)
         rebuild()
     }
 
@@ -333,7 +335,7 @@ object Timeline {
             when (e.kind) {
                 "message" -> out += MessageItem(
                     "m${e.id}", e.id, e.ts, e.str("role") ?: "system", e.str("text") ?: "",
-                    e.str("source"), e.str("client_id"), e.turn,
+                    e.str("source"), e.str("client_id"), e.turn, attachments = e.attachments(),
                 )
                 "turn_start" -> {
                     val actor = e.str("actor")
@@ -360,7 +362,7 @@ object Timeline {
                 "tool_result" -> {
                     val b = turnOf(e)
                     val id = e.str("call_id") ?: continue
-                    b.results[id] = ToolResult(e.str("output") ?: "", e.bool("is_error"), e.bool("truncated"))
+                    b.results[id] = ToolResult(e.str("output") ?: "", e.bool("is_error"), e.bool("truncated"), e.attachments())
                 }
                 "turn_end" -> turnOf(e).end = TurnEnd(
                     e.num("seconds") ?: 0.0, e.num("thinking_seconds") ?: 0.0, e.int("tool_calls"), e.int("bash_calls"),
