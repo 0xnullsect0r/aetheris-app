@@ -3,10 +3,10 @@
 import "server-only";
 
 /**
- * The Aetheris backend (docs/protocol.md): AETHERIS_API_URL (e.g. http://aetheris:8765) and
+ * The Aetheris backend (docs/protocol.md): AETHERIS_API_URL (e.g. http://aetheris:8787) and
  * AETHERIS_APP_TOKEN. The token stays on this server; browsers and phones only ever talk to us.
  */
-export const backendUrl = () => (process.env.AETHERIS_API_URL?.trim() || "http://aetheris:8765").replace(/\/+$/, "");
+export const backendUrl = () => (process.env.AETHERIS_API_URL?.trim() || "http://aetheris:8787").replace(/\/+$/, "");
 export const backendToken = () => process.env.AETHERIS_APP_TOKEN?.trim() || readTokenFile();
 
 function readTokenFile(): string {

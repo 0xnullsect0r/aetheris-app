@@ -74,7 +74,7 @@ export async function proxy(req: NextRequest) {
   const refused = () => NextResponse.json({ error: "cross-site request refused" }, { status: 403 });
   const isApi = pathname.startsWith("/api/");
 
-  if (OPEN_EXACT.has(pathname)) return pass();
+  if (OPEN_EXACT.has(pathname) || pathname.startsWith("/screens/")) return pass();
   if (pathname === "/api/testers") return isSite() ? (crossSiteWrite(req) ? refused() : pass()) : NextResponse.json({ error: "not found" }, { status: 404 });
   if (OPEN_PREFIXES.some((p) => pathname.startsWith(p))) return pathname.startsWith("/api/auth/") && crossSiteWrite(req) ? refused() : pass();
   if (SIGNED_OUT_PAGES.has(pathname)) return pass();

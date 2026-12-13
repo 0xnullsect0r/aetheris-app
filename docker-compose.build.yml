@@ -1,0 +1,8 @@
+# Build the web app from this checkout (the orchestrator image comes from its own repository):
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+services:
+  web:
+    image: aetheris-web:local
+    build:
+      context: .
+      dockerfile: infra/Dockerfile.web

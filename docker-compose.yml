@@ -1,0 +1,106 @@
+# AETHERIS — the orchestrator and its app, in one compose. All configuration comes from .env
+# (see .env.example) and, for the orchestrator's behaviour, ./config/config.yaml.
+#   docker compose up -d
+# Then open PUBLIC_URL, make the owner on /setup, and pair your phone in Settings → Phones.
+# Runs the published images and follows AETHERIS_TAG (default "latest"); the updater recreates
+# them when a new release is pushed. To build the web app from this checkout instead:
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+# Aetheris is free software: the Aethero General Public License (GNU AGPL-3.0-or-later).
+name: aetheris
+
+services:
+  # The orchestrator (github.com/0xnullsect0r/aetheris): the brain, its memory and the Claude
+  # Code workers. Not published on any port; only the web app talks to it.
+  aetheris:
+    image: ghcr.io/0xnullsect0r/aetheris:${AETHERIS_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in .env}
+      # Workers run the Claude Code CLI on your subscription: `claude setup-token` makes this.
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      AETHERIS_APP_TOKEN: ${AETHERIS_APP_TOKEN:?set AETHERIS_APP_TOKEN in .env}
+      AETHERIS_API_TOKEN: ${AETHERIS_API_TOKEN:?set AETHERIS_API_TOKEN in .env}
+      AETHERIS_API_HOST: 0.0.0.0
+      AETHERIS_API_PORT: "8787"
+      AETHERIS_DATA: /data
+      AETHERIS_CONFIG: /config/config.yaml
+      AETHERIS_ENV: /config/aetheris.env
+      AETHERIS_TZ: ${TZ:-UTC}
+      # Discord is optional: leave these empty to use only the app.
+      AETHERIS_DISCORD: ${AETHERIS_DISCORD:-false}
+      DISCORD_TOKEN: ${DISCORD_TOKEN:-}
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
+      DISCORD_OWNER_ID: ${DISCORD_OWNER_ID:-}
+      DISCORD_APP_ID: ${DISCORD_APP_ID:-}
+      # Voice replies in the app (off by default there too): ElevenLabs, or local Kokoro.
+      AETHERIS_VOICE: ${AETHERIS_VOICE:-false}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+    volumes:
+      - aetheris_data:/data
+      - ./config:/config
+      # The folders your workers build in.
+      - ${PROJECTS_DIR:-./projects}:/home/aetheris/Projects
+    networks: [aetheris]
+
+  web:
+    image: ghcr.io/0xnullsect0r/aetheris-web:${AETHERIS_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+      PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL in .env}
+      AETHERIS_API_URL: http://aetheris:8787
+      AETHERIS_APP_TOKEN: ${AETHERIS_APP_TOKEN:?set AETHERIS_APP_TOKEN in .env}
+      INSTANCE_NAME: ${INSTANCE_NAME:-Aetheris}
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-}
+      WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-}
+      WEBAUTHN_RELATED_ORIGINS: ${WEBAUTHN_RELATED_ORIGINS:-}
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - web_data:/data
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${APP_PORT:-3090}:3000"
+    depends_on: [aetheris]
+    networks: [aetheris]
+
+  updater:
+    image: docker:27-cli
+    restart: unless-stopped
+    working_dir: /srv/aetheris
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./docker-compose.yml:/srv/aetheris/docker-compose.yml:ro
+      - ./.env:/srv/aetheris/.env:ro
+    environment:
+      UPDATE_INTERVAL: ${UPDATE_INTERVAL:-300}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "updater: checking GHCR every $${UPDATE_INTERVAL}s"
+        while :; do
+          sleep "$${UPDATE_INTERVAL}"
+          if ! docker compose pull --quiet aetheris web >/dev/null 2>&1; then
+            echo "updater: pull failed (GHCR unreachable?)"
+            continue
+          fi
+          for svc in aetheris web; do
+            cid="$$(docker compose ps -q "$$svc")"
+            [ -n "$$cid" ] || continue
+            ref="$$(docker inspect -f '{{.Config.Image}}' "$$cid")"
+            if [ "$$(docker inspect -f '{{.Image}}' "$$cid")" != "$$(docker image inspect -f '{{.Id}}' "$$ref")" ]; then
+              echo "updater: new image for $$svc ($$ref), recreating"
+              docker compose up -d --no-deps "$$svc"
+            fi
+          done
+        done
+    networks: [aetheris]
+
+networks:
+  aetheris: {}
+
+# Named volumes, not ./bind paths: the updater re-runs compose from inside its own container.
+volumes:
+  aetheris_data: {}
+  web_data: {}

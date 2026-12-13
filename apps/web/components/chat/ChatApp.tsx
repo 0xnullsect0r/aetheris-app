@@ -83,8 +83,8 @@ function ItemView({ item, showThinking, who, onAnswer }: { item: Item; showThink
         return (
           <div className={`msg msg--user${m.pending ? " msg--pending" : ""}${m.failed ? " msg--failed" : ""}`}>
             <div className="msg__label">
-              {m.source && m.source !== "app" ? <span className="msg__src">via {m.source}</span> : null}
-              <span className="msg__who">You</span>
+              {m.source && m.source !== "app" && m.source !== "aetheris" ? <span className="msg__src">via {m.source}</span> : null}
+              <span className="msg__who">{m.source === "aetheris" ? "Aetheris → worker" : "You"}</span>
               <span className="msg__time">{m.failed ? "not sent" : m.pending ? "sending" : clock(m.ts)}</span>
             </div>
             <div className="msg__body">{m.text}</div>

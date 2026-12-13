@@ -1,0 +1,106 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (the Aethero General Public License)
+import { describe, expect, it } from "vitest";
+import { addPending, apply, emptyThread, fmtSeconds, gerundAt, nestSteps, turnSummary, type AeEvent, type ThreadState } from "@/lib/timeline";
+
+let id = 0;
+const ev = (kind: string, data: Record<string, unknown>, turn?: string, persisted = true, ts = 1000 + id): AeEvent => ({ ...(persisted ? { id: ++id } : {}), ts, thread: "main", kind, turn, data });
+const run = (events: AeEvent[], s: ThreadState = emptyThread()) => events.reduce((acc, e) => apply(acc, e), s);
+
+describe("turn summary", () => {
+  const base = { seconds: 20, thinkingSeconds: 12, toolCalls: 3, bashCalls: 1, status: "done" as const };
+  it("says it the Claude Code way, with plurals", () => {
+    expect(turnSummary(base)).toBe("Thought for 12 s, ran 3 tool calls and 1 bash script");
+    expect(turnSummary({ ...base, toolCalls: 1, bashCalls: 2 })).toBe("Thought for 12 s, ran 1 tool call and 2 bash scripts");
+  });
+  it("leaves out zero parts", () => {
+    expect(turnSummary({ ...base, toolCalls: 0, bashCalls: 0 })).toBe("Thought for 12 s");
+    expect(turnSummary({ ...base, thinkingSeconds: 0, toolCalls: 2, bashCalls: 0 })).toBe("Ran 2 tool calls");
+    expect(turnSummary({ ...base, thinkingSeconds: 0, toolCalls: 0, bashCalls: 1 })).toBe("Ran 1 bash script");
+    expect(turnSummary({ ...base, thinkingSeconds: 0, toolCalls: 0, bashCalls: 0 })).toBe("Worked for 20 s");
+  });
+  it("marks interrupted and failed turns", () => {
+    expect(turnSummary({ ...base, status: "interrupted" })).toMatch(/· interrupted$/);
+    expect(turnSummary({ ...base, status: "error" })).toMatch(/· failed$/);
+  });
+  it("formats seconds and minutes, never 0 s", () => {
+    expect(fmtSeconds(0.2)).toBe("1 s");
+    expect(fmtSeconds(64)).toBe("1 min 4 s");
+    expect(fmtSeconds(120)).toBe("2 min");
+  });
+  it("starts with Combobulating", () => {
+    expect(gerundAt(0)).toBe("Combobulating");
+    expect(gerundAt(9)).not.toBe("Combobulating");
+  });
+});
+
+describe("events → timeline", () => {
+  it("groups a turn: live deltas, persisted blocks, tool call/result pairs, messages inside, end", () => {
+    let s = run([ev("message", { role: "user", text: "hi", source: "app" }), ev("turn_start", { actor: "aetheris" }, "t1")]);
+    s = run([ev("thinking_delta", { block: 0, text: "Let me " }, "t1", false), ev("thinking_delta", { block: 0, text: "check." }, "t1", false)], s);
+    expect(s.turns.t1.liveThinking).toBe("Let me check.");
+    s = run([ev("thinking", { block: 0, text: "Let me check.", seconds: 2 }, "t1")], s);
+    expect(s.turns.t1.liveThinking).toBe("");
+    s = run([ev("tool_call", { call_id: "c1", name: "Bash", kind: "bash", input: { command: "ls" }, summary: "List" }, "t1"), ev("tool_result", { call_id: "c1", output: "a\nb", is_error: false }, "t1")], s);
+    s = run([ev("text_delta", { block: 1, text: "Done" }, "t1", false)], s);
+    expect(s.turns.t1.liveText).toBe("Done");
+    s = run([ev("message", { role: "assistant", text: "Done.", source: "aetheris" }, "t1"), ev("turn_end", { seconds: 4, thinking_seconds: 2, tool_calls: 0, bash_calls: 1, status: "done" }, "t1")], s);
+    const t = s.turns.t1;
+    expect(t.liveText).toBe("");
+    expect(t.steps.map((x) => x.type)).toEqual(["thinking", "tool"]);
+    expect(t.steps[1].type === "tool" && t.steps[1].result?.output).toBe("a\nb");
+    expect(t.end?.bashCalls).toBe(1);
+    expect(s.items.map((i) => i.type)).toEqual(["message", "turn"]);
+    const turnItem = s.items[1];
+    expect(turnItem.type === "turn" && turnItem.messages.map((m) => m.text)).toEqual(["Done."]);
+  });
+
+  it("applies each persisted event once (replay, paging and live overlap)", () => {
+    const e = ev("message", { role: "assistant", text: "once" });
+    const s = run([e, e, { ...e }]);
+    expect(s.items).toHaveLength(1);
+  });
+
+  it("replaces an optimistic message by its echo (same client_id)", () => {
+    let s = addPending(emptyThread(), "hello", "c-1", "main");
+    expect(s.items[0].type === "message" && s.items[0].message.pending).toBe(true);
+    s = run([ev("message", { role: "user", text: "hello", source: "app", client_id: "c-1" })], s);
+    expect(s.items).toHaveLength(1);
+    expect(s.items[0].type === "message" && s.items[0].message.pending).toBeFalsy();
+  });
+
+  it("puts an older page before newer items", () => {
+    let s = run([ev("message", { role: "user", text: "new" }, undefined, true, 2000)]);
+    s = run([ev("message", { role: "user", text: "old" }, undefined, true, 1500)], s);
+    expect(s.items.map((i) => i.type === "message" && i.message.text)).toEqual(["old", "new"]);
+  });
+
+  it("creates a turn for steps that arrive before its turn_start, then orders it", () => {
+    const s = run([ev("tool_call", { call_id: "x", name: "Read", input: {} }, "t9", true, 3001), ev("turn_start", { actor: "w1" }, "t9", true, 3000)]);
+    expect(s.turns.t9.actor).toBe("w1");
+    expect(s.turns.t9.started).toBe(3000);
+    expect(s.items.filter((i) => i.type === "turn")).toHaveLength(1);
+  });
+
+  it("tracks questions and their answers", () => {
+    const s = run([ev("question", { qid: "q1", question: "Go?", options: ["Yes", "No"], worker_id: "w1", project: "p" }), ev("question_answered", { qid: "q1", answer: "Yes", by: "owner" })]);
+    expect(s.questions.q1.answer).toBe("Yes");
+    expect(s.questions.q1.options).toEqual(["Yes", "No"]);
+  });
+
+  it("nests sub-agent calls under their parent", () => {
+    const s = run([
+      ev("tool_call", { call_id: "a", name: "Task", kind: "agent", input: {} }, "t2"),
+      ev("tool_call", { call_id: "b", name: "Read", input: {}, parent: "a" }, "t2"),
+      ev("tool_call", { call_id: "c", name: "Bash", kind: "bash", input: {} }, "t2"),
+    ]);
+    const tree = nestSteps(s.turns.t2.steps);
+    expect(tree).toHaveLength(2);
+    expect(tree[0].children).toHaveLength(1);
+  });
+
+  it("ignores unknown kinds and malformed data", () => {
+    const s = run([ev("mystery", {}), ev("tool_result", { call_id: "nope" }, "t3"), ev("message", { role: 5, text: null })]);
+    expect(s.items.some((i) => i.type === "message")).toBe(true);
+  });
+});

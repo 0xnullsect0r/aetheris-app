@@ -20,7 +20,7 @@ A thread is one conversation the owner can read and write to.
 | id | What it is |
 |---|---|
 | `main` | The main conversation with Aetheris (the same history as the Discord DM while Discord is on). |
-| `project:<project>` | One project: its worker (planner or builder) and, when addressed, Aetheris. `<project>` is the worker's project name, URL-encoded in paths. |
+| `project:<project>` | One project: its worker (planner or builder) and, when addressed, Aetheris. `<project>` is the project's key (the worker's project name, lower-cased and folded by `threads.families`; `title` keeps the display spelling), URL-encoded in paths. |
 
 `GET threads` → `{"threads": [Thread, …]}`, `main` first, then projects by last activity.
 
@@ -49,7 +49,8 @@ Everything that happens in a thread is an event:
 `id` is a strictly increasing integer across all threads; it is present on **persisted** events
 and absent on **live-only** events (deltas), which are never replayed. `turn` groups the events of
 one turn (one brain turn, or one worker turn from message to result); it is absent on events that
-belong to no turn.
+belong to no turn, including the `user`/`system` message that started it (it precedes its
+`turn_start`).
 
 | kind | persisted | data |
 |---|---|---|
@@ -57,15 +58,24 @@ belong to no turn.
 | `turn_start` | yes | `actor`: `aetheris` or a worker id; `label` (e.g. `builder w1a2b`) |
 | `thinking_delta` | no | `block` (index), `text` (the next piece) |
 | `text_delta` | no | `block`, `text` |
-| `thinking` | yes | `block`, `text` (the whole block, summarized by the API), `seconds` |
+| `thinking` | yes | `block` (`null` if a worker's block could not be matched to its deltas), `text` (the whole block, summarized by the API), `seconds` |
 | `tool_call` | yes | `call_id`, `name`, `input` (object, strings over 64 KB cut), `kind`: `bash` · `tool` · `mcp` · `agent`, `summary` (one line), `parent` (call id of the sub-agent call that made it, or null) |
 | `tool_result` | yes | `call_id`, `output` (text, cut at 64 KB), `is_error`, `truncated` |
 | `turn_end` | yes | `seconds`, `thinking_seconds`, `tool_calls` (non-bash), `bash_calls`, `status`: `done` · `error` · `interrupted`, `cost_usd` (workers: the session's running total) |
-| `question` | yes | `qid`, `worker_id`, `project`, `question`, `options` (strings, may be empty), `urgency` |
+| `question` | yes | `qid`, `worker_id`, `project`, `question`, `options` (strings, may be empty), `urgency`. Sent to the project thread **and** to `main` (same `qid`), as is `question_answered`. |
 | `question_answered` | yes | `qid`, `answer`, `by` (`owner` · `aetheris`) |
 | `worker_state` | yes | `worker_id`, `project`, `state`, `activity` |
 | `notice` | yes | `text`, `level`: `info` · `warn` · `error` |
-| `threads_changed` | no | `{}`: refetch the thread list |
+| `threads_changed` | no | `{}`: refetch the thread list (sent with `thread: "main"`; it concerns all threads) |
+
+Message sources in practice: the owner's own words are `user` with `app` / `discord` / `voice`.
+Aetheris's replies are `assistant`/`aetheris`; what it sends the owner outside a reply (notify, the
+answer to a batch of worker events, the proactive digest, the welcome-back brief) is
+`assistant`/`aetheris` **with** `urgency`. A worker's text is `assistant`/`worker`. What Aetheris writes
+*to* a worker (a brief, a follow-up) is `user`/`aetheris` in the project thread. The input of a
+background turn (worker events, the proactive audit) is `system`/`events`; such a turn's reply is not a
+message itself, only what it delivers is. Text that a code guard sent back to the model before the
+owner saw it streams as deltas but never becomes a `message`.
 
 A **bash call** is a `tool_call` whose `kind` is `bash` (Claude Code's `Bash`, or Aetheris's own
 shell/ssh tools). Every other call counts as a tool call. The collapsed summary of a turn is built
@@ -86,7 +96,9 @@ before` (no `before`: the newest). Clients page backwards with the smallest `id`
 
 `GET stream?since=<event id>` → `text/event-stream`. First every persisted event with `id >
 since` (at most 2000; if there are more, one `reset` event is sent instead and the client reloads
-its threads), then live events as they happen:
+its threads; the `reset` frame carries `id:` = the newest event id, so a reconnect after it does not
+reset again, and `data: {"id":…,"ts":…,"thread":"main","kind":"reset","data":{}}`; without `since`
+in the query a `Last-Event-ID` header is used), then live events as they happen:
 
 ```
 id: 1043
@@ -110,14 +122,19 @@ and events from now on are sent.
 the same `client_id`; the answer streams in as events. In a project thread, `to` defaults to
 `worker` (as writing in a Discord project thread); a text that starts with the wake word (“Aetheris,
 …”) or `to: "aetheris"` goes to Aetheris instead, with that thread as context. A paused project is
-resumed by a message. If the worker has a pending question, a `worker`-bound message answers it.
+resumed by a message. If the worker has a pending question, a `worker`-bound message answers it (a bare
+option number picks that option). A project without a worker sends the message to Aetheris. In `main`,
+`to` is ignored. The turn runs in the background: an unknown thread is `404`, a missing/empty `text` or
+a bad `to`/`client_id` is `422`.
 
 `POST threads/{id}/control` `{"action": "interrupt" | "stop" | "pause" | "resume"}` →
 `{"ok": true, "text": "…"}`. `interrupt` ends the worker's current turn (the session stays and
 resumes with the next message); `stop` stops the worker; `pause`/`resume` as Aetheris's project
 pause. Not for `main` (409).
 
-`POST questions/{qid}/answer` `{"answer": "…"}` → `{"ok": true}` or `409` (already answered).
+`POST questions/{qid}/answer` `{"answer": "…"}` → `{"ok": true}` or `409` (already answered). A bare option
+number (`"2"`) picks that option. Control: `interrupt` on a worker that is not running, `pause`/`resume`
+on a project that already is/isn't paused, and `interrupt`/`stop` without a worker are `409`.
 
 ## Other
 
@@ -127,7 +144,7 @@ pause. Not for `main` (409).
 `GET status` → `{"availability": "…", "budget": "API spend today $1.20/$10, month …",
 "workers": [ … same objects as Thread.worker, with project … ]}`.
 
-`POST tts` `{"text": "…"}` → `audio/mpeg` (or `audio/ogg`), using the backend's configured voice
+`POST tts` `{"text": "…"}` → `audio/ogg` (Opus; clients should also accept `audio/mpeg`), using the backend's configured voice
 (ElevenLabs or local). `404` when voice is off on the backend. Clients only call it when the
 owner turned voice replies on in the app's settings (off by default).
 

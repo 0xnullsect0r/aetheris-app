@@ -5,10 +5,10 @@
 // the web and Android clients without a real brain. It answers every message with a scripted
 // turn: streamed thinking, a few tool calls (one bash), streamed text, then the reply.
 //
-//   MOCK_PORT=8765 AETHERIS_APP_TOKEN=dev-token node scripts/mock-backend.mjs
+//   MOCK_PORT=8787 AETHERIS_APP_TOKEN=dev-token node scripts/mock-backend.mjs
 import http from "node:http";
 
-const PORT = Number(process.env.MOCK_PORT || 8765);
+const PORT = Number(process.env.MOCK_PORT || 8787);
 const TOKEN = process.env.AETHERIS_APP_TOKEN || "dev-token";
 const FAST = process.env.MOCK_FAST === "1";
 const sleep = (ms) => new Promise((r) => setTimeout(r, FAST ? Math.min(ms, 5) : ms));
