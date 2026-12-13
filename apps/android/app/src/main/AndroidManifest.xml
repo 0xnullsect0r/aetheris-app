@@ -123,8 +123,8 @@
             android:targetActivity=".MainActivity"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_line"
-            android:roundIcon="@mipmap/ic_launcher_line_round"
+            android:icon="@drawable/ic_launcher_line_legacy"
+            android:roundIcon="@drawable/ic_launcher_line_legacy"
             android:label="Aetheris">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

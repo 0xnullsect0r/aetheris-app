@@ -216,7 +216,7 @@ private fun LinkRow(text: String, icon: ImageVector, onClick: () -> Unit) {
     }
 }
 
-/** One app icon option: a preview of the adaptive icon (the visible middle of its 108 dp canvas), its name and a radio. */
+/** One app icon option: a preview of the icon as the launcher draws it, its name and a radio. */
 @Composable
 private fun IconChoice(choice: AppIcon, selected: Boolean, onClick: () -> Unit) {
     Row(
@@ -230,8 +230,10 @@ private fun IconChoice(choice: AppIcon, selected: Boolean, onClick: () -> Unit) 
                 .clipToBounds().background(Color(choice.background)),
             contentAlignment = Alignment.Center,
         ) {
-            // The launcher shows the middle 72 of the 108 dp: draw the foreground 1.5 × the tile.
-            Image(painterResource(choice.foreground), null, Modifier.requiredSize(81.dp))
+            // Adaptive (Default): the launcher shows the middle 72 of the 108 dp, so draw the foreground
+            // 1.5 × the tile. Line is a plain full-size icon: draw it as it is.
+            if (choice == AppIcon.LINE) Image(painterResource(choice.foreground), null, Modifier.size(48.dp))
+            else Image(painterResource(choice.foreground), null, Modifier.requiredSize(81.dp))
         }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
