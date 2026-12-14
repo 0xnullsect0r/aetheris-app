@@ -127,7 +127,14 @@ fun SettingsScreen(onBack: () -> Unit) {
             } else {
             InfoRow("Name", backend?.name ?: prefs.instanceName)
             InfoRow("Address", InstanceUrl.host(prefs.instanceUrl), mono = true)
-            backend?.version?.let { InfoRow("Version", it, mono = true) }
+            // Three separately versioned parts: this app (About, below), the website that paired it, and the
+            // orchestrator ("server") behind it. A bare "Version 0.2.0" read as the app's own version.
+            var webVersion by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(prefs.instanceUrl) {
+                webVersion = runCatching { withContext(Dispatchers.IO) { dev.nullsect0r.aetheris.net.Api(prefs.instanceUrl).instance().version } }.getOrNull()
+            }
+            webVersion?.let { InfoRow("Website", it.removePrefix("v"), mono = true) }
+            backend?.version?.let { InfoRow("Orchestrator", it, mono = true) }
             backend?.owner?.let { InfoRow("Owner", it) }
             InfoRow("This device", prefs.deviceName.ifBlank { "This phone" })
             Spacer(Modifier.height(12.dp))
