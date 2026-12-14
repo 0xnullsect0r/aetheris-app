@@ -6,9 +6,9 @@ import { useEffect, useRef, useState } from "react";
 import { ImageIcon, MicIcon, SendIcon, XIcon } from "@/components/icons";
 import type { Attachment } from "@/lib/timeline";
 
-const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
-const MAX_FILES = 8;
-const MAX_BYTES = 10 * 1024 * 1024;
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+export const MAX_FILES = 8;
+export const MAX_BYTES = 10 * 1024 * 1024;
 
 interface Pending {
   key: string;
@@ -20,7 +20,7 @@ interface Pending {
 }
 
 /** Uploads one image (docs/protocol.md, "Images"): raw bytes to /api/a/attachments. */
-async function upload(file: File): Promise<Attachment> {
+export async function upload(file: File): Promise<Attachment> {
   const r = await fetch("/api/a/attachments", { method: "POST", headers: { "content-type": file.type, "x-filename": encodeURIComponent(file.name || "image") }, body: file });
   const d = (await r.json().catch(() => ({}))) as { attachment?: Attachment; error?: string };
   if (!r.ok || !d.attachment) throw new Error(d.error || `upload failed (${r.status})`);

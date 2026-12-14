@@ -9,7 +9,9 @@
 // ended stays "background" for 3 minutes of recent activity before it reads "idle".
 // Receipts demo (docs/protocol.md, "Client behaviour: receipts"): a message containing "#silent" is
 // echoed but never answered (no turn), "#stall" starts a turn with one tool call and result and then
-// goes quiet forever, "#noreply" runs a turn that ends without a reply.
+// goes quiet forever, "#noreply" runs a turn that ends without a reply. "#long" runs a slow turn
+// with every kind of step (Grep, Read with an image, Edit, a sub-agent with nested calls, a long
+// and a failing Bash). `interrupt` ends a running scripted turn with status "interrupted".
 //
 //   MOCK_PORT=8787 AETHERIS_APP_TOKEN=dev-token node scripts/mock-backend.mjs
 import { readFileSync } from "node:fs";
@@ -21,6 +23,14 @@ const FAST = process.env.MOCK_FAST === "1";
 const sleep = (ms) => new Promise((r) => setTimeout(r, FAST ? Math.min(ms, 5) : ms));
 
 let nextId = 1;
+/** Running scripted turns by thread, so `interrupt` can end them. */
+const live = {};
+class Interrupted extends Error {}
+/** A sleep inside a turn: throws once the owner interrupted it. */
+async function tick(thread, turn, ms) {
+  await sleep(ms);
+  if (live[thread]?.turn === turn && live[thread].stop) throw new Interrupted();
+}
 const events = [];
 const subs = new Set();
 const now = () => Date.now() / 1000;
@@ -98,9 +108,24 @@ async function streamText(thread, turn, kind, text, block) {
   if (buf) emit(thread, kind, { block, text: buf }, turn, false);
 }
 
-async function scriptedTurn(thread, text, actor = "aetheris") {
+async function scriptedTurn(thread, text, actor = "aetheris", long = false) {
   const turn = rid("t");
   const t0 = now();
+  live[thread] = { turn, stop: false };
+  try {
+    await (long ? longBody : scriptedBody)(thread, text, actor, turn, t0);
+  } catch (e) {
+    if (!(e instanceof Interrupted)) throw e;
+    emit(thread, "turn_end", { seconds: Math.round((now() - t0) * 10) / 10, thinking_seconds: 1, tool_calls: 0, bash_calls: 0, status: "interrupted" }, turn);
+    const w = threads[thread]?.worker;
+    if (w && actor !== "aetheris") setWorker(thread, { state: "idle", activity: "", background: { jobs: 0, waiting_on: [] }, last_activity: now() - RECENT - 1 });
+    emit(thread, "threads_changed", {}, undefined, false);
+  } finally {
+    if (live[thread]?.turn === turn) delete live[thread];
+  }
+}
+
+async function scriptedBody(thread, text, actor, turn, t0) {
   const w = threads[thread]?.worker;
   emit(thread, "turn_start", { actor: actor === "aetheris" ? "aetheris" : w?.id, label: actor === "aetheris" ? "" : `${w?.kind} ${w?.id}` }, turn);
   if (w && actor !== "aetheris") setWorker(thread, { state: "running", activity: "Turn started", background: { jobs: 0, waiting_on: [] }, last_activity: now() });
@@ -120,13 +145,14 @@ async function scriptedTurn(thread, text, actor = "aetheris") {
   for (const c of calls) {
     const id = rid("toolu_");
     emit(thread, "tool_call", { call_id: id, name: c.name, input: c.input, kind: c.kind, summary: c.summary, parent: null }, turn);
-    await sleep(700);
+    await tick(thread, turn, 700);
     emit(thread, "tool_result", { call_id: id, output: c.out, is_error: false, truncated: false }, turn);
     c.kind === "bash" ? bash++ : tools++;
   }
   const withImage = /image|screenshot|picture/i.test(text);
   const reply = `Here's where things stand:\n\n- **lapboard** — idle after 12 turns; last commit \`3141a2e\` re-synced the brand.\n- **aetheris-app** — the builder is running (88 steps so far).\n\n\`\`\`sh\ngit log --oneline -1\n3141a2e Vendored brand re-synced\n\`\`\`\n\nWant me to start anything else?`;
   await streamText(thread, turn, "text_delta", reply, 1);
+  await tick(thread, turn, 0);
   emit(thread, "message", { role: "assistant", text: reply, source: actor === "aetheris" ? "aetheris" : "worker" }, turn);
   if (withImage) {
     const img = sampleImage();
@@ -134,6 +160,51 @@ async function scriptedTurn(thread, text, actor = "aetheris") {
   }
   const secs = now() - t0;
   emit(thread, "turn_end", { seconds: Math.round(secs * 10) / 10, thinking_seconds: Math.max(1, Math.round((now() - ts) / 3)), tool_calls: tools, bash_calls: bash, status: "done" }, turn);
+  if (w && actor !== "aetheris") setWorker(thread, { state: "background", activity: "", background: { jobs: 0, waiting_on: [] }, last_activity: now() });
+  emit(thread, "threads_changed", {}, undefined, false);
+}
+
+/** "#long": a slow turn with every kind of step, the way Claude Code works through a task. */
+async function longBody(thread, text, actor, turn, t0) {
+  const w = threads[thread]?.worker;
+  const src = actor === "aetheris" ? "aetheris" : "worker";
+  emit(thread, "turn_start", { actor: actor === "aetheris" ? "aetheris" : w?.id, label: actor === "aetheris" ? "" : `${w?.kind} ${w?.id}` }, turn);
+  if (w && actor !== "aetheris") setWorker(thread, { state: "running", activity: "Turn started", background: { jobs: 0, waiting_on: [] }, last_activity: now() });
+  emit(thread, "threads_changed", {}, undefined, false);
+  const th = "The receipts line overlaps the composer on narrow screens. I'll find where it's laid out, check the CSS, fix the flex wrap and run the tests.";
+  await streamText(thread, turn, "thinking_delta", th, 0);
+  emit(thread, "thinking", { block: 0, text: th, seconds: 2.4 }, turn);
+  emit(thread, "message", { role: "assistant", text: "I'll find where the receipt line is laid out first.", source: src }, turn);
+  let tools = 0;
+  let bash = 0;
+  const call = async (c, ms = 1400, parent = null) => {
+    const id = rid("toolu_");
+    emit(thread, "tool_call", { call_id: id, name: c.name, input: c.input, kind: c.kind ?? "tool", summary: c.summary ?? "", parent }, turn);
+    if (c.kind === "bash") bash++;
+    else tools++;
+    if (w && actor !== "aetheris") setWorker(thread, { state: "running", activity: `${tools + bash} steps this turn: \`${c.name}\` ${c.summary ?? ""}`, last_activity: now() });
+    if (c.children) for (const ch of c.children) await call(ch, 900, id);
+    await tick(thread, turn, ms);
+    emit(thread, "tool_result", { call_id: id, output: c.out ?? "", is_error: !!c.err, truncated: false, ...(c.attachments ? { attachments: c.attachments } : {}) }, turn);
+    return id;
+  };
+  await call({ name: "Grep", input: { pattern: "receipt", path: "apps/web", output_mode: "content" }, out: Array.from({ length: 12 }, (_, i) => `apps/web/components/chat/ChatApp.tsx:${100 + i * 7}:  receipt${i ? `.${["state", "text", "retry", "resend", "ask", "key"][i % 6]}` : ""}`).join("\n") });
+  await call({ name: "Read", input: { file_path: "apps/web/app/globals.css", offset: 400, limit: 40 }, out: Array.from({ length: 40 }, (_, i) => `${400 + i}\t.receipt { display: flex; }`).join("\n") });
+  const img = sampleImage();
+  await call({ name: "Read", input: { file_path: "/tmp/shots/09-phone-thread.png" }, out: "[image]", attachments: img ? [img] : undefined });
+  await call({ name: "Task", kind: "agent", input: { description: "Check the Android receipts", prompt: "Find how Receipts.kt lays out the line and whether it wraps." }, out: "Receipts.kt wraps with FlowRow; no change needed on Android.", children: [
+    { name: "Glob", input: { pattern: "apps/android/**/Receipts*.kt" }, out: "apps/android/shared/src/main/kotlin/core/Receipts.kt" },
+    { name: "Read", input: { file_path: "apps/android/shared/src/main/kotlin/core/Receipts.kt" }, out: "package core\n\nobject Receipts {\n  // …\n}" },
+    { name: "Bash", kind: "bash", input: { command: "grep -n FlowRow -r apps/android | head", description: "Look for FlowRow" }, out: "apps/android/app/src/main/kotlin/ui/Receipt.kt:41:    FlowRow(" },
+  ] }, 1200);
+  await call({ name: "Edit", input: { file_path: "apps/web/app/globals.css", old_string: ".receipt { display: flex; justify-content: flex-end; gap: 6px; }", new_string: ".receipt { display: flex; flex-wrap: wrap; justify-content: flex-end;\n  gap: 6px; }" }, out: "The file apps/web/app/globals.css has been updated." });
+  await call({ name: "Bash", kind: "bash", input: { command: "pnpm -C apps/web test", description: "Run the web tests" }, summary: "Run the web tests", out: [" RUN  v5.1.2 /home/ari/Projects/aetheris-app/apps/web", "", ...["auth", "backend", "push", "receipts", "timeline", "worker-status", "desktop"].map((f, i) => ` ✓ test/${f}.test.ts (${4 + i * 3} tests) ${12 + i * 5}ms`), "", " Test Files  7 passed (7)", "      Tests  96 passed (96)", "   Duration  1.42s"].join("\n") }, 3500);
+  await call({ name: "Bash", kind: "bash", input: { command: "pnpm -C apps/web lint", description: "Lint" }, summary: "Lint", out: "ERR_PNPM_NO_SCRIPT  Missing script: lint", err: true }, 900);
+  const reply = "Fixed: the receipt line now wraps instead of running under the composer.\n\n- `globals.css`: `.receipt` gets `flex-wrap: wrap`\n- Android already wraps (FlowRow), no change there\n\nTests pass (96). There is no `lint` script in this package, so I skipped it.";
+  await streamText(thread, turn, "text_delta", reply, 1);
+  await tick(thread, turn, 0);
+  emit(thread, "message", { role: "assistant", text: reply, source: src }, turn);
+  emit(thread, "turn_end", { seconds: Math.round((now() - t0) * 10) / 10, thinking_seconds: 2, tool_calls: tools, bash_calls: bash, status: "done", cost_usd: 0.42 }, turn);
   if (w && actor !== "aetheris") setWorker(thread, { state: "background", activity: "", background: { jobs: 0, waiting_on: [] }, last_activity: now() });
   emit(thread, "threads_changed", {}, undefined, false);
 }
@@ -228,13 +299,17 @@ http
       const actor = t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris";
       if (/#silent/.test(b.text || "")) return;
       if (/#stall|#noreply/.test(b.text || "")) return void quietTurn(seg[1], actor, /#noreply/.test(b.text));
-      void scriptedTurn(seg[1], (b.text || "") + (atts.length ? " image" : ""), t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris");
+      void scriptedTurn(seg[1], (b.text || "") + (atts.length ? " image" : ""), t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris", /#long/.test(b.text || ""));
       return;
     }
     if (seg[0] === "threads" && seg[2] === "control" && req.method === "POST") {
       const b = await body(req);
       const t = threads[seg[1]];
       if (!t || t.kind === "main") return json(res, 409, { error: "not for main" });
+      if (b.action === "interrupt") {
+        if (!live[seg[1]]) return json(res, 409, { error: "worker is not running" });
+        live[seg[1]].stop = true;
+      }
       if (b.action === "pause") t.paused = true;
       if (b.action === "resume") t.paused = false;
       if (b.action === "stop" && t.worker) setWorker(seg[1], { state: "stopped", activity: "", background: { jobs: 0, waiting_on: [] } });
@@ -272,6 +347,7 @@ http
     if (p === "tts") return json(res, 404, { error: "voice is off" });
     if (p === "stream") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+      res.write(": connected\n\n"); // flush the headers now, not at the first ping
       const since = Number(u.searchParams.get("since") || 0);
       if (u.searchParams.has("since")) {
         const back = events.filter((e) => e.id > since);

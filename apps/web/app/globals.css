@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "../vendor/brand/tailwind.css";
+@import "./desktop.css";
 
 /*
  * Aetheris on the shared design system (aricummings.com packages/brand, vendored in vendor/brand;

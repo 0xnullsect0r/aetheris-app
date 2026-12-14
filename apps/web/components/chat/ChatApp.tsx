@@ -4,20 +4,21 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Composer } from "@/components/chat/Composer";
 import { ImageStrip } from "@/components/chat/Images";
 import { Markdown } from "@/components/chat/Markdown";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { clock, LiveWorkingRow, TurnBlock } from "@/components/chat/TurnBlock";
 import { useAetheris, type ThreadInfo } from "@/components/chat/useAetheris";
+import { DesktopApp } from "@/components/desktop/DesktopApp";
 import { ArchiveIcon, BackIcon, GearIcon, InterruptIcon, PauseIcon, PlayIcon, SpeakerIcon, StopIcon } from "@/components/icons";
 import { Mark } from "@/components/Mark";
 import { computeReceipts, entriesOf, type Receipt } from "@/lib/receipts";
 import type { AeEvent, Item, ThreadState } from "@/lib/timeline";
 import { backgroundFooter, badgeState, isWorking, needsLiveRow, plainActivity, rowLine } from "@/lib/worker-status";
 
-const ago = (ts: number) => {
+export const ago = (ts: number) => {
   const s = Math.max(0, Date.now() / 1000 - ts);
   if (s < 60) return "now";
   if (s < 3600) return `${Math.floor(s / 60)}m`;
@@ -28,13 +29,13 @@ const ago = (ts: number) => {
 /** A one-line preview of markdown: no markers, one space between words. */
 export const plain = (md: string) => md.replace(/```[\s\S]*?```/g, " ").replace(/[*_`#>|]+/g, "").replace(/^\s*[-+]\s+/gm, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
 
-function threadState(t: ThreadInfo): string {
+export function threadState(t: ThreadInfo): string {
   if (t.kind === "main") return "";
   return badgeState(t) ?? "none";
 }
 
 /** The state word on a badge: "background" reads "waiting" (it waits on background work). */
-const stateWord = (st: string) => (st === "background" ? "waiting" : st);
+export const stateWord = (st: string) => (st === "background" ? "waiting" : st);
 
 function Rail({ threads, current, connected }: { threads: ThreadInfo[] | null; current: string | null; connected: boolean }) {
   return (
@@ -102,7 +103,7 @@ export interface ReceiptActions {
 }
 
 /** The small line under the owner's message: "Sent", "No reply yet · Resend · Ask Aetheris", … */
-function ReceiptLine({ r, clientId, text, act }: { r: Receipt; clientId?: string; text: string; act: ReceiptActions }) {
+export function ReceiptLine({ r, clientId, text, act }: { r: Receipt; clientId?: string; text: string; act: ReceiptActions }) {
   return (
     <p className="receipt" data-state={r.state} role="status">
       <span>{r.text}</span>
@@ -320,6 +321,14 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
   );
 }
 
+/** The desktop workspace from this width up; below it, the phone/tablet layout. */
+const DESKTOP = "(min-width: 1100px)";
+const subscribeDesk = (f: () => void) => {
+  const m = matchMedia(DESKTOP);
+  m.addEventListener("change", f);
+  return () => m.removeEventListener("change", f);
+};
+
 export function ChatApp() {
   const app = useAetheris();
   const pathname = usePathname();
@@ -354,6 +363,9 @@ export function ChatApp() {
       router.replace("/chat");
     }
   }, [current, app.threads, router]);
+
+  const desk = useSyncExternalStore(subscribeDesk, () => matchMedia(DESKTOP).matches, () => false);
+  if (desk) return <DesktopApp app={app} current={current ?? "main"} />;
 
   const info = app.threads?.find((t) => t.id === shown) ?? (shown === "main" ? ({ id: "main", kind: "main", title: "Aetheris", worker: null, paused: false, pending_questions: 0, last: null } as ThreadInfo) : null);
 

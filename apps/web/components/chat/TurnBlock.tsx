@@ -9,9 +9,9 @@ import { stallText } from "@/lib/receipts";
 import { bashCommand, fmtSeconds, gerundAt, liveCounts, nestSteps, toolLine, turnSummary, type Message, type Step, type ToolStep, type Turn } from "@/lib/timeline";
 
 /** Claude Code's spinner glyphs. */
-const FRAMES = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+export const FRAMES = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
 
-function useTicker(active: boolean, ms: number) {
+export function useTicker(active: boolean, ms: number) {
   const [n, setN] = useState(0);
   useEffect(() => {
     if (!active) return;
