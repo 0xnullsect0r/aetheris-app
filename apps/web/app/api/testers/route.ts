@@ -1,8 +1,8 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
-import { readFileSync } from "node:fs";
 import { NextResponse } from "next/server";
 import { allowAttempt, clientIp, clientKey } from "@/lib/ratelimit";
+import { testersToken } from "@/lib/testers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,16 +11,7 @@ const MAX_BODY = 8 * 1024;
 const json = (body: unknown, status: number) => NextResponse.json(body, { status, headers: { "cache-control": "no-store" } });
 const upstream = () => `${(process.env.ARI_API_INTERNAL?.trim() || "http://api:8082").replace(/\/+$/, "")}/internal/projects/aetheris/testers`;
 
-function token(): string {
-  const v = process.env.SITE_API_TOKEN?.trim();
-  if (v) return v;
-  const f = process.env.SITE_API_TOKEN_FILE?.trim();
-  try {
-    return f ? readFileSync(f, "utf8").trim() : "";
-  } catch {
-    return "";
-  }
-}
+const token = testersToken;
 
 /**
  * POST /api/testers (the project site only): the closed-test sign-up on /test, forwarded unchanged
