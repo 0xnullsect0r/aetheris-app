@@ -536,6 +536,8 @@ private fun ThreadScreen(id: String, onQuestion: (String) -> Unit, onDictated: (
     LaunchedEffect(ambient == null) { while (ambient == null) { delay(1000); now = System.currentTimeMillis() } }
     val status = WearModel.status(th.items, now / 1000.0, info?.worker?.takeIf { info.chipState == "running" })
     val step = WearModel.runningStep(th.items, info?.worker?.takeIf { info.chipState == "running" })
+    val stalled = WearModel.stalled(th.items, now / 1000.0)
+    val receipts = remember(th.items, info, now / 5000) { WearModel.receipts(th.items, isMain, info?.worker?.state, now / 1000.0) }
     val waiting = WearModel.backgroundNote(info?.worker?.takeIf { info.chipState == "background" }, now / 1000.0)
     val note = freshnessNote(th.savedAt, th.error == null)
     val state = rememberScalingLazyListState()
@@ -605,7 +607,18 @@ private fun ThreadScreen(id: String, onQuestion: (String) -> Unit, onDictated: (
                 }
                 items(rows, key = { it.key }) { r ->
                     when (r) {
-                        is WearModel.Msg -> MessageRow(r.b, now / 1000.0, onLong = { onMessage(r.b.key) }) { a -> viewing.value = a; onImage() }
+                        is WearModel.Msg -> Column {
+                            MessageRow(r.b, now / 1000.0, onLong = { onMessage(r.b.key) }) { a -> viewing.value = a; onImage() }
+                            receipts.of(r.b.key)?.let { rc ->
+                                val m = th.items.firstOrNull { it.key == r.b.key } as? dev.nullsect0r.aetheris.core.MessageItem
+                                ReceiptChip(rc, onAction = {
+                                    when {
+                                        rc.retry && m?.clientId != null -> WearRepo.retry(id, m.clientId!!, to)
+                                        rc.resend && m != null -> send(m.text)
+                                    }
+                                })
+                            }
+                        }
                         is WearModel.Turn -> TurnLine(r.line) { onTurn(r.key) }
                     }
                 }
@@ -614,7 +627,7 @@ private fun ThreadScreen(id: String, onQuestion: (String) -> Unit, onDictated: (
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
                     ) {
-                        Text(status, color = C.bright, fontSize = 15.sp, textAlign = TextAlign.Center)
+                        Text(status, color = if (stalled) C.label else C.bright, fontSize = if (stalled) 13.sp else 15.sp, textAlign = TextAlign.Center)
                         if (step != null) Text(step, color = C.paper, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                     }
                 }
@@ -667,6 +680,20 @@ private suspend fun androidx.wear.compose.foundation.lazy.ScalingLazyListState.s
     if (info.size > viewport * 0.8f) {
         val delta = -(info.size / 2f - viewport * 0.32f)
         if (animate) animateScrollBy(delta) else scrollBy(delta)
+    }
+}
+
+/** Under the owner's last message: a quiet "Sent" / "Seen", or "No reply yet" with a Resend chip. */
+@Composable
+private fun ReceiptChip(r: dev.nullsect0r.aetheris.core.Receipts.Receipt, onAction: () -> Unit) {
+    Column(horizontalAlignment = Alignment.End, modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 2.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+        Text(r.text, color = C.label, fontSize = 11.sp)
+        val action = when { r.retry -> "Retry"; r.resend -> "Resend"; else -> null }
+        if (action != null) OutlinedButton(
+            onClick = onAction,
+            modifier = Modifier.heightIn(min = 40.dp).padding(top = 2.dp).semantics { contentDescription = "$action: ${r.text}" },
+            label = { Text(action, color = C.paper, fontSize = 13.sp) },
+        )
     }
 }
 

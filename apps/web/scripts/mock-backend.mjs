@@ -7,6 +7,9 @@
 // Worker states: lapboard waits on background jobs (state "background"), infra is "running" with no
 // open turn in the replay (its turn began before the replay window), and a worker whose turn just
 // ended stays "background" for 3 minutes of recent activity before it reads "idle".
+// Receipts demo (docs/protocol.md, "Client behaviour: receipts"): a message containing "#silent" is
+// echoed but never answered (no turn), "#stall" starts a turn with one tool call and result and then
+// goes quiet forever, "#noreply" runs a turn that ends without a reply.
 //
 //   MOCK_PORT=8787 AETHERIS_APP_TOKEN=dev-token node scripts/mock-backend.mjs
 import { readFileSync } from "node:fs";
@@ -135,6 +138,26 @@ async function scriptedTurn(thread, text, actor = "aetheris") {
   emit(thread, "threads_changed", {}, undefined, false);
 }
 
+/** A turn that never replies: one tool call and its result, then nothing (stall) or a bare turn_end. */
+async function quietTurn(thread, actor, end) {
+  const turn = rid("t");
+  const w = threads[thread]?.worker;
+  const mine = actor === "aetheris" ? null : w;
+  emit(thread, "turn_start", { actor: mine ? mine.id : "aetheris", label: mine ? `${mine.kind} ${mine.id}` : "" }, turn);
+  if (mine) setWorker(thread, { state: "running", activity: "Turn started", last_activity: now() });
+  emit(thread, "threads_changed", {}, undefined, false);
+  await sleep(600);
+  const id = rid("toolu_");
+  emit(thread, "tool_call", { call_id: id, name: "workers", kind: "tool", input: { action: "list" }, summary: "workers list", parent: null }, turn);
+  await sleep(500);
+  emit(thread, "tool_result", { call_id: id, output: "w1a2b [builder] lapboard — idle", is_error: false, truncated: false }, turn);
+  if (!end) return;
+  await sleep(400);
+  emit(thread, "turn_end", { seconds: 1.5, thinking_seconds: 0, tool_calls: 1, bash_calls: 0, status: "done" }, turn);
+  if (mine) setWorker(thread, { state: "idle", activity: "", last_activity: now() - RECENT - 1 });
+  emit(thread, "threads_changed", {}, undefined, false);
+}
+
 // Some history so a fresh client has something to show.
 (async () => {
   emit("main", "message", { role: "user", text: "What's running right now?", source: "discord" });
@@ -202,6 +225,9 @@ http
       if (!t) return json(res, 404, { error: "unknown thread" });
       const e = emit(seg[1], "message", { role: "user", text: b.text || "", source: "app", client_id: b.client_id, ...(atts.length ? { attachments: atts } : {}) });
       json(res, 202, { ok: true, event_id: e.id });
+      const actor = t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris";
+      if (/#silent/.test(b.text || "")) return;
+      if (/#stall|#noreply/.test(b.text || "")) return void quietTurn(seg[1], actor, /#noreply/.test(b.text));
       void scriptedTurn(seg[1], (b.text || "") + (atts.length ? " image" : ""), t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris");
       return;
     }

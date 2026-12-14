@@ -13,8 +13,9 @@ import { clock, LiveWorkingRow, TurnBlock } from "@/components/chat/TurnBlock";
 import { useAetheris, type ThreadInfo } from "@/components/chat/useAetheris";
 import { ArchiveIcon, BackIcon, GearIcon, InterruptIcon, PauseIcon, PlayIcon, SpeakerIcon, StopIcon } from "@/components/icons";
 import { Mark } from "@/components/Mark";
+import { computeReceipts, entriesOf, type Receipt } from "@/lib/receipts";
 import type { AeEvent, Item, ThreadState } from "@/lib/timeline";
-import { backgroundFooter, badgeState, needsLiveRow, plainActivity, rowLine } from "@/lib/worker-status";
+import { backgroundFooter, badgeState, isWorking, needsLiveRow, plainActivity, rowLine } from "@/lib/worker-status";
 
 const ago = (ts: number) => {
   const s = Math.max(0, Date.now() / 1000 - ts);
@@ -93,7 +94,26 @@ function Rail({ threads, current, connected }: { threads: ThreadInfo[] | null; c
   );
 }
 
-function ItemView({ item, showThinking, who, onAnswer }: { item: Item; showThinking: boolean; who: string; onAnswer: (q: string, a: string) => Promise<{ ok: boolean; data: Record<string, unknown> }> }) {
+export interface ReceiptActions {
+  retry: (clientId: string) => void;
+  resend: (key: string) => void;
+  /** Project threads only. */
+  ask?: (text: string) => void;
+}
+
+/** The small line under the owner's message: "Sent", "No reply yet · Resend · Ask Aetheris", … */
+function ReceiptLine({ r, clientId, text, act }: { r: Receipt; clientId?: string; text: string; act: ReceiptActions }) {
+  return (
+    <p className="receipt" data-state={r.state} role="status">
+      <span>{r.text}</span>
+      {r.retry && clientId ? <><span aria-hidden>·</span><button type="button" className="receipt__act" onClick={() => act.retry(clientId)}>Retry</button></> : null}
+      {r.resend ? <><span aria-hidden>·</span><button type="button" className="receipt__act" onClick={() => act.resend(r.key)}>Resend</button></> : null}
+      {r.ask && act.ask ? <><span aria-hidden>·</span><button type="button" className="receipt__act" onClick={() => act.ask?.(text)}>Ask Aetheris</button></> : null}
+    </p>
+  );
+}
+
+function ItemView({ item, showThinking, who, onAnswer, receipt, act }: { item: Item; showThinking: boolean; who: string; onAnswer: (q: string, a: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; receipt?: Receipt; act: ReceiptActions }) {
   switch (item.type) {
     case "turn":
       return <TurnBlock turn={item.turn} messages={item.messages} showThinking={showThinking} who={item.turn.actor && item.turn.actor !== "aetheris" ? who : "Aetheris"} />;
@@ -109,10 +129,11 @@ function ItemView({ item, showThinking, who, onAnswer }: { item: Item; showThink
             <div className="msg__label">
               {m.source && m.source !== "app" && m.source !== "aetheris" ? <span className="msg__src">via {m.source}</span> : null}
               <span className="msg__who">{m.source === "aetheris" ? "Aetheris → worker" : "You"}</span>
-              <span className="msg__time">{m.failed ? "not sent" : m.pending ? "sending" : clock(m.ts)}</span>
+              <span className="msg__time">{clock(m.ts)}</span>
             </div>
             {m.text ? <div className="msg__body">{m.text}</div> : null}
             <ImageStrip images={m.attachments ?? []} />
+            {receipt ? <ReceiptLine r={receipt} clientId={m.clientId} text={m.text} act={act} /> : null}
           </div>
         );
       }
@@ -206,6 +227,29 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
   };
 
   const items = state?.items ?? [];
+  // Receipts come from timestamps on every render; the timer only wakes the page when a state is
+  // due to change, and coming back to the tab recomputes at once.
+  const [, setWake] = useState(0);
+  const workerBusy = isWorking(info?.worker?.state);
+  const rc = computeReceipts(entriesOf(items), { project, workerBusy, now: Date.now() / 1000 });
+  const byKey = new Map(rc.receipts.map((r) => [r.key, r]));
+  useEffect(() => {
+    const wake = () => setWake((n) => n + 1);
+    document.addEventListener("visibilitychange", wake);
+    const t = rc.nextAt != null ? setTimeout(wake, Math.max(0, rc.nextAt * 1000 - Date.now()) + 250) : null;
+    return () => {
+      document.removeEventListener("visibilitychange", wake);
+      if (t) clearTimeout(t);
+    };
+  }, [rc.nextAt]);
+  const act: ReceiptActions = {
+    retry: (cid) => void app.retry(id, cid),
+    resend: (key) => {
+      atBottom.current = true;
+      void app.resend(id, key);
+    },
+    ask: project ? (text) => void app.askAetheris(info?.title ?? "the project", text) : undefined,
+  };
   return (
     <section className="main" aria-label={info ? (info.kind === "main" ? "Aetheris" : info.title) : "Thread"}>
       <header className="bar">
@@ -257,7 +301,7 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
             </div>
           ) : null}
           {items.map((it) => (
-            <ItemView key={it.key} item={it} showThinking={!!settings?.showThinking} who={who} onAnswer={app.answer} />
+            <ItemView key={it.key} item={it} showThinking={!!settings?.showThinking} who={who} onAnswer={app.answer} receipt={byKey.get(it.key)} act={act} />
           ))}
           {liveRow ? <LiveWorkingRow activity={plainActivity(info?.worker?.activity)} label={who} /> : null}
           {footer ? <p className="bg-footer" role="status"><span className="bg-footer__dot" aria-hidden />{footer}</p> : null}

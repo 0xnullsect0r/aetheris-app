@@ -68,7 +68,10 @@ API in-process (it implements `net/Backend`, like `Api`) with scripted data port
 `apps/web/scripts/mock-backend.mjs`: the main thread and three projects (idle, exited,
 paused) with history and a pending question; every message gets a scripted turn
 (`demo/DemoScript.kt`: streamed thinking, three tool calls including a Bash with output, the
-streamed reply); controls post notices; answering works; settings stay on the phone. It opens no
+streamed reply), except that a message containing `#silent` is never answered, `#stall` starts
+a turn that goes quiet after one tool call, and `#noreply` ends a turn without a reply (to show the
+receipts and the "No reply yet" nudge, docs/protocol.md); controls post notices; answering works;
+settings stay on the phone. It opens no
 socket (checked in airplane mode) and schedules no background check. A bar on every screen says
 "Demo — not connected to an instance" with **Exit demo**, which returns to setup and forgets the
 demo's state. For Google Play review, the demo is the app-access path (`store/listing.md`).

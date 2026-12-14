@@ -156,6 +156,24 @@ class DemoBackendTest {
         assertTrue(kinds.containsAll(listOf("turn_start", "thinking_delta", "tool_call", "tool_result", "text_delta", "turn_end")))
     }
 
+    /** Receipts demo: "#silent" is echoed only; "#stall" stops after one tool call; "#noreply" ends bare. */
+    @Test fun silentStallAndNoReply() = runBlocking {
+        val seen = java.util.Collections.synchronizedList(ArrayList<Event>())
+        val job = launchStream(seen)
+        kotlinx.coroutines.delay(100)
+        DemoBackend.send("main", "Status? #silent", "c-s", null)
+        DemoBackend.send("project:lapboard", "Hello? #stall", "c-t", null)
+        DemoBackend.send("project:aetheris-app", "Done? #noreply", "c-n", null)
+        withTimeout(10_000) { while (seen.none { it.kind == "turn_end" && it.thread == "project:aetheris-app" }) kotlinx.coroutines.delay(50) }
+        kotlinx.coroutines.delay(1500)
+        job.cancel()
+        fun kinds(t: String) = seen.filter { it.thread == t && it.id != null && !it.kind.startsWith("question") }.map { it.kind }
+        assertEquals(listOf("message"), kinds("main"))
+        assertEquals(listOf("message", "turn_start", "tool_call", "tool_result"), kinds("project:lapboard"))
+        assertEquals(listOf("message", "turn_start", "tool_call", "tool_result", "turn_end"), kinds("project:aetheris-app"))
+        assertTrue(seen.none { it.kind == "message" && it.str("role") == "assistant" })
+    }
+
     @OptIn(DelicateCoroutinesApi::class)
     private fun launchStream(into: MutableList<Event>) =
         GlobalScope.launch(Dispatchers.Default) {

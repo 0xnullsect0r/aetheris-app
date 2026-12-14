@@ -30,6 +30,8 @@ data class MessageItem(
     val failed: Boolean = false,
     /** Images under the text (data.attachments; for a pending send, the uploaded ones). */
     val attachments: List<Attachment> = emptyList(),
+    /** Set on deliveries outside a reply (notify, digests); such a message is not a reply. */
+    val urgency: String? = null,
 ) : Item {
     val mine get() = role == "user"
 }
@@ -71,7 +73,11 @@ data class TurnItem(
     val end: TurnEnd?,
     /** A later turn of the same actor started without this one's turn_end: it is over. */
     val superseded: Boolean = false,
+    /** The newest persisted event of this turn (live deltas: [LiveTurn.lastTs]); see [Receipts]. */
+    val lastTs: Double = ts,
 ) : Item {
+    /** A tool call without its result yet (a long build): the turn is waiting, not stalled. */
+    val openTool: Boolean get() = allCalls(toolSteps).any { it.result == null }
     val running get() = end == null && !superseded
     val toolSteps: List<ToolStep> get() = steps.filterIsInstance<ToolStep>()
     val thinkingSteps: List<ThinkingStep> get() = steps.filterIsInstance<ThinkingStep>()
@@ -152,7 +158,7 @@ object TurnSummary {
 /* ------------------------------------------------------------------ the reducer */
 
 /** Streaming text of a running turn: block index → text so far. */
-data class LiveTurn(val thinking: Map<Int, String> = emptyMap(), val text: Map<Int, String> = emptyMap()) {
+data class LiveTurn(val thinking: Map<Int, String> = emptyMap(), val text: Map<Int, String> = emptyMap(), val lastTs: Double = 0.0) {
     val thinkingText get() = thinking.toSortedMap().values.joinToString("\n\n")
     val replyText get() = text.toSortedMap().values.joinToString("\n\n")
     val empty get() = thinking.isEmpty() && text.isEmpty()
@@ -264,8 +270,8 @@ class ThreadStore(val threadId: String) {
         val piece = e.str("text") ?: ""
         val cur = live[t] ?: LiveTurn()
         live[t] = when (e.kind) {
-            "thinking_delta" -> cur.copy(thinking = cur.thinking + (block to (cur.thinking[block].orEmpty() + piece)))
-            "text_delta" -> cur.copy(text = cur.text + (block to (cur.text[block].orEmpty() + piece)))
+            "thinking_delta" -> cur.copy(thinking = cur.thinking + (block to (cur.thinking[block].orEmpty() + piece)), lastTs = maxOf(cur.lastTs, e.ts))
+            "text_delta" -> cur.copy(text = cur.text + (block to (cur.text[block].orEmpty() + piece)), lastTs = maxOf(cur.lastTs, e.ts))
             else -> return Change.NONE
         }
         // A delta for a turn whose turn_start we don't hold: show a running row for it.
@@ -297,6 +303,7 @@ object Timeline {
         val results = HashMap<String, ToolResult>()
         var end: TurnEnd? = null
         var superseded = false
+        var lastTs = ts
 
         fun build(): TurnItem {
             val made = HashMap<String, ToolStep>()
@@ -320,7 +327,7 @@ object Timeline {
                     else -> null
                 }
             }
-            return TurnItem("t$turn", turn, actor, label, ts, steps, end, superseded)
+            return TurnItem("t$turn", turn, actor, label, ts, steps, end, superseded, lastTs)
         }
     }
 
@@ -335,10 +342,11 @@ object Timeline {
         }
 
         for (e in events) {
+            e.turn?.let { t -> turns[t]?.let { if (e.ts > it.lastTs) it.lastTs = e.ts } }
             when (e.kind) {
                 "message" -> out += MessageItem(
                     "m${e.id}", e.id, e.ts, e.str("role") ?: "system", e.str("text") ?: "",
-                    e.str("source"), e.str("client_id"), e.turn, attachments = e.attachments(),
+                    e.str("source"), e.str("client_id"), e.turn, attachments = e.attachments(), urgency = e.str("urgency"),
                 )
                 "turn_start" -> {
                     val actor = e.str("actor")

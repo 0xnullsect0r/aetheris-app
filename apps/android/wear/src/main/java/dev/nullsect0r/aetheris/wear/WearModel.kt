@@ -20,6 +20,7 @@ import dev.nullsect0r.aetheris.core.MessageItem
 import dev.nullsect0r.aetheris.core.PairCode
 import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.TurnItem
+import dev.nullsect0r.aetheris.core.Receipts
 import dev.nullsect0r.aetheris.core.TurnSummary
 import dev.nullsect0r.aetheris.core.WorkerStatus
 import dev.nullsect0r.aetheris.net.ThreadInfo
@@ -121,9 +122,19 @@ object WearModel {
     fun status(items: List<Item>, nowS: Double, worker: WorkerInfo? = null): String? {
         val t = items.filterIsInstance<TurnItem>().lastOrNull { it.running }
             ?: return if (WorkerStatus.needsLiveRow(worker, items)) "${Gerunds.at(0)}…" else null
+        // No new events for 2 min: it stopped making progress (core/Receipts.kt).
+        Receipts.stallText(t.lastTs, t.openTool, nowS)?.let { return it }
         val elapsed = (nowS - t.ts).toLong().coerceAtLeast(0)
         return "${Gerunds.at(elapsed)}… ${TurnSummary.duration(elapsed.toDouble())}"
     }
+
+    /** The running turn has gone quiet ([status] then says so, calmly). */
+    fun stalled(items: List<Item>, nowS: Double): Boolean =
+        items.filterIsInstance<TurnItem>().lastOrNull { it.running }?.let { Receipts.stallText(it.lastTs, it.openTool, nowS) != null } ?: false
+
+    /** The watch's receipt chip under the owner's last message: "Sent", "No reply yet", "Not sent". */
+    fun receipts(items: List<Item>, isMain: Boolean, workerState: String?, nowS: Double): Receipts.Result =
+        Receipts.of(items, emptyMap(), !isMain, workerState, nowS)
 
     /** What the running turn is doing now: its newest tool call's summary ("pnpm test"), else the worker's own step. */
     fun runningStep(items: List<Item>, worker: WorkerInfo? = null): String? {

@@ -53,6 +53,7 @@ import dev.nullsect0r.aetheris.core.PrettyJson
 import dev.nullsect0r.aetheris.core.ThinkingStep
 import dev.nullsect0r.aetheris.core.ToolStep
 import dev.nullsect0r.aetheris.core.TurnItem
+import dev.nullsect0r.aetheris.core.Receipts
 import dev.nullsect0r.aetheris.core.TurnSummary
 import dev.nullsect0r.aetheris.ui.theme.Ae
 import dev.nullsect0r.aetheris.ui.theme.AeIcons
@@ -84,6 +85,8 @@ private fun RunningTurn(turn: TurnItem, live: LiveTurn?, showThinking: Boolean) 
     val startMs = (turn.ts * 1000).toLong().takeIf { it in 1..now } ?: seenAt
     val elapsed = ((now - startMs) / 1000).coerceAtLeast(0)
     val word = Gerunds.at(elapsed)
+    // No new events for 2 min: stop claiming progress (core/Receipts.kt).
+    val stalled = Receipts.stallText(maxOf(turn.lastTs, live?.lastTs ?: 0.0), turn.openTool, now / 1000.0)
     val thinking = remember(turn.steps, live) {
         (turn.thinkingSteps.map { it.text } + listOfNotNull(live?.thinkingText?.takeIf { it.isNotBlank() })).joinToString("\n\n")
     }
@@ -94,16 +97,20 @@ private fun RunningTurn(turn: TurnItem, live: LiveTurn?, showThinking: Boolean) 
             Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .clickable(enabled = hasThinking, role = Role.Button, onClickLabel = if (open) "Hide thinking" else "Show thinking") { open = !open }
                 .semantics(mergeDescendants = true) {
-                    contentDescription = "Working, ${TurnSummary.duration(elapsed.toDouble())}" + (turn.label?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: "")
+                    contentDescription = (stalled ?: "Working") + ", ${TurnSummary.duration(elapsed.toDouble())}" + (turn.label?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: "")
                     if (hasThinking) stateDescription = if (open) "Thinking shown" else "Thinking hidden"
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TurnSpinner(size = 16.dp)
+            if (stalled != null) Text("·", style = AeType.mono, color = Ae.c.label, modifier = Modifier.width(16.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            else TurnSpinner(size = 16.dp)
             Spacer(Modifier.width(12.dp))
-            Text("$word…", style = AeType.name.copy(fontSize = AeType.mono.fontSize * 1.1f), color = Ae.c.accentBright)
-            Spacer(Modifier.width(10.dp))
-            Text(TurnSummary.duration(elapsed.toDouble()), style = AeType.monoSmall, color = Ae.c.label)
+            if (stalled != null) Text(stalled, style = AeType.monoSmall, color = Ae.c.label)
+            else Text("$word…", style = AeType.name.copy(fontSize = AeType.mono.fontSize * 1.1f), color = Ae.c.accentBright)
+            if (stalled == null) {
+                Spacer(Modifier.width(10.dp))
+                Text(TurnSummary.duration(elapsed.toDouble()), style = AeType.monoSmall, color = Ae.c.label)
+            }
             if (!turn.label.isNullOrBlank()) {
                 Text(" · ${turn.label}", style = AeType.monoSmall, color = Ae.c.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             } else Spacer(Modifier.weight(1f))

@@ -294,6 +294,10 @@ object Repo {
         }
     }
 
+    /** "No reply yet · Resend": the same text (and images) again, as a new message. */
+    fun resend(id: String, m: dev.nullsect0r.aetheris.core.MessageItem) =
+        send(id, m.text, prefs.composeTarget(id).takeIf { id != "main" }, m.attachments)
+
     /** POST attachments for a prepared image; keeps its bytes so it shows without a download. */
     suspend fun upload(p: Images.Prepared): Attachment = withContext(Dispatchers.IO) {
         try {

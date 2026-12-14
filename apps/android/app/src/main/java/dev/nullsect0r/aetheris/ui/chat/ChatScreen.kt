@@ -112,6 +112,7 @@ import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.SystemItem
 import dev.nullsect0r.aetheris.core.TurnItem
 import dev.nullsect0r.aetheris.core.WorkerStatus
+import dev.nullsect0r.aetheris.core.Receipts
 import dev.nullsect0r.aetheris.data.Repo
 import dev.nullsect0r.aetheris.data.ThreadUi
 import dev.nullsect0r.aetheris.net.ApiError
@@ -179,6 +180,21 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
     val snack = remember { SnackbarHostState() }
     val list = rememberLazyListState()
     val all = remember(ui, info) { rows(ui, info) }
+    // Receipts under the owner's messages (core/Receipts.kt): recomputed from timestamps on every
+    // change; [wake] only nudges a recompute when a state is due, or when the app comes back.
+    var wake by remember { mutableIntStateOf(0) }
+    val receipts = remember(ui, info, wake) { Receipts.of(ui.items, ui.live, !isMain, info?.worker?.state, System.currentTimeMillis() / 1000.0) }
+    LaunchedEffect(receipts.nextAt) {
+        val at = receipts.nextAt ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(((at * 1000).toLong() - System.currentTimeMillis()).coerceAtLeast(0) + 250)
+        wake++
+    }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) wake++ }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
     val reversed = remember(all) { all.asReversed() }
     val playing by VoicePlayer.playing.collectAsState()
     val reading by ReadAloud.speaking.collectAsState()
@@ -284,7 +300,7 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
                                 is Row_.Streaming -> StreamingReply(r.text)
                                 is Row_.LiveWork -> LiveWorkingRow(r.activity, r.label)
                                 is Row_.Background -> BackgroundFooter(r.text)
-                                is Row_.Of -> ItemView(r.item, ui, isMain, settings.showThinking, threadId, highlight)
+                                is Row_.Of -> ItemView(r.item, ui, isMain, settings.showThinking, threadId, highlight, receipts.of(r.item.key), title)
                             }
                         }
                         item("top") {
@@ -401,12 +417,12 @@ private fun MenuItem(text: String, icon: androidx.compose.ui.graphics.vector.Ima
 }
 
 @Composable
-private fun ItemView(item: Item, ui: ThreadUi, isMain: Boolean, showThinking: Boolean, threadId: String, highlight: String?) {
+private fun ItemView(item: Item, ui: ThreadUi, isMain: Boolean, showThinking: Boolean, threadId: String, highlight: String?, receipt: Receipts.Receipt?, title: String) {
     when (item) {
         is MessageItem -> when {
             // What Aetheris writes to a worker (a brief, a follow-up) is user/aetheris: not the owner.
             item.role == "user" && item.source == "aetheris" -> AetherisToWorker(item, threadId, highlight)
-            item.role == "user" -> OwnerBubble(item, threadId, highlight)
+            item.role == "user" -> OwnerBubble(item, threadId, highlight, receipt, title)
             item.role == "assistant" -> AssistantMessage(item, isMain, threadId, highlight)
             item.source == "events" -> EventsInput(item)
             else -> SystemLine(item.text, "info")
@@ -418,7 +434,7 @@ private fun ItemView(item: Item, ui: ThreadUi, isMain: Boolean, showThinking: Bo
 }
 
 @Composable
-private fun OwnerBubble(m: MessageItem, threadId: String, highlight: String?) {
+private fun OwnerBubble(m: MessageItem, threadId: String, highlight: String?, receipt: Receipts.Receipt?, title: String) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(max = maxWidth * 0.86f)) {
             if (m.attachments.isNotEmpty()) {
@@ -447,6 +463,7 @@ private fun OwnerBubble(m: MessageItem, threadId: String, highlight: String?) {
                 else -> listOfNotNull(
                     when (m.source) { "discord" -> "via Discord"; "voice" -> "by voice"; else -> null },
                     Format.clock(m.ts),
+                    receipt?.text,
                 ).joinToString(" · ")
             }
             if (m.failed) {
@@ -456,7 +473,12 @@ private fun OwnerBubble(m: MessageItem, threadId: String, highlight: String?) {
                     TextAction("Discard", { Repo.discard(threadId, m.clientId ?: return@TextAction) }, color = Ae.c.paper)
                 }
             } else if (!meta.isNullOrEmpty()) {
-                Text(meta, style = AeType.monoSmall, color = Ae.c.label, modifier = Modifier.padding(top = 4.dp))
+                Text(meta, style = AeType.monoSmall, color = Ae.c.label, modifier = Modifier.padding(top = 4.dp).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+            }
+            // No reply: calm actions in the secondary colour, no banner.
+            if (receipt != null && (receipt.resend || receipt.ask)) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (receipt.resend) TextAction("Resend", { Repo.resend(threadId, m) }, color = Ae.c.paper)
+                if (receipt.ask) TextAction("Ask Aetheris", { Repo.send("main", Receipts.askText(title, m.text), null) }, color = Ae.c.paper)
             }
         }
     }

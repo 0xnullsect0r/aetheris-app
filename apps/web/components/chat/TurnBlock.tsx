@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ImageStrip } from "@/components/chat/Images";
 import { Markdown } from "@/components/chat/Markdown";
+import { stallText } from "@/lib/receipts";
 import { bashCommand, fmtSeconds, gerundAt, liveCounts, nestSteps, toolLine, turnSummary, type Message, type Step, type ToolStep, type Turn } from "@/lib/timeline";
 
 /** Claude Code's spinner glyphs. */
@@ -82,7 +83,9 @@ function StepRow({ step, nested }: { step: Step; nested: Step[] }) {
  */
 export function TurnBlock({ turn, messages, showThinking, who }: { turn: Turn; messages: Message[]; showThinking: boolean; who: string }) {
   const running = !turn.end;
-  const tick = useTicker(running, 120);
+  // A turn with no new events for 2 min stops claiming progress (lib/receipts.ts).
+  const stalled = running ? stallText({ lastTs: turn.lastTs, openTool: turn.steps.some((s) => s.type === "tool" && !s.result) }, Date.now() / 1000) : null;
+  const tick = useTicker(running, stalled ? 5000 : 120);
   const [open, setOpen] = useState(false);
   const [thinkOpen, setThinkOpen] = useState(showThinking);
   const liveRef = useRef<HTMLDivElement>(null);
@@ -101,8 +104,8 @@ export function TurnBlock({ turn, messages, showThinking, who }: { turn: Turn; m
         {running ? (
           <>
             <button type="button" className="activity__row" aria-expanded={thinkOpen} onClick={() => setThinkOpen(!thinkOpen)} aria-label="Show thinking">
-              <span className="spin" aria-hidden>{FRAMES[tick % FRAMES.length]}</span>
-              <span className="working">{gerundAt(elapsed)}…</span>
+              <span className="spin" aria-hidden>{stalled ? "·" : FRAMES[tick % FRAMES.length]}</span>
+              <span className="working" data-stalled={stalled ? "" : undefined}>{stalled ?? `${gerundAt(elapsed)}…`}</span>
               <span className="working__time">
                 ({fmtSeconds(elapsed)}
                 {counts.toolCalls + counts.bashCalls ? ` · ${counts.toolCalls + counts.bashCalls} ${counts.toolCalls + counts.bashCalls === 1 ? "step" : "steps"}` : ""}

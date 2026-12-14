@@ -75,6 +75,8 @@ export interface Turn {
   actor: string;
   label: string;
   started: number;
+  /** The newest event of this turn (any kind, deltas too): a quiet open turn has stalled (lib/receipts.ts). */
+  lastTs: number;
   steps: Step[];
   /** Thinking streaming right now (thinking_delta), cleared when the block is persisted. */
   liveThinking: string;
@@ -141,7 +143,7 @@ const str = (v: unknown, d = "") => (typeof v === "string" ? v : d);
 const num = (v: unknown, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 
 function newTurn(id: string, ts: number, actor = "", label = ""): Turn {
-  return { id, actor, label, started: ts, steps: [], liveThinking: "", liveText: "", end: null };
+  return { id, actor, label, started: ts, lastTs: ts, steps: [], liveThinking: "", liveText: "", end: null };
 }
 
 /** Finds (or makes, at the end) the turn item for `id`. */
@@ -181,6 +183,13 @@ function itemTs(i: Item): number {
  * the UI wraps this in a reducer that copies the top-level object).
  */
 export function apply(s: ThreadState, e: AeEvent): ThreadState {
+  const out = applyOne(s, e);
+  const t = e.turn ? out.turns[e.turn] : undefined;
+  if (t && e.ts > t.lastTs) t.lastTs = e.ts;
+  return out;
+}
+
+function applyOne(s: ThreadState, e: AeEvent): ThreadState {
   if (e.id != null) {
     if (s.seen.has(e.id)) return s;
     s.seen.add(e.id);

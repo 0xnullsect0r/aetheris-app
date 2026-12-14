@@ -76,6 +76,10 @@ You need a computer with `adb` (Android platform tools) on the same Wi-Fi as the
   as you get there. **↓ Latest** jumps back. **Touch and hold a message** for **Read aloud** (the
   watch's text-to-speech) or **Reply to this** (your reply quotes its first line). Tap a "Worked
   2 min · 5 steps" line for the turn's steps, one line each.
+- **Did it arrive?** Under your last message a small "Sent" (then "Seen" when a turn starts); after
+  45 s without an answer (90 s in a project), or when the turn goes quiet for 2 min, "No reply yet"
+  with a **Resend** chip; a message that could not be sent says "Not sent" with **Retry**. The
+  running line reads "Stalled · no activity for 2 min" instead of the spinner once a turn goes quiet.
 - **Always-on**: with the watch's always-on screen enabled, a conversation stays up when the watch
   dims: its newest message and "Working · 3 min" or "Question waiting", in grey on black, updated
   once a minute. Raise or tap to get the full screen back where you were.

@@ -157,6 +157,33 @@ option number picks that option). A project without a worker sends the message t
 `to` is ignored. The turn runs in the background: an unknown thread is `404`, a missing/empty `text` or
 a bad `to`/`client_id` is `422`.
 
+### Client behaviour: receipts
+
+Clients tell the owner what happened to what they sent, from the event stream alone (no extra API;
+web `lib/receipts.ts`, Android `core/Receipts.kt`, same rules and tests). Under the owner's newest
+message in a thread (older ones only when they failed to send), in the secondary text colour, no
+banners or sounds:
+
+| state | when | shown |
+|---|---|---|
+| sending | POSTed, no echo yet | "Sending…" |
+| sent | the `message` echo with this `client_id` arrived | "Sent" |
+| seen | a `turn_start` in the thread after the echo (in a project thread a worker turn counts too); a turn that answers a `system` input (a background turn) does not | "Seen" |
+| replied | an `assistant` message without `urgency` (or a `question`) after the echo, not belonging to a turn that began before it | nothing |
+| failed | the POST failed (offline, 5xx) | "Not sent · Retry": the same text again with the **same** `client_id`, so the backend can dedupe |
+| no reply | sent, and neither a turn nor a reply within 45 s (`main`) or 90 s (project threads; not while the worker is `running`/`background`) | "No reply yet · Resend" (the same text as a new message) and, in project threads, "Ask Aetheris" (sends `No reply from <project> to: <first 80 chars>` to `main`) |
+| stalled | seen, but the turn has had no event (thinking, tool call or result, delta, message) for 120 s (600 s while a tool call is still open, a long build) | "No reply yet · Resend" (and "Ask Aetheris" in project threads); the running turn's spinner becomes a static "Stalled · no activity for 2 min" |
+| finished | the turn ended (`turn_end`) with no reply | "Finished without a reply · Resend" |
+
+Everything is computed from event timestamps and the clock on each render, so it survives the app
+going to the background, thread switches and reloads; loaded history shows nothing under answered
+messages and "No reply yet" under an unanswered last message older than the limit. Any new event of
+that turn, or a reply, clears a warning at once. The watch shows only a small "Sent" / "No reply
+yet" line under the last own message, with a Resend (or Retry) chip. The mock backend and the
+Android demo produce these on purpose: a message containing `#silent` is echoed and never answered,
+`#stall` starts a turn with one tool call and result and then goes quiet, `#noreply` ends a turn
+without a reply.
+
 `POST threads/{id}/control` `{"action": "interrupt" | "stop" | "pause" | "resume" | "archive" | "unarchive"}` →
 `{"ok": true, "text": "…"}`. `interrupt` ends the worker's current turn (the session stays and
 resumes with the next message); `stop` stops the worker; `pause`/`resume` as Aetheris's project

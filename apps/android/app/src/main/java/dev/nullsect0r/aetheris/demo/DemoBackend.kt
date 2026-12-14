@@ -45,6 +45,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  * Worker states as on a real instance: lapboard waits on background jobs ("background"), infra is
  * "running" with no open turn in its history (the turn began before the replay window), and a worker
  * whose turn just ended stays "background" for [RECENT_S] of recent activity, then reads "idle".
+ *
+ * Receipts demo (docs/protocol.md, "Client behaviour: receipts"), as in the web mock: a message with
+ * "#silent" is echoed but never answered, "#stall" starts a turn with one tool call and its result
+ * and then goes quiet, "#noreply" runs a turn that ends without a reply.
  */
 object DemoBackend : Backend {
     private class T(
@@ -247,6 +251,32 @@ object DemoBackend : Backend {
         synchronized(lock) { running[thread] = turn to job }
     }
 
+    /** A turn that never replies: one tool call and its result, then nothing (stall) or a bare turn_end. */
+    private fun quiet(thread: String, actor: String, end: Boolean) {
+        val t = threads[thread] ?: return
+        val w = t.worker.takeIf { actor == "worker" }
+        val (turn, calls) = ids(1)
+        scope.launch {
+            emit(thread, "turn_start", buildJsonObject { put("actor", w?.id ?: "aetheris"); put("label", w?.let { "${it.kind} ${it.id}" } ?: "") }, turn)
+            if (w != null) { t.worker = w.copy(state = "running", activity = "Turn started", lastActivity = now()); t.paused = false }
+            emit(thread, "threads_changed", JsonObject(emptyMap()), null, persist = false)
+            delay(600)
+            emit(thread, "tool_call", buildJsonObject {
+                put("call_id", calls[0]); put("name", "workers"); put("kind", "tool"); put("summary", "workers list")
+                put("input", buildJsonObject { put("action", "list") })
+            }, turn)
+            delay(500)
+            emit(thread, "tool_result", buildJsonObject { put("call_id", calls[0]); put("output", "w1a2b [builder] lapboard — idle"); put("is_error", false); put("truncated", false) }, turn)
+            if (!end) return@launch
+            delay(400)
+            emit(thread, "turn_end", buildJsonObject {
+                put("seconds", 1.5); put("thinking_seconds", 0); put("tool_calls", 1); put("bash_calls", 0); put("status", "done")
+            }, turn)
+            if (w != null) t.worker = t.worker?.copy(state = "idle", activity = "", lastActivity = now() - RECENT_S - 1)
+            emit(thread, "threads_changed", JsonObject(emptyMap()), null, persist = false)
+        }
+    }
+
     // ------------------------------------------------------------------ Backend
 
     override fun threads(): List<ThreadInfo> = synchronized(lock) {
@@ -282,7 +312,12 @@ object DemoBackend : Backend {
         if (t.kind == "project" && to != "aetheris") {
             questions.values.firstOrNull { it.answer == null && "project:${it.project}" == thread }?.let { answerQuestion(it, text) }
         }
-        play(thread, text.ifBlank { "(images)" }, if (t.kind == "project" && to != "aetheris") "worker" else "aetheris", images)
+        val actor = if (t.kind == "project" && to != "aetheris") "worker" else "aetheris"
+        when {
+            "#silent" in text -> {}
+            "#stall" in text || "#noreply" in text -> quiet(thread, actor, end = "#noreply" in text)
+            else -> play(thread, text.ifBlank { "(images)" }, if (t.kind == "project" && to != "aetheris") "worker" else "aetheris", images)
+        }
         return OkText(true, null, e.id)
     }
 

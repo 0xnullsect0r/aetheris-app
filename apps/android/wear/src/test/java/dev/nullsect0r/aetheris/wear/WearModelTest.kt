@@ -51,6 +51,26 @@ class WearModelTest {
         assertNull(WearModel.status(done, 2000.0))
     }
 
+    /** The stalled turn stops claiming progress; the last own message gets its receipt chip. */
+    @Test fun stalledTurnAndReceipts() {
+        val items = Timeline.build(listOf(
+            ev(1, "message", """{"role":"user","text":"Status?","source":"app","client_id":"c"}""", ts = 1000.0),
+            ev(2, "turn_start", """{"actor":"aetheris"}""", "t", ts = 1001.0),
+            ev(3, "tool_call", """{"call_id":"x","name":"workers","kind":"tool"}""", "t", ts = 1002.0),
+            ev(4, "tool_result", """{"call_id":"x","output":"ok"}""", "t", ts = 1003.0),
+        ))
+        assertEquals("Seen", WearModel.receipts(items, true, null, 1050.0).of("m1")?.text)
+        assertTrue(!WearModel.stalled(items, 1050.0))
+        assertEquals("Stalled · no activity for 2 min", WearModel.status(items, 1123.0))
+        assertTrue(WearModel.stalled(items, 1123.0))
+        val r = WearModel.receipts(items, true, null, 1123.0).of("m1")!!
+        assertEquals("No reply yet", r.text)
+        assertTrue(r.resend)
+        val silent = Timeline.build(listOf(ev(1, "message", """{"role":"user","text":"Hello?","source":"app"}""", ts = 1000.0)))
+        assertEquals("Sent", WearModel.receipts(silent, true, null, 1040.0).of("m1")?.text)
+        assertEquals("No reply yet", WearModel.receipts(silent, true, null, 1045.0).of("m1")?.text)
+    }
+
     @Test fun projectsAndTileCounts() {
         val all = listOf(
             ThreadInfo("main", "main", "Aetheris"),

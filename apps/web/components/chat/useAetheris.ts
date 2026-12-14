@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJson } from "@/components/api";
 import type { WorkerBackground } from "@/lib/worker-status";
+import { askText } from "@/lib/receipts";
 import { addPending, apply, cloneThread, emptyThread, markFailed, type AeEvent, type Attachment, type ThreadState } from "@/lib/timeline";
 
 export interface WorkerInfo {
@@ -153,10 +154,9 @@ export function useAetheris() {
     [applyEvents],
   );
 
-  const send = useCallback(async (id: string, text: string, to?: "worker" | "aetheris", attachments: Attachment[] = []) => {
-    const clientId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    store.current[id] = cloneThread(addPending(thread(id), text, clientId, id, attachments));
-    bump();
+  // Where each message of this session went (`to`), so Retry and Resend go the same way.
+  const sentTo = useRef(new Map<string, "worker" | "aetheris" | undefined>());
+  const post = useCallback(async (id: string, text: string, clientId: string, to: "worker" | "aetheris" | undefined, attachments: Attachment[]) => {
     const r = await postJson(`/api/a/threads/${encodeURIComponent(id)}/messages`, { text, client_id: clientId, ...(to ? { to } : {}), ...(attachments.length ? { attachments: attachments.map((a) => a.id) } : {}) });
     if (!r.ok) {
       store.current[id] = cloneThread(markFailed(thread(id), clientId));
@@ -164,6 +164,35 @@ export function useAetheris() {
     }
     return r;
   }, [bump]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const send = useCallback(async (id: string, text: string, to?: "worker" | "aetheris", attachments: Attachment[] = []) => {
+    const clientId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    sentTo.current.set(clientId, to);
+    store.current[id] = cloneThread(addPending(thread(id), text, clientId, id, attachments));
+    bump();
+    return post(id, text, clientId, to, attachments);
+  }, [bump, post]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** "Not sent · Retry": the same message again with the same client_id (the server dedupes). */
+  const retry = useCallback(async (id: string, clientId: string) => {
+    const it = thread(id).items.find((x) => x.type === "message" && x.message.clientId === clientId && x.message.failed);
+    if (!it || it.type !== "message") return;
+    it.message.failed = false;
+    store.current[id] = cloneThread(thread(id));
+    bump();
+    return post(id, it.message.text, clientId, sentTo.current.get(clientId), it.message.attachments ?? []);
+  }, [bump, post]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** "No reply yet · Resend": the same text again as a new message. */
+  const resend = useCallback((id: string, key: string) => {
+    const it = thread(id).items.find((x) => x.type === "message" && x.key === key);
+    if (!it || it.type !== "message") return;
+    const m = it.message;
+    return send(id, m.text, m.clientId ? sentTo.current.get(m.clientId) : undefined, m.attachments ?? []);
+  }, [send]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** "Ask Aetheris" from a project thread whose worker didn't answer. */
+  const askAetheris = useCallback((project: string, text: string) => send("main", askText(project, text)), [send]);
 
   const control = useCallback(async (id: string, action: "interrupt" | "stop" | "pause" | "resume" | "archive" | "unarchive") => {
     const r = await postJson(`/api/a/threads/${encodeURIComponent(id)}/control`, { action });
@@ -178,5 +207,5 @@ export function useAetheris() {
     return () => void listeners.current.delete(fn);
   }, []);
 
-  return { threads, states: store.current, connected, backendDown, settings, setSettings, ensureLoaded, loadOlder, send, control, answer, subscribe, reloadThreads: loadThreads };
+  return { threads, states: store.current, connected, backendDown, settings, setSettings, ensureLoaded, loadOlder, send, retry, resend, askAetheris, control, answer, subscribe, reloadThreads: loadThreads };
 }

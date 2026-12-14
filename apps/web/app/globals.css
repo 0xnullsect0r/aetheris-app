@@ -413,3 +413,10 @@ input[type="checkbox"] { accent-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   .state[data-state="background"]::before, .bg-footer__dot { animation: none; }
 }
+
+/* ---------------------------------------------------------------- receipts (lib/receipts.ts) */
+
+.receipt { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 4px; font-family: var(--mono); font-size: var(--text-label); color: var(--label); }
+.receipt__act { font-family: inherit; font-size: inherit; color: var(--paper); text-decoration: underline; text-underline-offset: 3px; background: none; border: 0; padding: 0; cursor: pointer; }
+.receipt__act:hover, .receipt__act:focus-visible { color: var(--bone); }
+.working[data-stalled] { color: var(--label); }

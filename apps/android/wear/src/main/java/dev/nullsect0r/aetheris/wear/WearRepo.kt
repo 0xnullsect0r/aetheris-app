@@ -318,6 +318,20 @@ object WearRepo {
         }
     }
 
+    /** "Not sent · Retry": the same message again with the same client_id (the server dedupes). */
+    fun retry(id: String, clientId: String, to: String?) {
+        scope.launch(serial) {
+            val m = stores[id]?.retryPending(clientId) ?: return@launch
+            publish(id, save = false)
+            try {
+                withContext(Dispatchers.IO) { api().send(id, m.text, clientId, to) }
+            } catch (e: Exception) {
+                stores[id]?.failPending(clientId)
+                publish(id, describe(e), save = false)
+            }
+        }
+    }
+
     suspend fun answer(qid: String, text: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching { api().answer(qid, text); Unit }.also { refresh() }
     }
