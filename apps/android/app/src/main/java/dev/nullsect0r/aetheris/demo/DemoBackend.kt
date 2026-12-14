@@ -17,6 +17,8 @@ import dev.nullsect0r.aetheris.net.LastInfo
 import dev.nullsect0r.aetheris.net.OkText
 import dev.nullsect0r.aetheris.net.StreamSignal
 import dev.nullsect0r.aetheris.net.ThreadInfo
+import dev.nullsect0r.aetheris.net.UsageInfo
+import dev.nullsect0r.aetheris.net.UsageQueued
 import dev.nullsect0r.aetheris.net.VoiceInfo
 import dev.nullsect0r.aetheris.net.WorkerInfo
 import kotlinx.coroutines.CancellationException
@@ -34,6 +36,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -75,6 +79,7 @@ object DemoBackend : Backend {
     private val questions = LinkedHashMap<String, Q>()
     private val running = HashMap<String, Pair<String, Job>>() // thread → (turn, job)
     private var settings = AppSettings()
+    private var usage: UsageInfo? = null
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var seeded = false
 
@@ -100,6 +105,7 @@ object DemoBackend : Backend {
             events.clear(); threads.clear(); questions.clear(); running.clear(); attachments.clear()
             nextId = 1; nextTurn = 1; nextCall = 1; nextAtt = 1
             settings = AppSettings()
+            usage = null
             seeded = false
         }
     }
@@ -289,6 +295,7 @@ object DemoBackend : Backend {
                 pendingQuestions = questions.values.count { it.answer == null && "project:${it.project}" == t.id },
                 last = last?.let { LastInfo(it.ts, it.str("text")?.takeIf { x -> x.isNotBlank() }?.take(100) ?: "Image", it.id) },
                 state = t.state.takeIf { t.kind == "project" }, archived = t.state == "done",
+                usage = if (t.kind == "main") usageNow() else null,
             )
         }
     }
@@ -367,6 +374,69 @@ object DemoBackend : Backend {
         if (q.answer != null) throw ApiError(409, "Already answered")
         answerQuestion(q, answer)
         return OkText(true, null, null)
+    }
+
+    // ------------------------------------------------------------------ usage (in memory)
+
+    /** Next Sunday 07:00 here (the demo's weekly reset). */
+    private fun nextReset(): Double {
+        val z = java.time.ZoneId.systemDefault()
+        var d = java.time.LocalDate.now(z).with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SUNDAY))
+        if (d.atTime(7, 0).atZone(z).toEpochSecond() <= now()) d = d.plusWeeks(1)
+        return d.atTime(7, 0).atZone(z).toEpochSecond().toDouble()
+    }
+
+    /** The level from how far usage runs ahead of the pace, and the agent cap that goes with it. */
+    private fun levelled(u: UsageInfo): UsageInfo {
+        val ahead = (u.used ?: 0.0) - (u.budget ?: 0.0)
+        val level = when { ahead <= 0 -> "green"; ahead <= 10 -> "yellow"; ahead <= 20 -> "orange"; else -> "red" }
+        val cap = mapOf("green" to 4, "yellow" to 3, "orange" to 2, "red" to 1).getValue(level)
+        val pct = (u.used ?: 0.0).toInt()
+        return u.copy(level = level, maxRunning = cap, queued = u.queue.size,
+            line = "Week ${pct}% used, pace ${(u.budget ?: 0.0).toInt()}% · up to $cap agents")
+    }
+
+    private fun usageNow(): UsageInfo = synchronized(lock) {
+        val n = now()
+        val u = usage ?: levelled(UsageInfo(
+            enabled = true, known = true, used = 58.0, budget = 51.0, day = 4, resetsAt = nextReset(), source = "claude",
+            fable = 31.0, asOf = n - 300, queue = listOf(UsageQueued("start", "infra", "budget yellow", n - 900)),
+        ))
+        // Overrides end on their own.
+        u.copy(overrides = u.overrides.filterValues { it > n }).also { usage = it }
+    }
+
+    override fun usage(request: JsonObject): UsageInfo {
+        synchronized(lock) { seed() }
+        fun str(k: String) = (request[k] as? JsonPrimitive)?.contentOrNull
+        fun num(k: String) = (request[k] as? JsonPrimitive)?.doubleOrNull
+        val projects = synchronized(lock) { threads.keys.filter { it.startsWith("project:") }.map { it.removePrefix("project:") } }
+        val u = usageNow()
+        val next = when (str("action")) {
+            "refresh" -> u.copy(asOf = now())
+            "set" -> {
+                val p = num("percent")?.takeIf { it in 0.0..100.0 } ?: throw ApiError(422, "percent must be 0-100")
+                levelled(u.copy(used = p, known = true, source = "owner", asOf = now()))
+            }
+            "override" -> {
+                val p = str("project")?.takeIf { it in projects } ?: throw ApiError(422, "Unknown project")
+                val h = num("hours") ?: 24.0
+                if (h <= 0 || h > 168) throw ApiError(422, "hours must be 1-168")
+                u.copy(overrides = u.overrides + (p to now() + h * 3600))
+            }
+            "clear-override" -> u.copy(overrides = u.overrides - (str("project") ?: throw ApiError(422, "project required")))
+            "clear-queue" -> levelled(u.copy(queue = emptyList()))
+            "priorities" -> {
+                val list = (request["projects"] as? JsonArray)?.map { (it as? JsonPrimitive)?.contentOrNull ?: throw ApiError(422, "projects must be strings") }
+                    ?: throw ApiError(422, "projects required")
+                list.firstOrNull { it !in projects }?.let { throw ApiError(422, "Unknown project: $it") }
+                u.copy(priorityProjects = list.distinct(), priorityChosen = true)
+            }
+            else -> throw ApiError(422, "Unknown action")
+        }
+        synchronized(lock) { usage = next }
+        emit("main", "threads_changed", JsonObject(emptyMap()), null, persist = false)
+        return next
     }
 
     override fun info() = BackendInfo("Aetheris", "demo", "You", VoiceInfo(false, null), false)

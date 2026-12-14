@@ -86,6 +86,11 @@ class Prefs(context: Context) {
         get() = p.getBoolean("liveConnection", false)
         set(v) = p.edit().putBoolean("liveConnection", v).apply()
 
+    /** The first-run "Which projects matter most?" card: hidden until this time (ms) after "Not now". */
+    var priorityNudgeHiddenUntil: Long
+        get() = p.getLong("priorityNudgeHiddenUntil", 0)
+        set(v) = p.edit().putLong("priorityNudgeHiddenUntil", v).apply()
+
     /** Composer target in project threads: thread id → "worker" | "aetheris". */
     fun composeTarget(thread: String): String = p.getString("to:$thread", "worker") ?: "worker"
     fun setComposeTarget(thread: String, to: String) = p.edit().putString("to:$thread", to).apply()

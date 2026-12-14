@@ -48,6 +48,9 @@ data class AeColors(
     val accentBright: Color = Color(0xFF8DCBFA),
     val danger: Color = Color(0xFFE5705C),
     val ok: Color = Color(0xFF6FBF73),
+    /** The usage budget's middle levels (green ok · yellow warn · orange caution · red danger). */
+    val warn: Color = Color(0xFFE0C25C),
+    val caution: Color = Color(0xFFE8964E),
     val scrim: Color = Color(0xD1070907),
 )
 
@@ -75,6 +78,14 @@ object AeType {
     val monoSmall = TextStyle(fontFamily = PlexMono, fontSize = 12.sp, lineHeight = 17.sp)
     val name = TextStyle(fontFamily = PlexMono, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 22.sp)
     val control = TextStyle(fontFamily = PlexMono, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 18.sp, letterSpacing = 0.02.em)
+}
+
+/** A usage level's colour (core/Usage.kt levels). */
+fun AeColors.level(level: String?): Color = when (dev.nullsect0r.aetheris.core.Usage.level(level)) {
+    "yellow" -> warn
+    "orange" -> caution
+    "red" -> danger
+    else -> ok
 }
 
 val LocalAe = staticCompositionLocalOf { AeColors() }

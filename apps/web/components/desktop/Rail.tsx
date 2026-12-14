@@ -43,7 +43,7 @@ function Row({ t, current, split, unread, compact }: { t: ThreadInfo; current: s
 }
 
 /** The left rail: main, the projects with live state, archived ones folded away. */
-export function Rail({ threads, current, split, unread, open, onToggle, onPalette }: { threads: ThreadInfo[] | null; current: string; split: string | null; unread: (t: ThreadInfo) => boolean; open: boolean; onToggle: () => void; onPalette: () => void }) {
+export function Rail({ threads, current, split, unread, open, onToggle, onPalette, top }: { threads: ThreadInfo[] | null; current: string; split: string | null; unread: (t: ThreadInfo) => boolean; open: boolean; onToggle: () => void; onPalette: () => void; top?: React.ReactNode }) {
   const live = threads?.filter((t) => !t.archived) ?? [];
   const archived = threads?.filter((t) => t.archived) ?? [];
   const mod = modKey();
@@ -69,6 +69,7 @@ export function Rail({ threads, current, split, unread, open, onToggle, onPalett
         <span className="dk-key">{mod}+K</span>
       </button>
       <div className="dk-rail__list">
+        {top}
         {threads == null ? <p className="dk-rail__label">Loading…</p> : null}
         {live.map((t, i) => (
           <div key={t.id}>

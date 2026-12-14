@@ -3,6 +3,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { tickPeriod, useQuiet } from "@/lib/quiet";
 import { ImageStrip } from "@/components/chat/Images";
 import { Markdown } from "@/components/chat/Markdown";
 import { stallText } from "@/lib/receipts";
@@ -11,13 +12,17 @@ import { bashCommand, fmtSeconds, gerundAt, liveCounts, nestSteps, toolLine, tur
 /** Claude Code's spinner glyphs. */
 export const FRAMES = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
 
+/** A re-render every `ms` while active, for spinners and elapsed times. Never faster than 200 ms; 1 s
+ *  while nobody is looking, none while the tab is hidden (lib/quiet.ts). Keep it in small leaf
+ *  components: everything under the caller re-renders on each tick. */
 export function useTicker(active: boolean, ms: number) {
   const [n, setN] = useState(0);
+  const period = tickPeriod(Math.max(ms, 200), useQuiet());
   useEffect(() => {
-    if (!active) return;
-    const t = setInterval(() => setN((x) => x + 1), ms);
+    if (!active || !period) return;
+    const t = setInterval(() => setN((x) => x + 1), period);
     return () => clearInterval(t);
-  }, [active, ms]);
+  }, [active, period]);
   return n;
 }
 
@@ -84,12 +89,9 @@ function StepRow({ step, nested }: { step: Step; nested: Step[] }) {
 export function TurnBlock({ turn, messages, showThinking, who }: { turn: Turn; messages: Message[]; showThinking: boolean; who: string }) {
   const running = !turn.end;
   // A turn with no new events for 2 min stops claiming progress (lib/receipts.ts).
-  const stalled = running ? stallText({ lastTs: turn.lastTs, openTool: turn.steps.some((s) => s.type === "tool" && !s.result) }, Date.now() / 1000) : null;
-  const tick = useTicker(running, stalled ? 5000 : 120);
   const [open, setOpen] = useState(false);
   const [thinkOpen, setThinkOpen] = useState(showThinking);
   const liveRef = useRef<HTMLDivElement>(null);
-  const elapsed = running ? Math.max(0, Date.now() / 1000 - turn.started) : 0;
   useEffect(() => {
     if (liveRef.current) liveRef.current.scrollTop = liveRef.current.scrollHeight;
   }, [turn.liveThinking]);
@@ -104,13 +106,7 @@ export function TurnBlock({ turn, messages, showThinking, who }: { turn: Turn; m
         {running ? (
           <>
             <button type="button" className="activity__row" aria-expanded={thinkOpen} onClick={() => setThinkOpen(!thinkOpen)} aria-label="Show thinking">
-              <span className="spin" aria-hidden>{stalled ? "·" : FRAMES[tick % FRAMES.length]}</span>
-              <span className="working" data-stalled={stalled ? "" : undefined}>{stalled ?? `${gerundAt(elapsed)}…`}</span>
-              <span className="working__time">
-                ({fmtSeconds(elapsed)}
-                {counts.toolCalls + counts.bashCalls ? ` · ${counts.toolCalls + counts.bashCalls} ${counts.toolCalls + counts.bashCalls === 1 ? "step" : "steps"}` : ""}
-                {turn.label ? ` · ${turn.label}` : ""})
-              </span>
+              <RunningRow turn={turn} steps={counts.toolCalls + counts.bashCalls} />
               <span className="activity__chev" aria-hidden>›</span>
             </button>
             {thinkOpen ? (
@@ -155,6 +151,24 @@ export function TurnBlock({ turn, messages, showThinking, who }: { turn: Turn; m
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** The live part of a running turn's row (spinner, gerund, elapsed): the only thing that ticks. */
+function RunningRow({ turn, steps }: { turn: Turn; steps: number }) {
+  const stalled = stallText({ lastTs: turn.lastTs, openTool: turn.steps.some((s) => s.type === "tool" && !s.result) }, Date.now() / 1000);
+  const tick = useTicker(true, stalled ? 5000 : 120);
+  const elapsed = Math.max(0, Date.now() / 1000 - turn.started);
+  return (
+    <>
+      <span className="spin" aria-hidden>{stalled ? "·" : FRAMES[tick % FRAMES.length]}</span>
+      <span className="working" data-stalled={stalled ? "" : undefined}>{stalled ?? `${gerundAt(elapsed)}…`}</span>
+      <span className="working__time">
+        ({fmtSeconds(elapsed)}
+        {steps ? ` · ${steps} ${steps === 1 ? "step" : "steps"}` : ""}
+        {turn.label ? ` · ${turn.label}` : ""})
+      </span>
+    </>
   );
 }
 

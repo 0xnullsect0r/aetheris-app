@@ -74,6 +74,8 @@ data class ThreadInfo(
     val state: String? = null,
     /** Done (mark done, or the app's archive action): listed apart, in Archived. */
     val archived: Boolean = false,
+    /** The main thread's weekly subscription usage (absent on older servers). */
+    val usage: UsageInfo? = null,
 ) {
     val isMain get() = id == "main"
     val running get() = worker?.state == "running"
@@ -93,6 +95,41 @@ object ThreadLists {
         archived = all.filter { !it.isMain && it.archived },
     )
 }
+
+/** usage.queue[]: work held back by the budget. */
+@Serializable
+data class UsageQueued(val kind: String = "", val project: String? = null, val why: String? = null, val at: Double? = null)
+
+/**
+ * The weekly Claude subscription budget, on the main thread (docs/protocol.md). [used] and
+ * [budget] are percents of the week: what's used, and where usage may be by now (pace).
+ */
+@Serializable
+data class UsageInfo(
+    val enabled: Boolean = false,
+    val known: Boolean = false,
+    val level: String = "green",
+    val used: Double? = null,
+    val budget: Double? = null,
+    val day: Int? = null,
+    @SerialName("resets_at") val resetsAt: Double? = null,
+    val source: String? = null,
+    val fable: Double? = null,
+    @SerialName("as_of") val asOf: Double? = null,
+    @SerialName("max_running") val maxRunning: Int = 0,
+    val queued: Int = 0,
+    val queue: List<UsageQueued> = emptyList(),
+    @SerialName("priority_projects") val priorityProjects: List<String> = emptyList(),
+    @SerialName("priority_chosen") val priorityChosen: Boolean = false,
+    /** project key → until (Unix seconds). */
+    val overrides: Map<String, Double> = emptyMap(),
+    val line: String = "",
+    val error: String? = null,
+)
+
+/** POST usage → {"usage": …} */
+@Serializable
+data class UsageReply(val usage: UsageInfo? = null)
 
 /** POST attachments → 201 {"attachment": …} */
 @Serializable

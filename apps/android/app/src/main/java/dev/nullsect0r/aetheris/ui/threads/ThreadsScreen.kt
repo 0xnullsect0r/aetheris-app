@@ -92,6 +92,10 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
 
     val split = remember(threads) { ThreadLists.split(threads) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
+    val usage = remember(threads) { dev.nullsect0r.aetheris.core.Usage.of(threads) }
+    var usageOpen by rememberSaveable { mutableStateOf(false) }
+    var prioritiesOpen by rememberSaveable { mutableStateOf(false) }
+    var nudgeHidden by remember { mutableStateOf(Repo.prefs.priorityNudgeHiddenUntil > System.currentTimeMillis()) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -101,6 +105,7 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
                 Text(Repo.prefs.instanceName, style = AeType.name, color = Ae.c.bone, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 ConnLine(conn)
             }
+            if (usage != null) UsageChip(usage) { usageOpen = true }
             IconAction(AeIcons.Search, "Jump to thread", { dev.nullsect0r.aetheris.ui.AppEvents.switcher.value = true })
             IconAction(AeIcons.Settings, "Settings", onSettings)
         }
@@ -121,6 +126,16 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
                     if (!authLost) item("err") {
                         Notice(err, Modifier.padding(16.dp), error = true, action = "Retry", onAction = { scope.launch { Repo.refreshThreads() } })
                     }
+                }
+                if (usage != null && !usage.priorityChosen && !nudgeHidden) item("priority-nudge") {
+                    PriorityNudge(
+                        onChoose = { prioritiesOpen = true },
+                        onLater = {
+                            Repo.prefs.priorityNudgeHiddenUntil = System.currentTimeMillis() + 7L * 24 * 3600 * 1000
+                            nudgeHidden = true
+                        },
+                        modifier = Modifier.padding(16.dp),
+                    )
                 }
                 val main = split.main
                 if (main != null) {
@@ -163,6 +178,9 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
             }
         }
     }
+    if (usage == null) return
+    if (usageOpen) UsageSheet(usage, threads, onDismiss = { usageOpen = false }, onPriorities = { usageOpen = false; prioritiesOpen = true })
+    if (prioritiesOpen) PrioritySheet(usage, threads, onDismiss = { prioritiesOpen = false })
 }
 
 @Composable

@@ -472,3 +472,15 @@ button.dp-target:hover b { text-decoration: underline; text-underline-offset: 3p
 .dt-sys > summary::-webkit-details-marker { display: none; }
 .dt-sys__preview { color: var(--paper); }
 .dt-sys[open] > summary { margin-bottom: var(--space-2); }
+
+/* the top-right corner: commands / keys / inspector (DesktopApp's `corner`), in exactly one header */
+.dk-corner { display: inline-flex; align-items: center; gap: var(--space-3); margin-left: var(--space-3); flex: none; }
+.dk-corner button { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; font-family: var(--mono); font-size: 0.6875rem; color: var(--label); cursor: pointer; white-space: nowrap; }
+.dk-corner button:hover { color: var(--bone); }
+.dk-corner .dk-key { padding: 1px 4px; font-size: 0.625rem; }
+.dk-pane__bar .dk-corner { margin-left: auto; }
+.dk-status__right { height: 100%; }
+.dk-insp__tabs { flex-wrap: nowrap; white-space: nowrap; }
+.dk-insp__tabs .dk-corner { gap: var(--space-2); margin-left: var(--space-2); }
+/* the inspector is narrow below ~1800 px: keys only there (each button keeps its title) */
+@media (max-width: 1799px) { .dk-insp__tabs .dk-corner__word { display: none; } }

@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJson } from "@/components/api";
+import type { Usage, UsageAction } from "@/lib/usage";
 import type { WorkerBackground } from "@/lib/worker-status";
 import { askText } from "@/lib/receipts";
 import { addPending, apply, cloneThread, emptyThread, markFailed, type AeEvent, type Attachment, type ThreadState } from "@/lib/timeline";
@@ -33,6 +34,8 @@ export interface ThreadInfo {
   archived?: boolean;
   pending_questions: number;
   last: { ts: number; preview: string; event_id: number } | null;
+  /** Main thread only: the weekly usage the brain paces (lib/usage.ts). */
+  usage?: Usage | null;
 }
 export interface AppSettings {
   voiceReplies: boolean;
@@ -200,6 +203,17 @@ export function useAetheris() {
     return r;
   }, [refetchSoon]);
 
+  /** The owner's budget controls (POST usage): the result is the new usage; the list refetches. */
+  const usageAction = useCallback(async (body: UsageAction) => {
+    const r = await postJson("/api/a/usage", body);
+    if (r.ok && r.data.usage) {
+      const u = r.data.usage as Usage;
+      setThreads((ts) => ts?.map((t) => (t.kind === "main" ? { ...t, usage: u } : t)) ?? ts);
+    }
+    refetchSoon();
+    return r;
+  }, [refetchSoon]);
+
   const answer = useCallback((qid: string, text: string) => postJson(`/api/a/questions/${encodeURIComponent(qid)}/answer`, { answer: text }), []);
 
   const subscribe = useCallback((fn: (e: AeEvent) => void) => {
@@ -207,5 +221,5 @@ export function useAetheris() {
     return () => void listeners.current.delete(fn);
   }, []);
 
-  return { threads, states: store.current, connected, backendDown, settings, setSettings, ensureLoaded, loadOlder, send, retry, resend, askAetheris, control, answer, subscribe, reloadThreads: loadThreads };
+  return { threads, states: store.current, connected, backendDown, settings, setSettings, ensureLoaded, loadOlder, send, retry, resend, askAetheris, control, usageAction, answer, subscribe, reloadThreads: loadThreads };
 }

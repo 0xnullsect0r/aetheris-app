@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 "use client";
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { stateWord, threadState, type ReceiptActions } from "@/components/chat/ChatApp";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
 import type { App, PaneHandle } from "@/components/desktop/context";
@@ -33,10 +33,12 @@ interface PaneProps {
   onClose?: () => void;
   onFocus: () => void;
   onCommand: (thread: string, name: string, arg: string) => void;
+  /** The workspace's top-right corner, when this pane's header holds it (the inspector is hidden). */
+  corner?: ReactNode;
 }
 
 /** One thread in the workspace: a slim header, the transcript, the prompt box. */
-export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, app, active, onClose, onFocus, onCommand }, ref) {
+export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, app, active, onClose, onFocus, onCommand, corner }, ref) {
   const state = app.states[id];
   const scroller = useRef<HTMLDivElement>(null);
   const prompt = useRef<PromptHandle>(null);
@@ -145,6 +147,7 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
         {onClose ? (
           <button type="button" className="dk-iconbtn" onClick={onClose} aria-label="Close this pane" title="Close split"><XIcon /></button>
         ) : null}
+        {corner}
       </header>
       <div className="dk-scroll" ref={scroller} onScroll={onScroll}>
         <div className="dt">
@@ -154,7 +157,6 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
             <div className="dt-empty">
               <p className="dt-empty__title">✻ {project ? `${info?.title ?? "Project"} · project thread` : "Aetheris · main conversation"}</p>
               <p>{project ? "Messages here go straight to this project's worker. Shift+Tab in the prompt to ask Aetheris about it instead." : "Ask Aetheris anything: what's running, start a project, plan something, or hand work to a builder."}</p>
-              <p className="dt-empty__keys">Ctrl+K commands · / focus the prompt · ? shortcuts</p>
             </div>
           ) : null}
           {items.map((it) => (

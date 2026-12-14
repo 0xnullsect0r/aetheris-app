@@ -27,6 +27,7 @@ function readTokenFile(): string {
 const ROUTES: [RegExp, string][] = [
   [/^info$/, "GET"],
   [/^status$/, "GET"],
+  [/^usage$/, "POST"],
   [/^threads$/, "GET"],
   [/^threads\/[^/]+\/events$/, "GET"],
   [/^threads\/[^/]+\/messages$/, "POST"],

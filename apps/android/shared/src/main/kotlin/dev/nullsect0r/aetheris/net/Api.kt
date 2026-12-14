@@ -149,6 +149,10 @@ class Api(private val server: String, private val token: String = "") : Backend 
         put("answer", answer)
     })).build()))
 
+    override fun usage(request: JsonObject): UsageInfo =
+        json.decodeFromString<UsageReply>(text(req(url("api", "a", "usage")).post(body(request)).build())).usage
+            ?: throw ApiError(502, "No usage in the answer")
+
     override fun info(): BackendInfo = get(url("api", "a", "info"))
 
     /** POST tts → the audio bytes and their content type. */

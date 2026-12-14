@@ -120,6 +120,10 @@ class WearModelTest {
         )
         assertEquals("2 agents working · 1 question", WearModel.summary(all))
         assertEquals("1 agent working", WearModel.summary(all.take(1)))
+        val u = dev.nullsect0r.aetheris.net.UsageInfo(enabled = true, known = true, used = 58.2)
+        assertEquals("All quiet · 58% week", WearModel.summary(listOf(ThreadInfo("main", "main", "Aetheris", usage = u))))
+        assertEquals("All quiet", WearModel.summary(listOf(ThreadInfo("main", "main", "Aetheris", usage = u.copy(known = false)))))
+        assertEquals("All quiet", WearModel.summary(listOf(ThreadInfo("main", "main", "Aetheris", usage = u.copy(enabled = false)))))
     }
 
     @Test fun turnsAsOneLineAndTheRunningStep() {

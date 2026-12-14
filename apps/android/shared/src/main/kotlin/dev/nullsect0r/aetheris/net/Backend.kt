@@ -28,6 +28,10 @@ interface Backend {
     fun settings(): AppSettings
     fun putSettings(s: AppSettings): AppSettings
 
+    /** POST usage {action, …} → the new usage state (docs/protocol.md, "Usage"). */
+    fun usage(request: kotlinx.serialization.json.JsonObject): UsageInfo =
+        throw ApiError(404, "Not available")
+
     /** The event stream from [since], until the calling coroutine is cancelled. */
     suspend fun stream(since: Long?, onEvent: (Event) -> Unit, onSignal: (StreamSignal) -> Unit)
 }

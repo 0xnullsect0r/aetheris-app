@@ -11,7 +11,9 @@ import { Inspector } from "@/components/desktop/Inspector";
 import { Palette, ShortcutSheet, type PaletteItem } from "@/components/desktop/Palette";
 import { interruptible, Pane, titleOf } from "@/components/desktop/Pane";
 import { Rail } from "@/components/desktop/Rail";
+import { PriorityPicker, PriorityPrompt, UsagePanel, UsageWidget } from "@/components/usage/Usage";
 import type { AeEvent } from "@/lib/timeline";
+import { shownUsage } from "@/lib/usage";
 import { workerCounts } from "@/lib/workspace";
 
 interface Prefs {
@@ -60,6 +62,8 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
   const [tab, setTab] = useState<"thread" | "tool">("thread");
   const [palette, setPalette] = useState<null | "go" | "split">(null);
   const [sheet, setSheet] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
+  const [picker, setPicker] = useState<"first" | "edit" | null>(null);
   const [split, setSplit] = useState<string | null>(null);
   const [focus, setFocus] = useState<0 | 1>(0);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
@@ -318,12 +322,22 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
   }, [threads, palette, infoOf, go, current, activeInfo, app, control, activeId, prefs, mod, setPref, collapseAll, shownSplit, active, router]);
 
   const counts = workerCounts(threads ?? []);
+  const usage = shownUsage(threads?.find((t) => t.kind === "main")?.usage);
+  // The workspace's top-right corner: the commands/keys/inspector buttons, there and nowhere else.
+  // In the inspector's header while it shows, else in the right-most pane's header.
+  const corner = (
+    <span className="dk-corner">
+      <button type="button" onClick={() => setPalette("go")} title="Commands"><span className="dk-key">{mod}+K</span><span className="dk-corner__word"> commands</span></button>
+      <button type="button" onClick={() => setSheet(true)} title="Keyboard shortcuts"><span className="dk-key">?</span><span className="dk-corner__word"> keys</span></button>
+      {!prefs.insp ? <button type="button" onClick={() => setPref({ insp: true })} title="Show the inspector"><span className="dk-key">{mod}+I</span><span className="dk-corner__word"> inspector</span></button> : null}
+    </span>
+  );
   const cols = `${prefs.rail ? "minmax(15rem, 17rem)" : "3.25rem"} minmax(0, 1fr)${prefs.insp ? " clamp(21rem, 24vw, 30rem)" : ""}`;
 
   return (
     <WorkspaceContext.Provider value={ws}>
       <div className="dk" style={{ gridTemplateColumns: cols }}>
-        <Rail threads={threads} current={current} split={shownSplit} unread={unread} open={prefs.rail} onToggle={() => setPref({ rail: !prefs.rail })} onPalette={() => setPalette("go")} />
+        <Rail top={<PriorityPrompt u={usage} onChoose={() => setPicker("first")} />} threads={threads} current={current} split={shownSplit} unread={unread} open={prefs.rail} onToggle={() => setPref({ rail: !prefs.rail })} onPalette={() => setPalette("go")} />
         <main className="dk-center" data-split={shownSplit ? "" : undefined}>
           {app.backendDown && !threads ? (
             <div className="dt-empty">
@@ -333,14 +347,14 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
             </div>
           ) : (
             <>
-              <Pane key={`a:${current}`} ref={panes[0]} id={current} info={infoOf(current)} app={app} active={!shownSplit || focus === 0} onFocus={() => setFocus(0)} onCommand={onCommand} />
+              <Pane key={`a:${current}`} ref={panes[0]} id={current} info={infoOf(current)} app={app} active={!shownSplit || focus === 0} onFocus={() => setFocus(0)} onCommand={onCommand} corner={!prefs.insp && !shownSplit ? corner : undefined} />
               {shownSplit ? (
-                <Pane key={`b:${shownSplit}`} ref={panes[1]} id={shownSplit} info={infoOf(shownSplit)} app={app} active={focus === 1} onFocus={() => setFocus(1)} onCommand={onCommand} onClose={() => (setSplit(null), setFocus(0))} />
+                <Pane key={`b:${shownSplit}`} ref={panes[1]} id={shownSplit} info={infoOf(shownSplit)} app={app} active={focus === 1} onFocus={() => setFocus(1)} onCommand={onCommand} onClose={() => (setSplit(null), setFocus(0))} corner={!prefs.insp ? corner : undefined} />
               ) : null}
             </>
           )}
         </main>
-        {prefs.insp ? <Inspector app={app} thread={activeId} info={activeInfo} tab={tab} setTab={setTab} onClose={() => setPref({ insp: false })} /> : null}
+        {prefs.insp ? <Inspector app={app} thread={activeId} info={activeInfo} tab={tab} setTab={setTab} onClose={() => setPref({ insp: false })} corner={corner} /> : null}
         <footer className="dk-status" role="status" aria-label="Status">
           <span className="dk-status__conn" data-ok={app.connected}>{app.connected ? "live" : "reconnecting"}</span>
           <span className="dk-status__strong">{instance || "Aetheris"}</span>
@@ -356,14 +370,14 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
           {prefs.tools ? <span className="dk-status__flag">tool output collapsed</span> : null}
           {toast ? <span className="dk-status__toast" data-err={toast.err || undefined}>{toast.text}</span> : null}
           <span className="dk-status__right">
-            <button type="button" onClick={() => setPalette("go")}><span className="dk-key">{mod}+K</span> commands</button>
-            <button type="button" onClick={() => setSheet(true)}><span className="dk-key">?</span> keys</button>
-            {!prefs.insp ? <button type="button" onClick={() => setPref({ insp: true })}><span className="dk-key">{mod}+I</span> inspector</button> : null}
+            {usage ? <UsageWidget u={usage} variant="bar" open={usageOpen} onToggle={() => setUsageOpen((o) => !o)} /> : null}
           </span>
         </footer>
       </div>
       {palette ? <Palette key={palette} items={paletteItems} placeholder={palette === "split" ? "Open which thread beside this one?" : "Jump to a thread or run a command…"} onClose={() => setPalette(null)} /> : null}
       {sheet ? <ShortcutSheet onClose={() => setSheet(false)} /> : null}
+      {usage && usageOpen ? <UsagePanel u={usage} threads={threads} act={app.usageAction} placement="corner" onClose={() => setUsageOpen(false)} onPriorities={() => (setUsageOpen(false), setPicker("edit"))} /> : null}
+      {usage && picker ? <PriorityPicker u={usage} threads={threads} act={app.usageAction} first={picker === "first"} onClose={() => setPicker(null)} /> : null}
     </WorkspaceContext.Provider>
   );
 }

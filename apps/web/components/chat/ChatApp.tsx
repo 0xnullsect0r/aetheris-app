@@ -16,6 +16,10 @@ import { ArchiveIcon, BackIcon, GearIcon, InterruptIcon, PauseIcon, PlayIcon, Sp
 import { Mark } from "@/components/Mark";
 import { computeReceipts, entriesOf, type Receipt } from "@/lib/receipts";
 import type { AeEvent, Item, ThreadState } from "@/lib/timeline";
+import { postJson } from "@/components/api";
+import { PriorityPicker, PriorityPrompt, UsagePanel, UsageWidget } from "@/components/usage/Usage";
+import { useQuiet } from "@/lib/quiet";
+import { shownUsage, type UsageAction } from "@/lib/usage";
 import { systemPreview } from "@/lib/workspace";
 import { backgroundFooter, badgeState, isWorking, needsLiveRow, plainActivity, rowLine } from "@/lib/worker-status";
 
@@ -38,15 +42,22 @@ export function threadState(t: ThreadInfo): string {
 /** The state word on a badge: "background" reads "waiting" (it waits on background work). */
 export const stateWord = (st: string) => (st === "background" ? "waiting" : st);
 
-function Rail({ threads, current, connected }: { threads: ThreadInfo[] | null; current: string | null; connected: boolean }) {
+function Rail({ threads, current, connected, usageAction }: { threads: ThreadInfo[] | null; current: string | null; connected: boolean; usageAction: (a: UsageAction) => ReturnType<typeof postJson> }) {
+  const usage = shownUsage(threads?.find((t) => t.kind === "main")?.usage);
+  const [open, setOpen] = useState(false);
+  const [picker, setPicker] = useState<"first" | "edit" | null>(null);
   return (
     <nav className="rail" aria-label="Threads">
       <div className="rail__head">
         <Mark size={22} />
         <span>Aetheris</span>
-        <span className="conn ml-auto" data-ok={connected} title={connected ? "Live" : "Reconnecting"}>{connected ? "live" : "offline"}</span>
+        {usage ? <span className="ml-auto"><UsageWidget u={usage} variant="chip" open={open} onToggle={() => setOpen((o) => !o)} /></span> : null}
+        <span className={`conn${usage ? "" : " ml-auto"}`} data-ok={connected} title={connected ? "Live" : "Reconnecting"}>{connected ? "live" : "offline"}</span>
       </div>
+      {usage && open ? <UsagePanel u={usage} threads={threads} act={usageAction} placement="sheet" onClose={() => setOpen(false)} onPriorities={() => (setOpen(false), setPicker("edit"))} /> : null}
+      {usage && picker ? <PriorityPicker u={usage} threads={threads} act={usageAction} first={picker === "first"} onClose={() => setPicker(null)} /> : null}
       <div className="rail__list">
+        <PriorityPrompt u={usage} onChoose={() => setPicker("first")} />
         {threads == null ? <p className="eyebrow px-4 py-3">Loading…</p> : null}
         {threads?.filter((t) => !t.archived).map((t, i) => {
           const st = threadState(t);
@@ -332,6 +343,7 @@ const subscribeDesk = (f: () => void) => {
 
 export function ChatApp() {
   const app = useAetheris();
+  useQuiet();   // starts the idle/hidden watch that pauses animations (lib/quiet.ts)
   const pathname = usePathname();
   const router = useRouter();
   const raw = pathname.startsWith("/chat/") ? pathname.slice(6) : null;
@@ -372,7 +384,7 @@ export function ChatApp() {
 
   return (
     <div className="app" data-view={current ? "thread" : "list"}>
-      <Rail threads={app.threads} current={shown} connected={app.connected} />
+      <Rail threads={app.threads} current={shown} connected={app.connected} usageAction={app.usageAction} />
       {app.backendDown && !app.threads ? (
         <section className="main">
           <div className="empty">

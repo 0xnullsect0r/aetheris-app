@@ -262,3 +262,30 @@ Not forwarded; the web server answers these itself.
 | `/api/auth/*`, `/api/account/*`, `/api/devices*` | browser | sign-in, passkeys, TOTP, devices (single user) |
 
 Pairing link (QR on the Devices page): `aetheris://pair?server=<PUBLIC_URL>&code=<code>`.
+
+## Usage (weekly budget)
+
+The brain paces the owner's weekly Claude subscription (its usage governor). The `main` thread object
+carries it as `"usage"` (absent on older servers; `enabled: false` when the governor is off; clients then
+show nothing):
+
+```json
+{"enabled": true, "known": true, "level": "yellow", "used": 58.0, "budget": 51.0, "day": 4,
+ "resets_at": 1797400800.0, "source": "claude", "fable": 31.0, "as_of": 1797210000.0,
+ "max_running": 3, "queued": 1, "queue": [{"kind": "start", "project": "infra", "why": "…", "at": 1797209000.0}],
+ "priority_projects": ["lapboard", "enclave"], "priority_chosen": true, "overrides": {"infra": 1797300000.0},
+ "non_priority": "run", "budget_paused": [], "throttle_order": [], "line": "…", "error": null}
+```
+
+`used` is the week's percent used, `budget` the pace (where usage may be by now), `level` green · yellow ·
+orange · red. `priority_projects` is ORDERED (first = most important, throttled last). `priority_chosen`
+false means nobody chose yet: clients ask once (first-run card, snoozable).
+
+`POST /app/v1/usage` `{action}`: `refresh` · `set {percent}` (0–100) · `override {project, hours?=24}` ·
+`clear-override {project}` · `clear-queue` · `priorities {projects: [ordered keys]}` (`[]` is a choice
+too) → `{"usage": {...}}`, plus `threads_changed`. `422` on bad input.
+
+Clients: desktop web shows a compact widget at the status bar's bottom right (week %, bar with a pace
+marker, reset, agent cap, queued) that opens the details and controls; the commands/keys buttons live at
+the top right only. Narrow web and the phone show a chip in the list header; the watch appends
+"· N% week" to its summary.

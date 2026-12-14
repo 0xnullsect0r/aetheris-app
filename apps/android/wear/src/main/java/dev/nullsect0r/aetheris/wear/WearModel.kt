@@ -242,13 +242,16 @@ object WearModel {
     fun counts(all: List<ThreadInfo>): Pair<Int, Int> =
         all.count { it.working && !it.archived } to all.filter { !it.archived }.sumOf { it.pendingQuestions }
 
-    /** The home header: "2 agents working · 1 question", or "All quiet". */
+    /** The home header: "2 agents working · 1 question", or "All quiet"; then "· 58% week" when the budget is known. */
     fun summary(all: List<ThreadInfo>): String {
         val (running, questions) = counts(all)
-        return listOfNotNull(
+        val head = listOfNotNull(
             if (running > 0) "$running ${if (running == 1) "agent" else "agents"} working" else null,
             if (questions > 0) "$questions ${if (questions == 1) "question" else "questions"}" else null,
         ).joinToString(" · ").ifEmpty { "All quiet" }
+        val week = dev.nullsect0r.aetheris.core.Usage.of(all)?.takeIf { it.known && it.used != null }
+            ?.let { " · ${dev.nullsect0r.aetheris.core.Usage.percent(it)} week" }.orEmpty()
+        return head + week
     }
 
     /** Words for a state. */

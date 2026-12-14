@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "../vendor/brand/tailwind.css";
 @import "./desktop.css";
+@import "./usage.css";
 
 /*
  * Aetheris on the shared design system (aricummings.com packages/brand, vendored in vendor/brand;
@@ -425,3 +426,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .msg--system > summary { cursor: pointer; list-style: none; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg--system > summary::-webkit-details-marker { display: none; }
 .msg__preview { color: var(--paper); font-size: 0.8125rem; }
+
+/* Nobody looking (tab hidden, or no input for a minute: lib/quiet.ts): no animation repaints. */
+html[data-quiet] *, html[data-quiet] *::before, html[data-quiet] *::after { animation-play-state: paused !important; }

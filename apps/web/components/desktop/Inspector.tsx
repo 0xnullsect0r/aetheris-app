@@ -3,7 +3,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ago, stateWord, threadState } from "@/components/chat/ChatApp";
 import { attachmentUrl, ImageStrip, Lightbox } from "@/components/chat/Images";
 import { clock } from "@/components/chat/TurnBlock";
@@ -150,7 +150,7 @@ function Questions({ app, items }: { app: App; items: ReturnType<typeof openQues
 }
 
 /** The right panel: the selected thread's worker, controls, questions and images, or a tool call's full input and output. */
-export function Inspector({ app, thread, info, tab, setTab, onClose }: { app: App; thread: string; info: ThreadInfo | null; tab: "thread" | "tool"; setTab: (t: "thread" | "tool") => void; onClose: () => void }) {
+export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: { app: App; thread: string; info: ThreadInfo | null; tab: "thread" | "tool"; setTab: (t: "thread" | "tool") => void; onClose: () => void; corner?: ReactNode }) {
   const ws = useWorkspace();
   const items = app.states[thread]?.items ?? [];
   const w = info?.worker ?? null;
@@ -165,7 +165,9 @@ export function Inspector({ app, thread, info, tab, setTab, onClose }: { app: Ap
       <div className="dk-insp__tabs" role="tablist">
         <button type="button" role="tab" aria-selected={tab === "thread"} onClick={() => setTab("thread")}>Thread</button>
         <button type="button" role="tab" aria-selected={tab === "tool"} onClick={() => setTab("tool")} disabled={!sel}>Tool call</button>
-        <button type="button" className="dk-iconbtn ml-auto" onClick={onClose} aria-label="Hide the inspector" title="Hide the inspector (Ctrl+I)">»</button>
+        <span className="ml-auto" />
+        {corner}
+        <button type="button" className="dk-iconbtn" onClick={onClose} aria-label="Hide the inspector" title="Hide the inspector (Ctrl+I)">»</button>
       </div>
       <div className="dk-insp__body">
         {tab === "tool" && sel ? (

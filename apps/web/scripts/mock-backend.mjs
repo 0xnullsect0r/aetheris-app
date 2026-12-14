@@ -250,11 +250,37 @@ async function quietTurn(thread, actor, end) {
   setWorker("project:lapboard", { state: "background", activity: "Waiting on cargo test, gh run watch", background: { jobs: 2, waiting_on: ["cargo test", "gh run watch"] }, last_activity: now() - 40 });
 })();
 
+// The weekly usage governor (docs/protocol.md, "Usage"): on the main thread; POST usage changes it.
+const nextSunday7 = () => { const d = new Date(); d.setDate(d.getDate() + ((7 - d.getDay()) % 7 || 7)); d.setHours(7, 0, 0, 0); return d.getTime() / 1000; };
+const usage = {
+  enabled: true, known: true, level: "yellow", used: 58, budget: 51, day: 4, resets_at: nextSunday7(), source: "claude",
+  fable: 31, as_of: Date.now() / 1000, max_running: 3, queued: 1,
+  queue: [{ kind: "start", project: "infra", why: "budget yellow: new projects wait", at: Date.now() / 1000 - 600 }],
+  priority_projects: [], priority_chosen: false, overrides: {}, line: "usage governor: yellow", error: null,
+  non_priority: "run", budget_paused: [], throttle_order: [],
+};
+const levelOf = (used, budget) => { const r = used / Math.max(budget, 1); return used >= 95 || r > 1.35 ? "red" : r > 1.2 ? "orange" : r > 1.05 ? "yellow" : "green"; };
+const CAP = { green: 6, yellow: 3, orange: 2, red: 1 };
+function usageChange(b) {
+  const a = b?.action;
+  if (a === "refresh") usage.as_of = Date.now() / 1000;
+  else if (a === "set") { const n = Number(b.percent); if (!(n >= 0 && n <= 100)) return "percent must be 0-100"; usage.used = n; usage.source = "owner"; }
+  else if (a === "override") { if (!b.project) return "project required"; usage.overrides[b.project] = Date.now() / 1000 + 3600 * Number(b.hours || 24); }
+  else if (a === "clear-override") { if (!b.project) return "project required"; delete usage.overrides[b.project]; }
+  else if (a === "clear-queue") { usage.queue = []; usage.queued = 0; }
+  else if (a === "priorities") { if (!Array.isArray(b.projects)) return "projects must be a list"; usage.priority_projects = [...new Set(b.projects.map(String))]; usage.priority_chosen = true; }
+  else return "action must be refresh, set, override, clear-override, clear-queue or priorities";
+  usage.level = levelOf(usage.used, usage.budget);
+  usage.max_running = CAP[usage.level];
+  usage.non_priority = usage.level === "red" || usage.level === "orange" ? "pause" : "run";
+  return null;
+}
+
 function threadList() {
   return Object.values(threads).map((t) => {
     const last = [...events].reverse().find((e) => e.thread === t.id && e.kind === "message");
     const pend = Object.values(questions).filter((q) => !q.answer && `project:${q.project}` === t.id).length;
-    return { state: t.state ?? (t.paused ? "paused" : "active"), archived: !!t.archived, ...t, worker: workerView(t.worker), pending_questions: pend, last: last ? { ts: last.ts, preview: String(last.data.text).slice(0, 100), event_id: last.id } : null };
+    return { state: t.state ?? (t.paused ? "paused" : "active"), archived: !!t.archived, ...t, worker: workerView(t.worker), pending_questions: pend, last: last ? { ts: last.ts, preview: String(last.data.text).slice(0, 100), event_id: last.id } : null, ...(t.kind === "main" ? { usage } : {}) };
   });
 }
 
@@ -283,6 +309,12 @@ http
     if (p === "info") return json(res, 200, { name: "Aetheris", version: "mock", owner: "Ari", voice: { tts: false, provider: "" }, discord: true });
     if (p === "status") return json(res, 200, { availability: "dm (normal)", budget: "API spend today $0.42/$10", workers: Object.values(threads).filter((t) => t.worker).map((t) => ({ ...workerView(t.worker), project: t.project })) });
     if (p === "threads") return json(res, 200, { threads: threadList() });
+    if (p === "usage" && req.method === "POST") {
+      const e = usageChange(await body(req));
+      if (e) return json(res, 422, { error: e });
+      emit("main", "threads_changed", {}, undefined, false);
+      return json(res, 200, { usage });
+    }
     if (seg[0] === "threads" && seg[2] === "events") {
       const before = Number(u.searchParams.get("before") || Infinity);
       const limit = Math.min(500, Number(u.searchParams.get("limit") || 200));

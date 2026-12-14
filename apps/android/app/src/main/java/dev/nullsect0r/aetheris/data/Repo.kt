@@ -208,6 +208,21 @@ object Repo {
         }
     }
 
+    /**
+     * POST usage {action, …}: the answer replaces the main thread's usage at once, so the chip and
+     * the sheet don't wait for the next list refresh.
+     */
+    suspend fun usage(action: String, extra: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): Result<dev.nullsect0r.aetheris.net.UsageInfo> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                api().usage(kotlinx.serialization.json.buildJsonObject {
+                    put("action", kotlinx.serialization.json.JsonPrimitive(action)); extra()
+                })
+            }.onSuccess { u ->
+                _threads.value = _threads.value.map { if (it.isMain) it.copy(usage = u) else it }
+            }.onFailure(::noteError)
+        }
+
     fun threadInfo(id: String): ThreadInfo? = _threads.value.firstOrNull { it.id == id }
 
     // ------------------------------------------------------------------ one thread
