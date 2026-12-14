@@ -74,6 +74,15 @@ export function useAetheris() {
     return r?.threads ?? null;
   }, []);
 
+  // The usage reading (main thread) changes without a threads_changed: re-read the list every 5 min
+  // while the tab shows, and at once when it shows again.
+  useEffect(() => {
+    const every = setInterval(() => void (!document.hidden && loadThreads()), 300_000);
+    const shown = () => void (!document.hidden && loadThreads());
+    document.addEventListener("visibilitychange", shown);
+    return () => (clearInterval(every), document.removeEventListener("visibilitychange", shown));
+  }, [loadThreads]);
+
   const refetchSoon = useCallback(() => {
     if (refetchTimer.current) return;
     refetchTimer.current = setTimeout(() => {

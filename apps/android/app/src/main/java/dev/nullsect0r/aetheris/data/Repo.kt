@@ -377,6 +377,9 @@ object Repo {
             refreshThreads()
             if (since == null) since = _threads.value.mapNotNull { it.last?.eventId }.maxOrNull()?.also { seen(it) }
             launch { refreshSettings() }
+            // The weekly usage (on the main thread) changes without a threads_changed: re-read the
+            // list every 5 min while the stream runs (it stops with the stream, in the background).
+            launch { while (true) { kotlinx.coroutines.delay(300_000); refreshThreads() } }
             // Threads opened while the stream was off may have missed events: reload them after it's back.
             withContext(serial) { stores.keys.toList() }.forEach { reload(it) }
             api().stream(since,
