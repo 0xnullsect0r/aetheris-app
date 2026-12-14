@@ -467,3 +467,8 @@ button.dp-target:hover b { text-decoration: underline; text-underline-offset: 3p
 @media (prefers-reduced-motion: reduce) {
   .dk-dot, .dt-tool .dt-dot, .dk-status__conn::before { animation: none !important; }
 }
+/* system / worker-events inputs: collapsed to one line (what happened), open for the brain's full prompt */
+.dt-sys > summary { cursor: pointer; list-style: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dt-sys > summary::-webkit-details-marker { display: none; }
+.dt-sys__preview { color: var(--paper); }
+.dt-sys[open] > summary { margin-bottom: var(--space-2); }

@@ -169,3 +169,12 @@ export function threadImages(items: Item[]): { attachment: Attachment; ts: numbe
 
 /** Open (unanswered) questions of a thread, oldest first. */
 export const openQuestions = (items: Item[]) => items.flatMap((it) => (it.type === "question" && it.question.answer == null ? [it.question] : []));
+
+/** One line for a collapsed system/worker-events input: the first bullet (what actually happened) rather than
+ *  the brain's instructions around it; else the text without a leading "(system: …)" note. */
+export function systemPreview(text: string, max = 140): string {
+  const bullet = text.split("\n").map((l) => l.trim()).find((l) => /^[-*•]\s+\S/.test(l));
+  let s = bullet ? bullet.replace(/^[-*•]\s+/, "") : text.replace(/^\s*\(system:[^)]*\)\s*/i, "");
+  s = s.replace(/\s+/g, " ").trim();
+  return s.length > max ? s.slice(0, max - 1).trimEnd() + "…" : s;
+}

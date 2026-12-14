@@ -233,6 +233,7 @@ async function quietTurn(thread, actor, end) {
 (async () => {
   emit("main", "message", { role: "user", text: "What's running right now?", source: "discord" });
   await scriptedTurn("main", "What's running right now?");
+  emit("main", "message", { role: "system", source: "events", text: "(system: worker events, not a message from Ari. They are NOT watching this turn.) You just checked on the workers and found the following. Reply in your own words.\n\n- the lapboard thread's agent sent a MILESTONE: v0.9.2 is out on GitHub and in the Play closed test.\n- aetheris-app is waiting on a CI run." });
   emit("project:aetheris-app", "message", { role: "user", text: "Build the web app first, then Android.", source: "app" });
   await scriptedTurn("project:aetheris-app", "Build the web app first", "worker");
   const qid = "q" + Math.random().toString(16).slice(2, 8);

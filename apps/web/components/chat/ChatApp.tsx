@@ -16,6 +16,7 @@ import { ArchiveIcon, BackIcon, GearIcon, InterruptIcon, PauseIcon, PlayIcon, Sp
 import { Mark } from "@/components/Mark";
 import { computeReceipts, entriesOf, type Receipt } from "@/lib/receipts";
 import type { AeEvent, Item, ThreadState } from "@/lib/timeline";
+import { systemPreview } from "@/lib/workspace";
 import { backgroundFooter, badgeState, isWorking, needsLiveRow, plainActivity, rowLine } from "@/lib/worker-status";
 
 export const ago = (ts: number) => {
@@ -27,7 +28,7 @@ export const ago = (ts: number) => {
 };
 
 /** A one-line preview of markdown: no markers, one space between words. */
-export const plain = (md: string) => md.replace(/```[\s\S]*?```/g, " ").replace(/[*_`#>|]+/g, "").replace(/^\s*[-+]\s+/gm, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
+export const plain = (md: string) => /^\s*\(system:/i.test(md) ? `Worker events · ${systemPreview(md)}` : md.replace(/```[\s\S]*?```/g, " ").replace(/[*_`#>|]+/g, "").replace(/^\s*[-+]\s+/gm, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
 
 export function threadState(t: ThreadInfo): string {
   if (t.kind === "main") return "";
@@ -140,11 +141,11 @@ function ItemView({ item, showThinking, who, onAnswer, receipt, act }: { item: I
       }
       if (m.role === "system") {
         return (
-          <div className="msg msg--system">
-            <div className="msg__label"><span className="msg__src">{m.source === "events" ? "Worker events" : "System"} · {clock(m.ts)}</span></div>
+          <details className="msg msg--system">
+            <summary className="msg__label"><span className="msg__src">{m.source === "events" ? "Worker events" : "System"} · {clock(m.ts)}</span> <span className="msg__preview">{systemPreview(m.text)}</span></summary>
             <div className="msg__body"><Markdown text={m.text} /></div>
             <ImageStrip images={m.attachments ?? []} />
-          </div>
+          </details>
         );
       }
       return (

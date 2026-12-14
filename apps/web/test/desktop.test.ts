@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { describe, expect, it } from "vitest";
 import { fuzzy, rank } from "@/lib/fuzzy";
+import { systemPreview } from "@/lib/workspace";
 import { freshCursor, historyDown, historyUp, pushHistory, readHistory } from "@/lib/history";
 import { completeSlash, parseSlash, SLASH_COMMANDS, slashMenu } from "@/lib/slash";
 import { apply, emptyThread, type AeEvent, type ToolStep } from "@/lib/timeline";
@@ -171,5 +172,16 @@ describe("workspace view", () => {
       { kind: "project", archived: true, worker: { state: "running" } },
     ]);
     expect(c).toEqual({ running: 1, background: 1, idle: 1, other: 1, questions: 2 });
+  });
+});
+
+describe("systemPreview", () => {
+  it("prefers the first bullet over the brain's instructions", () => {
+    const t = "(system: worker events, not a message from Ari.) You just checked on the workers and found:\n\n- the Blindspot thread's agent sent a MILESTONE: v0.1.9 is out\n- another";
+    expect(systemPreview(t)).toBe("the Blindspot thread's agent sent a MILESTONE: v0.1.9 is out");
+  });
+  it("drops a leading system note and truncates", () => {
+    expect(systemPreview("(system: note) Quiet period ended.")).toBe("Quiet period ended.");
+    expect(systemPreview("x".repeat(200), 10)).toBe("xxxxxxxxx…");
   });
 });

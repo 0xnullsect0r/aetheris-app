@@ -10,7 +10,7 @@ import { clock, FRAMES, useTicker } from "@/components/chat/TurnBlock";
 import { useWorkspace } from "@/components/desktop/context";
 import { stallText, type Receipt } from "@/lib/receipts";
 import { fmtSeconds, gerundAt, liveCounts, turnSummary, type Item, type Message, type Question, type Step, type ThinkingStep, type ToolStep, type Turn } from "@/lib/timeline";
-import { editDiff, outputPreview, resultSummary, toolTitle, turnFlow } from "@/lib/workspace";
+import { editDiff, outputPreview, resultSummary, systemPreview, toolTitle, turnFlow } from "@/lib/workspace";
 
 /** Shared by the transcript and the inspector: an output, its first lines or all of it. */
 export function OutputLines({ step, full }: { step: ToolStep; full: boolean }) {
@@ -248,11 +248,11 @@ export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canI
       }
       if (m.role === "system") {
         return (
-          <div className="dt-sys">
-            <p className="dt-who">※ {m.source === "events" ? "Worker events" : "System"} · {clock(m.ts)}</p>
+          <details className="dt-sys">
+            <summary className="dt-who">※ {m.source === "events" ? "Worker events" : "System"} · {clock(m.ts)} · <span className="dt-sys__preview">{systemPreview(m.text)}</span></summary>
             <Markdown text={m.text} />
             <ImageStrip images={m.attachments ?? []} />
-          </div>
+          </details>
         );
       }
       return (
