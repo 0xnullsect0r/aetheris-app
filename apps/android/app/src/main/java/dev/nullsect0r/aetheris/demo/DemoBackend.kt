@@ -183,19 +183,8 @@ object DemoBackend : Backend {
         // infra: a finished turn, then the current one, whose turn_start is older than the replay.
         // A long history: the plan is older than the first page of 200 events, so only search finds it at first.
         past("project:infra", "message", msg("assistant", "Kernel rollout plan: canary on the build VM first, then the rest after a day.", "worker"))
-        past("project:infra", "turn_start", buildJsonObject { put("actor", "w9e8f"); put("label", "builder w9e8f") }, "t-old")
-        repeat(130) { i ->
-            past("project:infra", "tool_call", buildJsonObject {
-                put("call_id", "old$i"); put("name", "Bash"); put("kind", "bash")
-                put("input", buildJsonObject { put("command", "uptime # $i") }); put("summary", "Bash uptime")
-            }, "t-old")
-            past("project:infra", "tool_result", buildJsonObject {
-                put("call_id", "old$i"); put("output", "up 3 days"); put("is_error", false); put("truncated", false)
-            }, "t-old")
-        }
-        past("project:infra", "turn_end", buildJsonObject {
-            put("seconds", 650.0); put("thinking_seconds", 0.0); put("tool_calls", 130); put("bash_calls", 130); put("status", "done")
-        }, "t-old")
+        // Nightly checks the worker posted since (each its own row, so a screenful never reaches the plan).
+        repeat(230) { i -> past("project:infra", "message", msg("assistant", "Nightly check ${i + 1}: all hosts green.", "worker")) }
         past("project:infra", "message", msg("user", "Rebuild the VM image with the new kernel.", "aetheris"))
         pastTurn("project:infra", "Rebuild the VM image", "worker")
         ts += 1800
