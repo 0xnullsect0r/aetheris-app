@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nullsect0r.aetheris.core.Format
+import dev.nullsect0r.aetheris.core.SystemEvents
 import dev.nullsect0r.aetheris.core.WorkerStatus
 import dev.nullsect0r.aetheris.core.WorkerWords
 import dev.nullsect0r.aetheris.data.Conn
@@ -223,7 +224,7 @@ private fun ThreadRow(t: ThreadInfo, now: Long, onClick: () -> Unit) {
     // Running or in the background: what it's doing, in place of the last message.
     val status = if (t.isMain || t.archived || t.paused) null else WorkerStatus.rowLine(t.worker, now / 1000.0)
     val preview = status
-        ?: t.last?.preview?.takeIf { it.isNotBlank() }
+        ?: SystemEvents.listPreview(t.last?.preview)?.takeIf { it.isNotBlank() }
         ?: t.worker?.activity?.takeIf { it.isNotBlank() }
         ?: if (t.isMain) "Your conversation with Aetheris" else "No messages yet"
     val spoken = buildString {

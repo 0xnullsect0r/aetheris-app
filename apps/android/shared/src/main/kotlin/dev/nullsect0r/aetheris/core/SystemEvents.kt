@@ -25,6 +25,10 @@ object SystemEvents {
         return if (s.length > max) s.take(max - 1).trimEnd() + "…" else s
     }
 
+    /** A thread list's last-message preview: a background input reads "Worker events · <what happened>". */
+    fun listPreview(preview: String?): String? =
+        preview?.let { if (Regex("""^\s*\(system:""", RegexOption.IGNORE_CASE).containsMatchIn(it)) "Worker events · ${preview(it)}" else it }
+
     /** A run of identical messages folded into its latest one. */
     data class Repeated(val count: Int, val firstTs: Double)
 

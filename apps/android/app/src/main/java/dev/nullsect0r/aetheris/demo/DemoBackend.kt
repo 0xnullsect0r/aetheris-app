@@ -168,6 +168,9 @@ object DemoBackend : Backend {
 
         past("main", "message", msg("user", "What's running right now?", "discord"))
         pastTurn("main", "What's running right now?", "aetheris")
+        // Background inputs: one worker note, then a host event re-sent unchanged (folds into "×3").
+        past("main", "message", msg("system", "(system: worker events, not a message from you.) You just checked on the workers and found the following.\n\n- the lapboard thread's agent sent a MILESTONE: v0.9.2 is out on GitHub and in the Play closed test.", "events"))
+        repeat(3) { past("main", "message", msg("system", "(system: worker events, not a message from you.) Host events:\n\n- AriPC is back, but copying the standby's work back to it failed, so the workers stay on the standby.", "events")) }
         ts += 1800
         past("project:lapboard", "message", msg("user", "Brief: re-sync the vendored brand package and check the share sheet still matches the new tokens.", "aetheris"))
         pastTurn("project:lapboard", "re-sync the vendored brand package", "worker")

@@ -22,6 +22,12 @@ class SystemEventsTest {
         assertEquals(1.0, r[0].second!!.firstTs, 0.0)
     }
 
+    @Test fun listPreview() {
+        assertEquals("Worker events · AriPC is back", SystemEvents.listPreview("(system: host events) Seen:\n- AriPC is back"))
+        assertEquals("Tests pass", SystemEvents.listPreview("Tests pass"))
+        assertEquals(null, SystemEvents.listPreview(null))
+    }
+
     @Test fun stamp() {
         val clock = { t: Double -> if (t < 100) "18:10" else "18:42" }
         assertEquals("18:10", SystemEvents.stamp(1.0, null, clock))

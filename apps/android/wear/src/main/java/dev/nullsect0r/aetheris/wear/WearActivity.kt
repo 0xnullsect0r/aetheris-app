@@ -471,7 +471,7 @@ private fun HomeScreen(onThread: (String) -> Unit, onQuestion: (String, String) 
                 FilledTonalButton(
                     onClick = { onThread("main") }, modifier = Modifier.fillMaxWidth(),
                     label = { Text("Aetheris", fontWeight = FontWeight.Bold, color = C.bright) },
-                    secondaryLabel = { Text(main?.last?.preview ?: "Your conversation", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    secondaryLabel = { Text(dev.nullsect0r.aetheris.core.SystemEvents.listPreview(main?.last?.preview) ?: "Your conversation", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 )
             }
             if (projects.isNotEmpty()) item { ListHeader { Text("Projects", color = C.label) } }
