@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { describe, expect, it } from "vitest";
 import { fuzzy, rank } from "@/lib/fuzzy";
-import { clampPanel, groupRepeats, PANEL, searchMessages, systemPreview } from "@/lib/workspace";
+import { clampPanel, groupRepeats, itemKeyForEvent, PANEL, searchMessages, snippetAround, systemPreview } from "@/lib/workspace";
 import { freshCursor, historyDown, historyUp, pushHistory, readHistory } from "@/lib/history";
 import { completeSlash, parseSlash, SLASH_COMMANDS, slashMenu } from "@/lib/slash";
 import { apply, emptyThread, type AeEvent, type ToolStep } from "@/lib/timeline";
@@ -231,5 +231,20 @@ describe("clampPanel", () => {
     expect(clampPanel("rail", 900, 2560, 384)).toBe(PANEL.rail.max);
     expect(clampPanel("insp", 700, 1200, 256)).toBe(1200 - 256 - 480);
     expect(clampPanel("insp", 333.4, 1600, 256)).toBe(333);
+  });
+});
+
+describe("older search hits", () => {
+  it("finds the item holding an event, standalone or inside its turn", () => {
+    const items = [
+      { type: "message", key: "m:5", message: { id: 5 } },
+      { type: "turn", key: "turn:t1", messages: [{ id: 9 }] },
+    ] as never;
+    expect(itemKeyForEvent(items, 5)).toBe("m:5");
+    expect(itemKeyForEvent(items, 9)).toBe("turn:t1");
+    expect(itemKeyForEvent(items, 7)).toBe(null);
+  });
+  it("snips around the match without markdown", () => {
+    expect(snippetAround("Long intro text here, then **the Play review** passed.", "play review")).toBe("…ere, then the Play review passed.");
   });
 });

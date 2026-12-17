@@ -191,6 +191,23 @@ await page.waitForSelector(".dt-tool[data-state='lost']", { timeout: 8000 });
 check((await page.locator(".dt-tool[data-state='lost'] .dt-tool__run").first().textContent()) === "no result", "a lost tool result reads 'no result' once the turn ended");
 await page.click(".dk-pane__bar");
 
+// Older history: a message beyond the loaded page is found by the server search and jumped to.
+await page.keyboard.press("Control+k");
+await page.keyboard.type("kernel rollout plan");
+let searches = 0;
+const countSearch = (r) => { if (r.url().includes("/api/a/search")) searches++; };
+page.on("request", countSearch);
+await page.waitForSelector(".dk-palette__group:has-text('Older messages')", { timeout: 5000 });
+await page.waitForTimeout(1500);
+page.off("request", countSearch);
+check(searches >= 1 && searches <= 3, `the server search runs once per query, not on every render (${searches})`);
+check(!(await page.textContent(".dk-palette__foot"))?.includes("searching"), "the footer stops saying 'searching' once results are in");
+await shot(page, "1440-palette-older");
+await page.locator(".dk-palette li:has(.dk-palette__group:has-text('Older messages')) button").first().click();
+await page.waitForSelector(".dt-it[data-flash]", { timeout: 15000 });
+check((await page.locator(".dt-it[data-flash]").textContent())?.includes("Kernel rollout plan"), "an older hit loads that history, scrolls to the message and flashes it");
+await page.click(".dk-pane__bar");
+
 // Shortcut sheet; rail and inspector toggles.
 await page.keyboard.press("?");
 await page.waitForSelector(".dk-sheet");

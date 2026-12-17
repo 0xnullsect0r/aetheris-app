@@ -16,7 +16,7 @@ import { Splitter } from "@/components/desktop/Splitter";
 import { PriorityPicker, PriorityPrompt, UsagePanel, UsageWidget } from "@/components/usage/Usage";
 import type { AeEvent } from "@/lib/timeline";
 import { shownUsage } from "@/lib/usage";
-import { clampPanel, PANEL, searchMessages, workerCounts } from "@/lib/workspace";
+import { clampPanel, itemKeyForEvent, PANEL, searchMessages, snippetAround, workerCounts } from "@/lib/workspace";
 
 interface Prefs {
   rail: boolean;
@@ -294,6 +294,43 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
 
   const mod = modKey();
   // The palette's message search: loaded threads only (older history loads as you scroll).
+  // Scroll to an item once it's rendered (the thread may still be loading), then flash it.
+  const flashWhenThere = useCallback((thread: string, keyOf: () => string | null) => {
+    let tries = 0;
+    const find = () => {
+      const key = keyOf();
+      const el = key ? document.getElementById(`it-${thread}-${key}`) : null;
+      if (el) {
+        el.scrollIntoView({ block: "center" });
+        el.setAttribute("data-flash", "");
+        setTimeout(() => el.removeAttribute("data-flash"), 1600);
+      } else if (tries++ < 40) setTimeout(find, 150);
+    };
+    setTimeout(find, 50);
+  }, []);
+  // The palette's server-side search: every stored message, not only loaded ones (GET /app/v1/search).
+  const searchOlder = useCallback(
+    async (q: string): Promise<PaletteItem[]> => {
+      const evs = (await app.searchAll(q)) ?? [];
+      return evs
+        .filter((e) => e.id != null && !app.states[e.thread]?.seen.has(e.id))
+        .map((e) => {
+          const d = e.data as { role?: string; text?: string; source?: string };
+          const who = d.role === "user" ? "you" : d.source === "worker" ? "worker" : "Aetheris";
+          return {
+            id: `h:${e.id}`,
+            group: "Older messages" as const,
+            label: snippetAround(d.text ?? "", q),
+            hint: `${e.thread === "main" ? "Aetheris" : titleOf(infoOf(e.thread))} · ${who} · ${new Date(e.ts * 1000).toLocaleDateString([], { month: "short", day: "numeric" })} ${clock(e.ts)}`,
+            run: () => {
+              go(e.thread);
+              void app.loadUntil(e.thread, e.id!).then(() => flashWhenThere(e.thread, () => itemKeyForEvent(app.states[e.thread]?.items ?? [], e.id!)));
+            },
+          };
+        });
+    },
+    [app, go, infoOf, flashWhenThere],
+  );
   const searchHits = useCallback(
     (q: string): PaletteItem[] =>
       searchMessages(app.states, q).map((h) => ({
@@ -303,19 +340,10 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
         hint: `${h.thread === "main" ? "Aetheris" : titleOf(infoOf(h.thread))} · ${h.who} · ${clock(h.ts)}`,
         run: () => {
           go(h.thread);
-          let tries = 0;
-          const find = () => {
-            const el = document.getElementById(`it-${h.thread}-${h.key}`);
-            if (el) {
-              el.scrollIntoView({ block: "center" });
-              el.setAttribute("data-flash", "");
-              setTimeout(() => el.removeAttribute("data-flash"), 1600);
-            } else if (tries++ < 20) setTimeout(find, 100);
-          };
-          setTimeout(find, 50);
+          flashWhenThere(h.thread, () => h.key);
         },
       })),
-    [app.states, go, infoOf],
+    [app.states, go, infoOf, flashWhenThere],
   );
   const paletteItems = useMemo((): PaletteItem[] => {
     const list = threads ?? [];
@@ -436,7 +464,7 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
           </span>
         </footer>
       </div>
-      {palette ? <Palette key={palette} items={paletteItems} search={palette === "split" ? undefined : searchHits} placeholder={palette === "split" ? "Open which thread beside this one?" : "Jump to a thread, run a command, or search messages…"} onClose={() => setPalette(null)} /> : null}
+      {palette ? <Palette key={palette} items={paletteItems} search={palette === "split" ? undefined : searchHits} searchAll={palette === "split" ? undefined : searchOlder} placeholder={palette === "split" ? "Open which thread beside this one?" : "Jump to a thread, run a command, or search messages…"} onClose={() => setPalette(null)} /> : null}
       {sheet ? <ShortcutSheet onClose={() => setSheet(false)} /> : null}
       {usage && usageOpen ? <UsagePanel u={usage} threads={threads} act={app.usageAction} placement="corner" onClose={() => setUsageOpen(false)} onPriorities={() => (setUsageOpen(false), setPicker("edit"))} /> : null}
       {usage && picker ? <PriorityPicker u={usage} threads={threads} act={app.usageAction} first={picker === "first"} onClose={() => setPicker(null)} /> : null}

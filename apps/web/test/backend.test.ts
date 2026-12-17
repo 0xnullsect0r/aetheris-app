@@ -6,6 +6,8 @@ import { forwardPath } from "@/lib/backend";
 describe("only the app protocol is forwarded", () => {
   it("allows the documented routes with their methods", () => {
     expect(forwardPath(["threads"], "GET")).toBe("threads");
+    expect(forwardPath(["search"], "GET")).toBe("search");
+    expect(forwardPath(["search"], "POST")).toBe(null);
     expect(forwardPath(["threads", "project:lapboard", "events"], "GET")).toBe("threads/project%3Alapboard/events");
     expect(forwardPath(["threads", "main", "messages"], "POST")).toBe("threads/main/messages");
     expect(forwardPath(["questions", "q1", "answer"], "POST")).toBe("questions/q1/answer");

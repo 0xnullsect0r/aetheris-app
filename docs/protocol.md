@@ -124,6 +124,13 @@ outputs are fetched with the events; nothing extra is requested on tap.
 `{"events": [Event, …], "more": true}`, oldest first, the `limit` newest events with `id <
 before` (no `before`: the newest). Clients page backwards with the smallest `id` they hold.
 
+`GET search?q=<3+ characters>[&thread=<id>][&limit=<n ≤ 50, default 20>]` → `{"events": [Event, …]}`:
+`message` events of the owner, Aetheris and the workers (not background `system` inputs) whose text
+contains `q`, case-insensitive, **newest first**, across all stored history (or one thread). `422`
+when `q` is shorter, `404` for an unknown thread. A client that wants to show a hit outside what it
+has loaded pages back with `events?before=` until it holds the hit's `id`. Older backends answer
+`404`; clients then search only what they have loaded.
+
 `GET stream?since=<event id>` → `text/event-stream`. First every persisted event with `id >
 since` (at most 2000; if there are more, one `reset` event is sent instead and the client reloads
 its threads; the `reset` frame carries `id:` = the newest event id, so a reconnect after it does not

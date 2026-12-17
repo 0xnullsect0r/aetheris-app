@@ -246,6 +246,9 @@ async function quietTurn(thread, actor, end, lost = false) {
   emit("project:lapboard", "notice", { text: "Pushed v0.18.1; watching CI and running the full test suite.", level: "info" });
   // infra: an earlier finished turn, then the current one, whose turn_start is older than any
   // client's replay: clients see "running" with no open turn.
+  // A long history: the plan below is older than the newest 200 events, so only GET /search finds it at first.
+  emit("project:infra", "message", { role: "assistant", text: "Kernel rollout plan: canary on the build VM first, then the rest after a day.", source: "worker" });
+  for (let i = 0; i < 260; i++) emit("project:infra", "tool_call", { call_id: `old${i}`, name: "Bash", kind: "bash", input: { command: `uptime # ${i}` }, summary: "Bash uptime", parent: null }, "t-old");
   emit("project:infra", "message", { role: "user", text: "Rebuild the VM image with the new kernel.", source: "aetheris" });
   await scriptedTurn("project:infra", "Rebuild the VM image", "worker");
   setWorker("project:infra", { state: "running", activity: "14 steps this turn, last activity 0 min ago: `Bash` cargo build --release", last_activity: now() });
@@ -317,6 +320,18 @@ http
       if (e) return json(res, 422, { error: e });
       emit("main", "threads_changed", {}, undefined, false);
       return json(res, 200, { usage });
+    }
+    if (seg[0] === "search" && req.method === "GET") {
+      // GET /app/v1/search: messages (not background inputs) containing q, newest first.
+      const q = (u.searchParams.get("q") || "").trim().toLowerCase();
+      if (q.length < 3) return json(res, 422, { error: "q needs at least 3 characters" });
+      const th = u.searchParams.get("thread");
+      const limit = Math.min(50, Number(u.searchParams.get("limit") || 20));
+      const hits = events
+        .filter((e) => e.kind === "message" && (!th || e.thread === th) && ["user", "assistant"].includes(e.data.role) && String(e.data.text || "").toLowerCase().includes(q))
+        .reverse()
+        .slice(0, limit);
+      return json(res, 200, { events: hits });
     }
     if (seg[0] === "threads" && seg[2] === "events") {
       const before = Number(u.searchParams.get("before") || Infinity);

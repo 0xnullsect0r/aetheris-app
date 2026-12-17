@@ -166,6 +166,25 @@ export function useAetheris() {
     [applyEvents],
   );
 
+  /** Loads a thread back far enough to hold event `eventId` (an older search hit), at most `pages` pages. */
+  const loadUntil = useCallback(
+    async (id: string, eventId: number, pages = 25) => {
+      await ensureLoaded(id);
+      for (let i = 0; i < pages; i++) {
+        const s = store.current[id];
+        if (!s || !s.more || s.oldestId == null || s.oldestId <= eventId) return;
+        await loadOlder(id);
+      }
+    },
+    [ensureLoaded, loadOlder],
+  );
+
+  /** Server-side search over all stored messages (GET /app/v1/search); null when unreachable. */
+  const searchAll = useCallback(async (q: string, limit = 20) => {
+    const r = await getJson<{ events: AeEvent[] }>(`/api/a/search?q=${encodeURIComponent(q)}&limit=${limit}`);
+    return r ? r.events : null;
+  }, []);
+
   // Where each message of this session went (`to`), so Retry and Resend go the same way.
   const sentTo = useRef(new Map<string, "worker" | "aetheris" | undefined>());
   const post = useCallback(async (id: string, text: string, clientId: string, to: "worker" | "aetheris" | undefined, attachments: Attachment[]) => {
@@ -230,5 +249,5 @@ export function useAetheris() {
     return () => void listeners.current.delete(fn);
   }, []);
 
-  return { threads, states: store.current, connected, backendDown, settings, setSettings, ensureLoaded, loadOlder, send, retry, resend, askAetheris, control, usageAction, answer, subscribe, reloadThreads: loadThreads };
+  return { threads, states: store.current, connected, backendDown, settings, setSettings, ensureLoaded, loadOlder, loadUntil, searchAll, send, retry, resend, askAetheris, control, usageAction, answer, subscribe, reloadThreads: loadThreads };
 }

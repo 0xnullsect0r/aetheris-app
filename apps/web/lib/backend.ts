@@ -30,6 +30,7 @@ const ROUTES: [RegExp, string][] = [
   [/^usage$/, "POST"],
   [/^threads$/, "GET"],
   [/^threads\/[^/]+\/events$/, "GET"],
+  [/^search$/, "GET"],
   [/^threads\/[^/]+\/messages$/, "POST"],
   [/^threads\/[^/]+\/control$/, "POST"],
   [/^questions\/[^/]+\/answer$/, "POST"],
@@ -51,7 +52,8 @@ export function forwardPath(segments: string[], method: string): string | null {
   return route && route[1] === method ? path : null;
 }
 
-const QUERY_KEYS = new Set(["before", "limit", "since"]);
+/** Query keys passed through, each with its longest value (a search text may be a sentence). */
+const QUERY_KEYS = new Map([["before", 40], ["limit", 40], ["since", 40], ["q", 200], ["thread", 300]]);
 
 /** Forwards one request. `stream` keeps the body streaming (SSE). */
 export async function forward(req: Request, path: string): Promise<Response> {
@@ -59,7 +61,10 @@ export async function forward(req: Request, path: string): Promise<Response> {
   if (!token) return Response.json({ error: "AETHERIS_APP_TOKEN is not set on the web server" }, { status: 503 });
   const inUrl = new URL(req.url);
   const out = new URL(`${backendUrl()}/app/v1/${path}`);
-  for (const [k, v] of inUrl.searchParams) if (QUERY_KEYS.has(k)) out.searchParams.set(k, v.slice(0, 40));
+  for (const [k, v] of inUrl.searchParams) {
+    const max = QUERY_KEYS.get(k);
+    if (max) out.searchParams.set(k, v.slice(0, max));
+  }
   const isStream = path === "stream";
   // EventSource reconnects send Last-Event-ID: resume exactly from there.
   const last = req.headers.get("last-event-id");

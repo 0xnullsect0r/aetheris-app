@@ -252,3 +252,20 @@ export function clampPanel(which: "rail" | "insp", px: number, viewport: number,
   const room = viewport - other - PANEL.centerMin;
   return Math.round(Math.max(lim.min, Math.min(lim.max, room, px)));
 }
+
+/** The key of the transcript item that holds message event `eventId` (a message, or the turn it replied in). */
+export function itemKeyForEvent(items: Item[], eventId: number): string | null {
+  for (const it of items) {
+    if (it.type === "message" && it.message.id === eventId) return it.key;
+    if (it.type === "turn" && it.messages.some((m) => m.id === eventId)) return it.key;
+  }
+  return null;
+}
+
+/** A one-line snippet of `text` around the first match of `q` (markdown markers dropped). */
+export function snippetAround(text: string, q: string): string {
+  const flat = text.replace(/```[\s\S]*?```/g, (c) => c.replace(/```\w*/g, " ")).replace(/[*_`#>|]+/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ");
+  const j = Math.max(0, flat.toLowerCase().indexOf(q.trim().toLowerCase()));
+  const from = Math.max(0, j - 14);
+  return (from > 0 ? "…" : "") + flat.slice(from, j + q.length + 70).trim() + (j + q.length + 70 < flat.length ? "…" : "");
+}

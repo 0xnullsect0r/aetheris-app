@@ -9,7 +9,7 @@ import { SLASH_COMMANDS } from "@/lib/slash";
 
 export interface PaletteItem {
   id: string;
-  group: "Threads" | "Actions" | "Messages";
+  group: "Threads" | "Actions" | "Messages" | "Older messages";
   label: string;
   /** Extra text matched too (cwd, state, …) and shown dim. */
   hint?: string;
@@ -32,8 +32,36 @@ function Highlight({ text, indices }: { text: string; indices: number[] }) {
 }
 
 /** Ctrl/Cmd+K: jump to any thread (fuzzy) or run an action. */
-export function Palette({ items, placeholder, onClose, search }: { items: PaletteItem[]; placeholder: string; onClose: () => void; search?: (q: string) => PaletteItem[] }) {
+export function Palette({ items, placeholder, onClose, search, searchAll }: {
+  items: PaletteItem[];
+  placeholder: string;
+  onClose: () => void;
+  search?: (q: string) => PaletteItem[];
+  /** Server-side search over all history (debounced); hits already loaded are left out by the caller. */
+  searchAll?: (q: string) => Promise<PaletteItem[]>;
+}) {
   const [q, setQ] = useState("");
+  const [remote, setRemote] = useState<{ q: string; items: PaletteItem[]; busy: boolean }>({ q: "", items: [], busy: false });
+  // The caller's function changes identity on every render: keep the latest in a ref so the search runs
+  // once per query (debounced), not on every render.
+  const searchAllRef = useRef(searchAll);
+  searchAllRef.current = searchAll;
+  const canSearchAll = !!searchAll;
+  useEffect(() => {
+    const t = q.trim();
+    if (!canSearchAll || t.length < 3) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      setRemote((r) => ({ ...r, q: t, busy: true }));
+      void searchAllRef.current?.(t).then((items) => {
+        if (live) setRemote({ q: t, items, busy: false });
+      });
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [q, canSearchAll]);
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -41,7 +69,12 @@ export function Palette({ items, placeholder, onClose, search }: { items: Palett
   const hits = rank(items, q, (x) => x.label);
   // Typed 3+ characters: matching messages of the loaded threads come after threads and actions.
   const found = search && q.trim().length >= 3 ? search(q.trim()).map((item) => ({ item, hit: { score: 0, indices: substringAt(item.label, q.trim()) } })) : [];
-  const shown = q ? [...hits, ...found] : [...hits.filter((h) => h.item.group === "Threads"), ...hits.filter((h) => h.item.group === "Actions")];
+  const older =
+    searchAll && remote.q === q.trim() && q.trim().length >= 3
+      ? remote.items.filter((x) => !found.some((f) => f.item.id === x.id)).map((item) => ({ item, hit: { score: 0, indices: substringAt(item.label, q.trim()) } }))
+      : [];
+  const shown = q ? [...hits, ...found, ...older] : [...hits.filter((h) => h.item.group === "Threads"), ...hits.filter((h) => h.item.group === "Actions")];
+  const searching = !!searchAll && q.trim().length >= 3 && (remote.busy || remote.q !== q.trim());
   const cur = Math.min(sel, Math.max(0, shown.length - 1));
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
@@ -89,7 +122,7 @@ export function Palette({ items, placeholder, onClose, search }: { items: Palett
         <ul className="dk-palette__list" id="dk-palette-list" role="listbox" ref={list}>
           {shown.length === 0 ? <li className="dk-palette__none">Nothing matches.</li> : null}
           {shown.map((h, i) => {
-            const head = h.item.group !== lastGroup && (!q || h.item.group === "Messages") ? h.item.group : null;
+            const head = h.item.group !== lastGroup && (!q || h.item.group === "Messages" || h.item.group === "Older messages") ? h.item.group : null;
             lastGroup = h.item.group;
             return (
               <li key={h.item.id} role="option" aria-selected={i === cur}>
@@ -104,7 +137,7 @@ export function Palette({ items, placeholder, onClose, search }: { items: Palett
             );
           })}
         </ul>
-        <p className="dk-palette__foot">↑↓ move · Enter run · Esc close</p>
+        <p className="dk-palette__foot">↑↓ move · Enter run · Esc close{searching ? " · searching all history…" : ""}</p>
       </div>
     </div>
   );
