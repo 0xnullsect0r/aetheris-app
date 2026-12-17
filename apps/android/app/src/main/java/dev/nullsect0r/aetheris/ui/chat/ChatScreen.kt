@@ -202,14 +202,6 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
     val reversed = remember(all) { all.asReversed() }
-    LaunchedEffect(pendingJump, reversed) {
-        val key = pendingJump ?: return@LaunchedEffect
-        val at = reversed.indexOfFirst { it.key == key }
-        if (at >= 0) {
-            pendingJump = null
-            list.scrollToItem(at)
-        }
-    }
     val playing by VoicePlayer.playing.collectAsState()
     val reading by ReadAloud.speaking.collectAsState()
     // Search within the thread: the bar replaces the title; results list the loaded messages that
@@ -219,6 +211,14 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
     var highlight by rememberSaveable(threadId) { mutableStateOf<String?>(null) }
     // An older search hit to scroll to once its page has loaded (SearchResults → Repo.loadUntil).
     var pendingJump by remember(threadId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(pendingJump, reversed) {
+        val key = pendingJump ?: return@LaunchedEffect
+        val at = reversed.indexOfFirst { it.key == key }
+        if (at >= 0) {
+            pendingJump = null
+            list.scrollToItem(at)
+        }
+    }
     var unread by remember(threadId) { mutableIntStateOf(0) }
     val atBottom by remember { derivedStateOf { list.firstVisibleItemIndex <= 1 } }
 

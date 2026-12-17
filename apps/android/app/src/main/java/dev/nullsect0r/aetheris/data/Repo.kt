@@ -297,7 +297,7 @@ object Repo {
         } catch (e: Exception) {
             return emptyList()
         }
-        val have = withContext(serial) { stores[id]?.let { s -> hits.filter { h -> h.id != null && s.has(h.id) }.map { it.id }.toSet() } ?: emptySet() }
+        val have = withContext(serial) { stores[id]?.let { s -> hits.mapNotNull { h -> h.id?.takeIf { s.has(it) } }.toSet() } ?: emptySet() }
         return hits.filter { it.id !in have }
     }
 
