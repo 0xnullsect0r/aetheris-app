@@ -181,6 +181,14 @@ object DemoBackend : Backend {
         past("project:lapboard", "notice", buildJsonObject { put("text", "Pushed v0.18.1; watching CI and running the full test suite."); put("level", "info") })
         ts += 1800
         // infra: a finished turn, then the current one, whose turn_start is older than the replay.
+        // A long history: the plan is older than the first page of 200 events, so only search finds it at first.
+        past("project:infra", "message", msg("assistant", "Kernel rollout plan: canary on the build VM first, then the rest after a day.", "worker"))
+        repeat(260) { i ->
+            past("project:infra", "tool_call", buildJsonObject {
+                put("call_id", "old$i"); put("name", "Bash"); put("kind", "bash")
+                put("input", buildJsonObject { put("command", "uptime # $i") }); put("summary", "Bash uptime")
+            }, "t-old")
+        }
         past("project:infra", "message", msg("user", "Rebuild the VM image with the new kernel.", "aetheris"))
         pastTurn("project:infra", "Rebuild the VM image", "worker")
         ts += 1800
@@ -307,6 +315,16 @@ object DemoBackend : Backend {
         seed()
         val all = events.filter { it.thread == thread && (before == null || it.id!! < before) }
         EventPage(all.takeLast(limit.coerceIn(1, 500)), all.size > limit)
+    }
+
+    override fun search(q: String, thread: String?, limit: Int): List<Event> = synchronized(lock) {
+        seed()
+        val needle = q.trim().lowercase()
+        if (needle.length < 3) throw ApiError(422, "q needs at least 3 characters")
+        events.asReversed().filter { e ->
+            e.kind == "message" && (thread == null || e.thread == thread) && e.str("role") in setOf("user", "assistant") &&
+                (e.str("text") ?: "").lowercase().contains(needle)
+        }.take(limit.coerceIn(1, 50))
     }
 
     override fun send(thread: String, text: String, clientId: String, to: String?, attachments: List<String>): OkText {

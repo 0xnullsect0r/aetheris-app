@@ -113,6 +113,13 @@ class Api(private val server: String, private val token: String = "") : Backend 
         return EventPage(evs, (o["more"] as? JsonPrimitive)?.booleanOrNull ?: false)
     }
 
+    override fun search(q: String, thread: String?, limit: Int): List<Event> {
+        val o = json.parseToJsonElement(text(req(url("api", "a", "search", query = mapOf(
+            "q" to q, "thread" to thread, "limit" to limit.toString(),
+        ))).get().build())).jsonObject
+        return (o["events"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(Event::from) } ?: emptyList()
+    }
+
     override fun send(thread: String, text: String, clientId: String, to: String?, attachments: List<String>): OkText =
         json.decodeFromString(text(sendRequest(thread, text, clientId, to, attachments)))
 

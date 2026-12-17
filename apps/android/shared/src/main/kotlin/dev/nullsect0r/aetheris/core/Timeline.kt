@@ -187,6 +187,9 @@ class ThreadStore(val threadId: String) {
     val newestId: Long? get() = events.lastEntry()?.key
     val size get() = events.size
 
+    /** Holds the persisted event [id] already. */
+    fun has(id: Long): Boolean = events.containsKey(id)
+
     fun live(turn: String): LiveTurn? = live[turn]
     fun liveTurns(): Map<String, LiveTurn> = HashMap(live)
 

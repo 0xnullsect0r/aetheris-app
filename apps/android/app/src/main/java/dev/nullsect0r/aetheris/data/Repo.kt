@@ -289,6 +289,38 @@ object Repo {
         }
     }
 
+    /** Server search in one thread, leaving out what's loaded already; empty when unreachable or unsupported. */
+    suspend fun searchOlder(id: String, q: String): List<Event> {
+        if (q.trim().length < 3) return emptyList()
+        val hits = try {
+            withContext(Dispatchers.IO) { api().search(q.trim(), id, 20) }
+        } catch (e: Exception) {
+            return emptyList()
+        }
+        val have = withContext(serial) { stores[id]?.let { s -> hits.filter { h -> h.id != null && s.has(h.id) }.map { it.id }.toSet() } ?: emptySet() }
+        return hits.filter { it.id !in have }
+    }
+
+    /** Pages a thread back until it holds event [eventId] (an older search hit); at most [pages] pages. */
+    suspend fun loadUntil(id: String, eventId: Long, pages: Int = 25) {
+        withContext(serial) {
+            val s = stores[id] ?: return@withContext
+            repeat(pages) {
+                val oldest = s.oldestId ?: return@withContext
+                if (!s.more || oldest <= eventId) return@withContext
+                val page = try {
+                    withContext(Dispatchers.IO) { api().events(id, before = oldest) }
+                } catch (e: Exception) {
+                    noteError(e)
+                    return@withContext
+                }
+                s.addPage(page.events, page.more, olderPage = true)
+                if (page.events.isEmpty()) s.more = false
+            }
+        }
+        withContext(serial) { publish(id) }
+    }
+
     // ------------------------------------------------------------------ writing
 
     /** Optimistic send: shown at once, matched to the echo by its client_id. */

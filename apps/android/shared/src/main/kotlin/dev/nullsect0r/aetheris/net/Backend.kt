@@ -16,6 +16,10 @@ interface Backend {
     fun events(thread: String, before: Long? = null, limit: Int = 200): EventPage
     fun send(thread: String, text: String, clientId: String, to: String?, attachments: List<String> = emptyList()): OkText
 
+    /** GET search: messages across all stored history containing [q] (3+ characters), newest first
+     *  (docs/protocol.md, "Reading"). Backends without the route answer 404: callers fall back to loaded messages. */
+    fun search(q: String, thread: String? = null, limit: Int = 20): List<Event> = emptyList()
+
     /** POST attachments: the raw image → its attachment object. */
     fun uploadAttachment(bytes: ByteArray, mime: String, name: String): Attachment
 

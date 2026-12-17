@@ -179,4 +179,14 @@ class DemoBackendTest {
         GlobalScope.launch(Dispatchers.Default) {
             DemoBackend.stream(null, { into += it }, {})
         }
+
+    @Test fun searchFindsHistoryBeyondTheFirstPage() {
+        val first = DemoBackend.events("project:infra")
+        assertTrue(first.more)
+        assertTrue(first.events.none { (it.str("text") ?: "").contains("Kernel rollout plan") })
+        val hits = DemoBackend.search("kernel rollout", "project:infra", 20)
+        assertEquals(1, hits.size)
+        assertTrue(hits[0].id!! < first.events.first().id!!)
+        assertTrue(DemoBackend.search("kernel rollout", "main", 20).isEmpty())
+    }
 }

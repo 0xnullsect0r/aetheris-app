@@ -202,6 +202,14 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
     val reversed = remember(all) { all.asReversed() }
+    LaunchedEffect(pendingJump, reversed) {
+        val key = pendingJump ?: return@LaunchedEffect
+        val at = reversed.indexOfFirst { it.key == key }
+        if (at >= 0) {
+            pendingJump = null
+            list.scrollToItem(at)
+        }
+    }
     val playing by VoicePlayer.playing.collectAsState()
     val reading by ReadAloud.speaking.collectAsState()
     // Search within the thread: the bar replaces the title; results list the loaded messages that
@@ -209,6 +217,8 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
     var searching by rememberSaveable(threadId) { mutableStateOf(false) }
     var query by rememberSaveable(threadId) { mutableStateOf("") }
     var highlight by rememberSaveable(threadId) { mutableStateOf<String?>(null) }
+    // An older search hit to scroll to once its page has loaded (SearchResults → Repo.loadUntil).
+    var pendingJump by remember(threadId) { mutableStateOf<String?>(null) }
     var unread by remember(threadId) { mutableIntStateOf(0) }
     val atBottom by remember { derivedStateOf { list.firstVisibleItemIndex <= 1 } }
 
@@ -281,7 +291,15 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
             Hairline(color = Ae.c.lineStrong)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    searching -> SearchResults(ui, query, isMain) { key ->
+                    searching -> SearchResults(ui, query, isMain, threadId, onOpenOlder = { eventId ->
+                        // An older hit: page back until it's loaded, then jump to it (pendingJump below).
+                        highlight = query.takeIf { it.isNotBlank() }
+                        searching = false
+                        scope.launch {
+                            Repo.loadUntil(threadId, eventId)
+                            pendingJump = "m$eventId"
+                        }
+                    }) { key ->
                         val at = reversed.indexOfFirst { it.key == key }
                         highlight = query.takeIf { it.isNotBlank() }
                         searching = false
@@ -903,15 +921,28 @@ private fun SearchBar(query: String, onChange: (String) -> Unit, onClose: () -> 
     }
 }
 
-/** The loaded messages that match, newest first, each an excerpt with the matches marked; tap opens it in the thread. */
+/** The loaded messages that match, newest first, each an excerpt with the matches marked; tap opens it in the thread.
+ *  Below them, older matches the server found across all history (tap loads back to it). */
 @Composable
-private fun SearchResults(ui: ThreadUi, query: String, isMain: Boolean, onOpen: (String) -> Unit) {
+private fun SearchResults(ui: ThreadUi, query: String, isMain: Boolean, threadId: String, onOpenOlder: (Long) -> Unit, onOpen: (String) -> Unit) {
     val matches = remember(ui.items, query) { ThreadSearch.filter(ui.items, query).asReversed() }
     val count = remember(matches, query) { ThreadSearch.count(matches, query) }
+    var older by remember(threadId) { mutableStateOf<Pair<String, List<dev.nullsect0r.aetheris.core.Event>>>("" to emptyList()) }
+    var searchingOlder by remember { mutableStateOf(false) }
+    LaunchedEffect(query, threadId) {
+        val q = query.trim()
+        if (q.length < 3) { older = "" to emptyList(); return@LaunchedEffect }
+        kotlinx.coroutines.delay(300)
+        searchingOlder = true
+        val hits = Repo.searchOlder(threadId, q)
+        older = q to hits
+        searchingOlder = false
+    }
+    val olderHits = if (older.first == query.trim()) older.second else emptyList()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)) {
         item("summary") {
             val line = when {
-                query.isBlank() -> "Type to search the messages loaded in this conversation."
+                query.isBlank() -> "Type to search this conversation."
                 matches.isEmpty() -> "Nothing matches \u201c${query.trim()}\u201d in the loaded messages."
                 else -> "$count ${if (count == 1) "match" else "matches"} in ${matches.size} ${if (matches.size == 1) "message" else "messages"}"
             }
@@ -939,8 +970,38 @@ private fun SearchResults(ui: ThreadUi, query: String, isMain: Boolean, onOpen: 
             }
             Hairline()
         }
-        if (ui.more && query.isNotBlank()) item("older") {
-            Text("Older messages aren't loaded yet: scroll up in the conversation to search further back.", style = AeType.small, color = Ae.c.label, modifier = Modifier.padding(20.dp))
+        if (olderHits.isNotEmpty()) {
+            item("older-head") {
+                Text("OLDER MESSAGES", style = AeType.labelBold, color = Ae.c.label, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp))
+            }
+            items(olderHits, key = { "o${it.id}" }) { e ->
+                val role = e.str("role")
+                val who = when {
+                    role == "user" && e.str("source") == "aetheris" -> "AETHERIS → WORKER"
+                    role == "user" -> "YOU"
+                    e.str("source") == "worker" -> "WORKER"
+                    else -> "AETHERIS"
+                }
+                val text = e.str("text").orEmpty()
+                val snippet = remember(text, query) { TextSearch.snippet(TextSearch.plain(text), query, 70) }
+                Column(
+                    Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Load and show in the conversation") { e.id?.let(onOpenOlder) }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(who, style = AeType.labelBold, color = Ae.c.label)
+                        Spacer(Modifier.width(8.dp))
+                        Text(Format.relative(e.ts), style = AeType.monoSmall, color = Ae.c.label)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(highlighted(snippet, query, Ae.c), style = AeType.small, color = Ae.c.paper, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+                Hairline()
+            }
+        } else if (query.trim().length >= 3 && searchingOlder) item("older-wait") {
+            Text("Searching older messages…", style = AeType.small, color = Ae.c.label, modifier = Modifier.padding(20.dp))
+        } else if (ui.more && query.isNotBlank() && query.trim().length < 3) item("older") {
+            Text("Type 3 or more characters to search older messages too.", style = AeType.small, color = Ae.c.label, modifier = Modifier.padding(20.dp))
         }
     }
 }
