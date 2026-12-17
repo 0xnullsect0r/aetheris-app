@@ -242,3 +242,13 @@ export function repeatStamp(ts: number, repeat: Repeated | undefined, clock: (t:
   const b = clock(ts);
   return `×${repeat.count} · ${a === b ? b : `${a}–${b}`}`;
 }
+
+/** Panel widths of the desktop workspace (px), within limits that keep the transcript readable. */
+export const PANEL = { rail: { min: 200, max: 480, def: 256 }, insp: { min: 280, max: 720, def: 384 }, centerMin: 480 } as const;
+
+/** Clamps a dragged panel width: its own limits, and never squeezing the centre below PANEL.centerMin. */
+export function clampPanel(which: "rail" | "insp", px: number, viewport: number, other: number): number {
+  const lim = PANEL[which];
+  const room = viewport - other - PANEL.centerMin;
+  return Math.round(Math.max(lim.min, Math.min(lim.max, room, px)));
+}

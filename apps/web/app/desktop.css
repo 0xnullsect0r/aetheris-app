@@ -488,3 +488,10 @@ button.dp-target:hover b { text-decoration: underline; text-underline-offset: 3p
 /* a transcript item (an anchor for the palette's message search); flashes when jumped to */
 .dt-it { min-width: 0; }
 .dt-it[data-flash] { outline: var(--border) solid var(--accent-bright); outline-offset: 4px; }
+/* column drag handles (Splitter.tsx): a thin hit area on the edge, a line on hover/drag/focus */
+.dk { position: relative; }
+.dk-split { position: absolute; top: 0; bottom: 28px; width: 7px; z-index: 5; cursor: col-resize; touch-action: none; }
+.dk-split::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: transparent; }
+.dk-split:hover::after, .dk-split:focus-visible::after { background: var(--accent-bright); }
+.dk-split:focus-visible { outline: none; }
+body[data-resizing] { cursor: col-resize; user-select: none; }

@@ -35,6 +35,35 @@ await page.waitForTimeout(1500);
 check(await page.isVisible(".dk-insp"), "desktop workspace with inspector at 1440");
 await shot(page, "1440-main");
 
+// Drag handles: widen the sidebar 120 px, keep it across a reload, double-click to reset.
+{
+  const railW = async () => (await page.locator(".dk-rail").first().boundingBox()).width;
+  const before = await railW();
+  const h = await page.locator(".dk-split[aria-label='Resize the sidebar']").boundingBox();
+  await page.mouse.move(h.x + h.width / 2, h.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(h.x + h.width / 2 + 60, h.y + 200, { steps: 4 });
+  await page.mouse.move(h.x + h.width / 2 + 120, h.y + 200, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  const after = await railW();
+  check(Math.abs(after - before - 120) <= 2, `dragging the sidebar edge widens it (${Math.round(before)} → ${Math.round(after)})`);
+  await shot(page, "1440-resized");
+  await page.reload();
+  await page.waitForSelector(".dk-row");
+  check(Math.abs((await railW()) - after) <= 2, "the width survives a reload");
+  await page.dblclick(".dk-split[aria-label='Resize the sidebar']");
+  await page.waitForTimeout(200);
+  check(Math.abs((await railW()) - before) <= 2, "double-click resets the width");
+  const ih = page.locator(".dk-split[aria-label='Resize the inspector']");
+  const iw0 = Number(await ih.getAttribute("aria-valuenow"));
+  await ih.focus();
+  await page.keyboard.press("ArrowLeft");
+  check(Number(await ih.getAttribute("aria-valuenow")) === iw0 + 16, "← on the inspector handle widens it by 16 px");
+  await page.dblclick(".dk-split[aria-label='Resize the inspector']");
+  await page.locator(".dk-pane__bar").first().click();
+}
+
 // Palette: fuzzy jump.
 await page.keyboard.press("Control+k");
 await page.keyboard.type("lapb");

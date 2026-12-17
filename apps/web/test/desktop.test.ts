@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { describe, expect, it } from "vitest";
 import { fuzzy, rank } from "@/lib/fuzzy";
-import { groupRepeats, searchMessages, systemPreview } from "@/lib/workspace";
+import { clampPanel, groupRepeats, PANEL, searchMessages, systemPreview } from "@/lib/workspace";
 import { freshCursor, historyDown, historyUp, pushHistory, readHistory } from "@/lib/history";
 import { completeSlash, parseSlash, SLASH_COMMANDS, slashMenu } from "@/lib/slash";
 import { apply, emptyThread, type AeEvent, type ToolStep } from "@/lib/timeline";
@@ -222,5 +222,14 @@ describe("searchMessages", () => {
     expect(r.map((h) => [h.thread, h.key, h.who])).toEqual([["project:lapboard", "b", "you"], ["main", "a", "Aetheris"]]);
     expect(r[1].snippet).toContain("Play review passed");
     expect(searchMessages(states, "pl")).toEqual([]);
+  });
+});
+
+describe("clampPanel", () => {
+  it("keeps panels within their limits and the centre at least 480 px", () => {
+    expect(clampPanel("rail", 100, 1600, 384)).toBe(PANEL.rail.min);
+    expect(clampPanel("rail", 900, 2560, 384)).toBe(PANEL.rail.max);
+    expect(clampPanel("insp", 700, 1200, 256)).toBe(1200 - 256 - 480);
+    expect(clampPanel("insp", 333.4, 1600, 256)).toBe(333);
   });
 });

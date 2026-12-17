@@ -12,25 +12,31 @@ import { Inspector } from "@/components/desktop/Inspector";
 import { Palette, ShortcutSheet, type PaletteItem } from "@/components/desktop/Palette";
 import { interruptible, Pane, titleOf } from "@/components/desktop/Pane";
 import { Rail } from "@/components/desktop/Rail";
+import { Splitter } from "@/components/desktop/Splitter";
 import { PriorityPicker, PriorityPrompt, UsagePanel, UsageWidget } from "@/components/usage/Usage";
 import type { AeEvent } from "@/lib/timeline";
 import { shownUsage } from "@/lib/usage";
-import { searchMessages, workerCounts } from "@/lib/workspace";
+import { clampPanel, PANEL, searchMessages, workerCounts } from "@/lib/workspace";
 
 interface Prefs {
   rail: boolean;
   insp: boolean;
   tools: boolean;
+  /** Dragged widths in px (null: the default). */
+  railW: number | null;
+  inspW: number | null;
 }
+const DEFAULT_PREFS: Prefs = { rail: true, insp: true, tools: false, railW: null, inspW: null };
 const PREFS_KEY = "ae:desk";
 const SEEN_KEY = "ae:seen";
 
 function loadPrefs(): Prefs {
   try {
     const v = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") as Partial<Prefs>;
-    return { rail: v.rail !== false, insp: v.insp !== false, tools: v.tools === true };
+    const w = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+    return { rail: v.rail !== false, insp: v.insp !== false, tools: v.tools === true, railW: w(v.railW), inspW: w(v.inspW) };
   } catch {
-    return { rail: true, insp: true, tools: false };
+    return DEFAULT_PREFS;
   }
 }
 
@@ -49,7 +55,7 @@ const timeOf = (ts: number) => new Date(ts * 1000).toLocaleTimeString([], { hour
  */
 export function DesktopApp({ app, current }: { app: App; current: string }) {
   const router = useRouter();
-  const [prefs, setPrefs] = useState<Prefs>({ rail: true, insp: true, tools: false });
+  const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
   useEffect(() => setPrefs(loadPrefs()), []);
   const setPref = useCallback((p: Partial<Prefs>) => {
     setPrefs((cur) => {
@@ -365,7 +371,28 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
       {!prefs.insp ? <button type="button" onClick={() => setPref({ insp: true })} title="Show the inspector"><span className="dk-key">{mod}+I</span><span className="dk-corner__word"> inspector</span></button> : null}
     </span>
   );
-  const cols = `${prefs.rail ? "minmax(15rem, 17rem)" : "3.25rem"} minmax(0, 1fr)${prefs.insp ? " clamp(21rem, 24vw, 30rem)" : ""}`;
+  // Column widths: dragged (Splitter) or the defaults; re-clamped to the window so the centre stays readable.
+  const [vw, setVw] = useState(1440);
+  useEffect(() => {
+    const on = () => setVw(window.innerWidth);
+    on();
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  const [drag, setDrag] = useState<{ railW?: number; inspW?: number }>({});
+  const inspDefault = Math.min(PANEL.insp.max, Math.max(PANEL.insp.min, Math.round(vw * 0.24)));
+  const railRaw = drag.railW ?? prefs.railW ?? PANEL.rail.def;
+  const inspRaw = drag.inspW ?? prefs.inspW ?? inspDefault;
+  const railW = prefs.rail ? clampPanel("rail", railRaw, vw, prefs.insp ? inspRaw : 0) : 52;
+  const inspW = prefs.insp ? clampPanel("insp", inspRaw, vw, railW) : 0;
+  const cols = `${railW}px minmax(0, 1fr)${prefs.insp ? ` ${inspW}px` : ""}`;
+  const resize = (which: "railW" | "inspW") => (px: number, done: boolean) => {
+    const v = clampPanel(which === "railW" ? "rail" : "insp", px, vw, which === "railW" ? inspW : railW);
+    if (done) {
+      setDrag({});
+      setPref({ [which]: v });
+    } else setDrag({ [which]: v });
+  };
 
   return (
     <WorkspaceContext.Provider value={ws}>
@@ -387,6 +414,8 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
             </>
           )}
         </main>
+        {prefs.rail ? <Splitter side="rail" width={railW} at={railW} min={PANEL.rail.min} max={PANEL.rail.max} label="Resize the sidebar" onChange={resize("railW")} onReset={() => setPref({ railW: null })} /> : null}
+        {prefs.insp ? <Splitter side="insp" width={inspW} at={vw - inspW} min={PANEL.insp.min} max={PANEL.insp.max} label="Resize the inspector" onChange={resize("inspW")} onReset={() => setPref({ inspW: null })} /> : null}
         {prefs.insp ? <Inspector app={app} thread={activeId} info={activeInfo} tab={tab} setTab={setTab} onClose={() => setPref({ insp: false })} corner={corner} /> : null}
         <footer className="dk-status" role="status" aria-label="Status">
           <span className="dk-status__conn" data-ok={app.connected}>{app.connected ? "live" : "reconnecting"}</span>
