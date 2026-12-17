@@ -106,6 +106,34 @@ describe("phones", () => {
     expect(c instanceof Response && c.status).toBe(401);
   });
 
+  it("setting a phone's watch up again replaces its previous watch device, and clears legacy duplicates", async () => {
+    await (await import("@/app/api/auth/setup/route")).POST(req("/api/auth/setup", { name: "Ari", password: "correct horse battery" }));
+    const { createDevice, listDevices } = await import("@/lib/devices");
+    const phone = createDevice("Pixel 11 Pro XL");
+    const other = createDevice("Tablet");
+    // Two watches paired before parent_id existed (same name, no parent), and an unrelated device.
+    createDevice("Pixel 11 Pro XL watch");
+    createDevice("Pixel 11 Pro XL watch");
+    const codeFor = (await import("@/app/api/device/pair-code/route")).POST;
+    const pair = (await import("@/app/api/device/pair/route")).POST;
+    const setUpWatch = async (by: string) => {
+      const c = await (await codeFor(req("/api/device/pair-code", {}, { authorization: `Bearer ${by}` }))).json();
+      const r = await pair(req("/api/device/pair", { code: c.code, name: "Pixel 11 Pro XL watch" }));
+      expect(r.status).toBe(200);
+      return (await r.json()).token as string;
+    };
+    await setUpWatch(phone.token);
+    const second = await setUpWatch(phone.token);
+    const names = listDevices().map((d) => d.name).sort();
+    expect(names).toEqual(["Pixel 11 Pro XL", "Pixel 11 Pro XL watch", "Tablet"]);
+    const { deviceFromRequest } = await import("@/lib/devices");
+    expect(deviceFromRequest(req("/api/a/threads", undefined, { authorization: `Bearer ${second}` }))?.name).toBe("Pixel 11 Pro XL watch");
+    // Another phone's watch is its own.
+    const c = await (await codeFor(req("/api/device/pair-code", { name: "Tablet watch" }, { authorization: `Bearer ${other.token}` }))).json();
+    expect((await pair(req("/api/device/pair", { code: c.code }))).status).toBe(200);
+    expect(listDevices().length).toBe(4);
+  });
+
   it("settings default to voice and dictation off, and only known keys are stored", async () => {
     const { getSettings, setSettings } = await import("@/lib/db");
     expect(getSettings()).toEqual({ voiceReplies: false, dictation: false, showThinking: false, notifyQuestions: true, notifyMessages: true, notifyMilestones: true });

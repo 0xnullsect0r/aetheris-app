@@ -296,7 +296,7 @@ private fun InstanceCard(inst: InstanceInfo, server: String, onChange: () -> Uni
                 Column {
                     Text(inst.name.ifBlank { "Aetheris" }, style = AeType.name, color = Ae.c.bone)
                     Text(
-                        InstanceUrl.host(server) + (inst.version?.let { " · v$it" } ?: ""),
+                        InstanceUrl.host(server) + (inst.version?.let { " · v" + it.removePrefix("v") } ?: ""),
                         style = AeType.mono, color = Ae.c.paper,
                     )
                 }

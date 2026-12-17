@@ -17,11 +17,11 @@ export interface Device {
   last_seen: number | null;
 }
 
-export function createDevice(name: string): { token: string; device: Device } {
+export function createDevice(name: string, parentId: number | null = null): { token: string; device: Device } {
   const token = "adv_" + randomBytes(32).toString("base64url");
   const t = now();
   const clean = name.trim().slice(0, 80) || "Phone";
-  const r = run("INSERT INTO devices (name, token_hash, created_at) VALUES (?, ?, ?)", clean, sha(token), t);
+  const r = run("INSERT INTO devices (name, token_hash, created_at, parent_id) VALUES (?, ?, ?, ?)", clean, sha(token), t, parentId);
   return { token, device: { id: Number(r.lastInsertRowid), name: clean, created_at: t, last_seen: null } };
 }
 
@@ -45,12 +45,14 @@ export function deviceFromRequest(req: Request): Device | null {
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-export function createPairCode(name = "Phone"): { code: string; expiresAt: number } {
+/** `parentId`: the paired phone that asked for this code (its watch); the device it pairs replaces that phone's
+ *  previous watch. */
+export function createPairCode(name = "Phone", parentId: number | null = null): { code: string; expiresAt: number } {
   run("DELETE FROM pair_codes WHERE expires_at < ?", now());
   let code = "";
   for (let i = 0; i < 8; i++) code += ALPHABET[randomInt(ALPHABET.length)];
   const expiresAt = now() + 600;
-  run("INSERT INTO pair_codes (code_hash, name, expires_at) VALUES (?, ?, ?)", sha(code), name.slice(0, 80), expiresAt);
+  run("INSERT INTO pair_codes (code_hash, name, expires_at, parent_id) VALUES (?, ?, ?, ?)", sha(code), name.slice(0, 80), expiresAt, parentId);
   return { code, expiresAt };
 }
 
@@ -59,9 +61,15 @@ export const normPairCode = (code: string) => code.toUpperCase().replace(/[^A-Z0
 /** Trades a code for a device token; null when the code is unknown, spent or expired. */
 export function redeemPairCode(code: string, deviceName?: string): { token: string; device: Device } | null {
   const h = sha(normPairCode(code));
-  const row = one<{ name: string; expires_at: number }>("SELECT name, expires_at FROM pair_codes WHERE code_hash = ?", h);
+  const row = one<{ name: string; expires_at: number; parent_id: number | null }>("SELECT name, expires_at, parent_id FROM pair_codes WHERE code_hash = ?", h);
   if (!row) return null;
   if (Number(run("DELETE FROM pair_codes WHERE code_hash = ?", h).changes) !== 1) return null;
   if (row.expires_at < now()) return null;
-  return createDevice(deviceName?.trim() || row.name);
+  const name = deviceName?.trim() || row.name;
+  if (row.parent_id != null) {
+    // Setting the phone's watch up again: the new device replaces the old one(s). Before parent_id was
+    // stored, each setup added a device; those (no parent, the same name) go too.
+    run("DELETE FROM devices WHERE parent_id = ? OR (parent_id IS NULL AND name = ?)", row.parent_id, name.slice(0, 80));
+  }
+  return createDevice(name, row.parent_id);
 }

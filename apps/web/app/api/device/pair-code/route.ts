@@ -12,7 +12,8 @@ const Body = z.object({ name: z.string().trim().min(1).max(80).optional() });
 
 /**
  * A paired phone makes a pairing code for a companion (its watch: Settings → Set up watch), which
- * then pairs through /api/device/pair as its own device, revocable on its own. Device token only;
+ * then pairs through /api/device/pair as its own device, revocable on its own. Setting the watch up
+ * again replaces the phone's previous watch device rather than adding one more. Device token only;
  * 10 codes an hour per device.
  */
 export async function POST(req: Request) {
@@ -21,7 +22,7 @@ export async function POST(req: Request) {
   if (!allowAttempt(`pair-code:${d.id}`, 10, 60 * 60_000)) return NextResponse.json({ error: "Too many codes. Wait a while." }, { status: 429 });
   const p = Body.safeParse(await req.json().catch(() => ({})));
   const name = (p.success && p.data.name) || `${d.name} watch`;
-  const { code, expiresAt } = createPairCode(name);
+  const { code, expiresAt } = createPairCode(name, d.id);
   audit("device.pair_code", `${d.name} -> ${name}`);
   return NextResponse.json({ code, expiresAt });
 }

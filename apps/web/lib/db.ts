@@ -64,6 +64,12 @@ export const MIGRATIONS: Migration[] = [
   ALTER TABLE devices ADD COLUMN push_auth TEXT;
   ALTER TABLE devices ADD COLUMN push_failures INTEGER NOT NULL DEFAULT 0;
   `,
+  // A phone's watch (Settings → Set up watch): which device made it, so setting the watch up again
+  // replaces it instead of adding another device each time.
+  `
+  ALTER TABLE devices ADD COLUMN parent_id INTEGER;
+  ALTER TABLE pair_codes ADD COLUMN parent_id INTEGER;
+  `,
 ];
 
 declare global {
