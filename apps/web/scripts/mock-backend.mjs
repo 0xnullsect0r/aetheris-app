@@ -248,7 +248,12 @@ async function quietTurn(thread, actor, end, lost = false) {
   // client's replay: clients see "running" with no open turn.
   // A long history: the plan below is older than the newest 200 events, so only GET /search finds it at first.
   emit("project:infra", "message", { role: "assistant", text: "Kernel rollout plan: canary on the build VM first, then the rest after a day.", source: "worker" });
-  for (let i = 0; i < 260; i++) emit("project:infra", "tool_call", { call_id: `old${i}`, name: "Bash", kind: "bash", input: { command: `uptime # ${i}` }, summary: "Bash uptime", parent: null }, "t-old");
+  emit("project:infra", "turn_start", { actor: "w9e8f", label: "builder w9e8f" }, "t-old");
+  for (let i = 0; i < 130; i++) {
+    emit("project:infra", "tool_call", { call_id: `old${i}`, name: "Bash", kind: "bash", input: { command: `uptime # ${i}` }, summary: "Bash uptime", parent: null }, "t-old");
+    emit("project:infra", "tool_result", { call_id: `old${i}`, output: "up 3 days", is_error: false, truncated: false }, "t-old");
+  }
+  emit("project:infra", "turn_end", { seconds: 650, thinking_seconds: 0, tool_calls: 130, bash_calls: 130, status: "done" }, "t-old");
   emit("project:infra", "message", { role: "user", text: "Rebuild the VM image with the new kernel.", source: "aetheris" });
   await scriptedTurn("project:infra", "Rebuild the VM image", "worker");
   setWorker("project:infra", { state: "running", activity: "14 steps this turn, last activity 0 min ago: `Bash` cargo build --release", last_activity: now() });
