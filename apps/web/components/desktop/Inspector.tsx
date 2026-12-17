@@ -58,7 +58,7 @@ function ToolDetail({ app, thread, callId, onClose }: { app: App; thread: string
         <button type="button" className="dk-iconbtn" onClick={onClose} aria-label="Close the tool detail"><XIcon /></button>
       </div>
       <dl className="dk-kv">
-        <KV k="Status">{!r ? "running…" : r.isError ? "error" : "done"}{r?.truncated ? " · output cut by the backend" : ""}</KV>
+        <KV k="Status">{!r ? (turn.end ? "no result (the turn ended without it)" : "running…") : r.isError ? "error" : "done"}{r?.truncated ? " · output cut by the backend" : ""}</KV>
         <KV k="Tool">{step.name} <span className="dk-dim">({step.kind})</span></KV>
         <KV k="Started">{clock(step.ts)} <span className="dk-dim">· turn {clock(turn.started)}</span></KV>
         {parent ? <KV k="Inside">{toolTitle(parent.step).name}({toolTitle(parent.step).arg})</KV> : null}
@@ -78,7 +78,7 @@ function ToolDetail({ app, thread, callId, onClose }: { app: App; thread: string
             {r.output || step.name === "Edit" || step.name === "MultiEdit" ? <OutputLines step={step} full /> : "(no output)"}
           </div>
         ) : (
-          <p className="dk-dim">Still running…</p>
+          <p className="dk-dim">{turn.end ? "No result came back before the turn ended." : "Still running…"}</p>
         )}
         {r?.attachments.length ? <ImageStrip images={r.attachments} compact /> : null}
       </div>

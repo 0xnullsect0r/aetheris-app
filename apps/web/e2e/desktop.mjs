@@ -153,6 +153,15 @@ await page.locator(".dk-palette li:has(.dk-palette__group:has-text('Messages')) 
 await page.waitForSelector(".dt-it[data-flash]", { timeout: 3000 });
 check(true, "picking a message hit jumps to it and flashes it");
 
+// A finished turn whose tool result never came says "no result", not "running…" forever.
+await page.click(".dk-pane__bar");
+await page.keyboard.press("/");
+await page.keyboard.type("Status? #lost");
+await page.keyboard.press("Enter");
+await page.waitForSelector(".dt-tool[data-state='lost']", { timeout: 8000 });
+check((await page.locator(".dt-tool[data-state='lost'] .dt-tool__run").first().textContent()) === "no result", "a lost tool result reads 'no result' once the turn ended");
+await page.click(".dk-pane__bar");
+
 // Shortcut sheet; rail and inspector toggles.
 await page.keyboard.press("?");
 await page.waitForSelector(".dk-sheet");

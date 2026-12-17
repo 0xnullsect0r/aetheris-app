@@ -42,11 +42,12 @@ export function OutputLines({ step, full }: { step: ToolStep; full: boolean }) {
   );
 }
 
-function ToolRow({ step, nested, thread, depth = 0 }: { step: ToolStep; nested: Step[]; thread: string; depth?: number }) {
+function ToolRow({ step, nested, thread, depth = 0, ended = false }: { step: ToolStep; nested: Step[]; thread: string; depth?: number; ended?: boolean }) {
   const ws = useWorkspace();
   const [full, setFull] = useState(false);
   const t = toolTitle(step);
-  const state = !step.result ? "running" : step.result.isError ? "error" : "ok";
+  // A finished turn whose tool never reported back (a lost result): say so instead of "running…" forever.
+  const state = !step.result ? (ended ? "lost" : "running") : step.result.isError ? "error" : "ok";
   const selected = ws.selected?.thread === thread && ws.selected.callId === step.callId;
   const hasOut = !!step.result && (!!step.result.output || !!editDiff(step) || !!resultSummary(step));
   return (
@@ -55,7 +56,7 @@ function ToolRow({ step, nested, thread, depth = 0 }: { step: ToolStep; nested: 
         <span className="dt-dot" aria-hidden>●</span>
         <span className="dt-tool__name">{t.name}</span>
         {t.arg ? <span className="dt-tool__arg">({t.arg})</span> : null}
-        {state === "running" ? <span className="dt-tool__run">running…</span> : null}
+        {state === "running" ? <span className="dt-tool__run">running…</span> : state === "lost" ? <span className="dt-tool__run" title="The turn ended without this call's result">no result</span> : null}
         {step.result?.truncated ? <span className="dt-tool__run">cut</span> : null}
       </button>
       {!ws.toolsCollapsed && hasOut ? (
@@ -67,7 +68,7 @@ function ToolRow({ step, nested, thread, depth = 0 }: { step: ToolStep; nested: 
       {!ws.toolsCollapsed && step.result?.attachments.length ? <div className="dt-out__imgs"><ImageStrip images={step.result.attachments} compact /></div> : null}
       {nested.length ? (
         <div className="dt-nest" data-depth={depth + 1}>
-          {nested.map((c, i) => (c.type === "tool" ? <ToolRow key={c.callId} step={c} nested={[]} thread={thread} depth={depth + 1} /> : <ThinkingRow key={`t${i}`} step={c} />))}
+          {nested.map((c, i) => (c.type === "tool" ? <ToolRow key={c.callId} step={c} nested={[]} thread={thread} depth={depth + 1} ended={ended} /> : <ThinkingRow key={`t${i}`} step={c} />))}
         </div>
       ) : null}
     </div>
@@ -158,7 +159,7 @@ function TurnView({ turn, messages, who, thread, canInterrupt }: { turn: Turn; m
           {flow.map((e) => {
             if (e.type === "message") return <Said key={e.message.key} m={e.message} who={who} />;
             if (e.step.type === "thinking") return <ThinkingRow key={`th${e.ts}`} step={e.step} />;
-            return <ToolRow key={e.step.callId} step={e.step} nested={e.children} thread={thread} />;
+            return <ToolRow key={e.step.callId} step={e.step} nested={e.children} thread={thread} ended={!!turn.end} />;
           })}
           {running && turn.liveThinking ? <LiveThinking text={turn.liveThinking} /> : null}
           {running && turn.liveText ? <Said m={{ text: turn.liveText }} streaming /> : null}

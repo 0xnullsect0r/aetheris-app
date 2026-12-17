@@ -9,7 +9,7 @@
 // ended stays "background" for 3 minutes of recent activity before it reads "idle".
 // Receipts demo (docs/protocol.md, "Client behaviour: receipts"): a message containing "#silent" is
 // echoed but never answered (no turn), "#stall" starts a turn with one tool call and result and then
-// goes quiet forever, "#noreply" runs a turn that ends without a reply. "#long" runs a slow turn
+// goes quiet forever, "#noreply" runs a turn that ends without a reply, "#lost" one whose tool result never came. "#long" runs a slow turn
 // with every kind of step (Grep, Read with an image, Edit, a sub-agent with nested calls, a long
 // and a failing Bash). `interrupt` ends a running scripted turn with status "interrupted".
 //
@@ -210,7 +210,7 @@ async function longBody(thread, text, actor, turn, t0) {
 }
 
 /** A turn that never replies: one tool call and its result, then nothing (stall) or a bare turn_end. */
-async function quietTurn(thread, actor, end) {
+async function quietTurn(thread, actor, end, lost = false) {
   const turn = rid("t");
   const w = threads[thread]?.worker;
   const mine = actor === "aetheris" ? null : w;
@@ -221,7 +221,8 @@ async function quietTurn(thread, actor, end) {
   const id = rid("toolu_");
   emit(thread, "tool_call", { call_id: id, name: "workers", kind: "tool", input: { action: "list" }, summary: "workers list", parent: null }, turn);
   await sleep(500);
-  emit(thread, "tool_result", { call_id: id, output: "w1a2b [builder] lapboard — idle", is_error: false, truncated: false }, turn);
+  // "#lost": the call's result never arrives, then the turn ends anyway (seen live after a failover).
+  if (!lost) emit(thread, "tool_result", { call_id: id, output: "w1a2b [builder] lapboard — idle", is_error: false, truncated: false }, turn);
   if (!end) return;
   await sleep(400);
   emit(thread, "turn_end", { seconds: 1.5, thinking_seconds: 0, tool_calls: 1, bash_calls: 0, status: "done" }, turn);
@@ -333,7 +334,7 @@ http
       json(res, 202, { ok: true, event_id: e.id });
       const actor = t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris";
       if (/#silent/.test(b.text || "")) return;
-      if (/#stall|#noreply/.test(b.text || "")) return void quietTurn(seg[1], actor, /#noreply/.test(b.text));
+      if (/#stall|#noreply|#lost/.test(b.text || "")) return void quietTurn(seg[1], actor, /#noreply|#lost/.test(b.text), /#lost/.test(b.text));
       void scriptedTurn(seg[1], (b.text || "") + (atts.length ? " image" : ""), t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris", /#long/.test(b.text || ""));
       return;
     }
