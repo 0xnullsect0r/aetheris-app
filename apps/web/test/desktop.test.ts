@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { describe, expect, it } from "vitest";
 import { fuzzy, rank } from "@/lib/fuzzy";
-import { systemPreview } from "@/lib/workspace";
+import { groupRepeats, searchMessages, systemPreview } from "@/lib/workspace";
 import { freshCursor, historyDown, historyUp, pushHistory, readHistory } from "@/lib/history";
 import { completeSlash, parseSlash, SLASH_COMMANDS, slashMenu } from "@/lib/slash";
 import { apply, emptyThread, type AeEvent, type ToolStep } from "@/lib/timeline";
@@ -183,5 +183,44 @@ describe("systemPreview", () => {
   it("drops a leading system note and truncates", () => {
     expect(systemPreview("(system: note) Quiet period ended.")).toBe("Quiet period ended.");
     expect(systemPreview("x".repeat(200), 10)).toBe("xxxxxxxxx…");
+  });
+});
+
+describe("systemPreview picks the event, not the instruction", () => {
+  it("skips the brain's instructions", () => {
+    const t = "(system: worker events.) Check these:\n- Project that says DONE: verify it (repo, live site, CI) before believing it.\n- the connected-riding thread's agent sent a MILESTONE: findings so far";
+    expect(systemPreview(t)).toBe("the connected-riding thread's agent sent a MILESTONE: findings so far");
+  });
+  it("host events count as events", () => {
+    expect(systemPreview("(system: x)\n- AriPC is back, but copying the standby's work back to it failed")).toBe("AriPC is back, but copying the standby's work back to it failed");
+  });
+});
+
+describe("groupRepeats", () => {
+  type It = { type: string; text?: string; ts: number };
+  const sys = (text: string, ts: number): It => ({ type: "sys", text, ts });
+  const other = (ts: number): It => ({ type: "turn", ts });
+  const g = (xs: It[]) => groupRepeats(xs, (x) => (x.type === "sys" ? x.text! : null), (x) => x.ts);
+  it("folds consecutive identical system messages into the latest, with a count", () => {
+    const r = g([sys("a", 1), sys("a", 2), sys("a ", 3), other(4), sys("a", 5)]);
+    expect(r.map((x) => [x.item.ts, x.repeat?.count ?? 1, x.repeat?.firstTs])).toEqual([[3, 3, 1], [4, 1, undefined], [5, 1, undefined]]);
+  });
+  it("leaves different texts alone", () => {
+    expect(g([sys("a", 1), sys("b", 2)]).length).toBe(2);
+  });
+});
+
+describe("searchMessages", () => {
+  const msg = (key: string, text: string, ts: number, role: "user" | "assistant" | "system" = "assistant") =>
+    ({ type: "message", key, message: { key, ts, role, text, source: "aetheris", attachments: [] } }) as never;
+  it("finds messages across threads, newest first, skipping system inputs", () => {
+    const states = {
+      main: { items: [msg("a", "The Play review passed for v0.4.3", 10), msg("s", "(system:) play review", 30, "system")] },
+      "project:lapboard": { items: [msg("b", "waiting on the play review again", 20, "user")] },
+    };
+    const r = searchMessages(states, "PLAY REVIEW");
+    expect(r.map((h) => [h.thread, h.key, h.who])).toEqual([["project:lapboard", "b", "you"], ["main", "a", "Aetheris"]]);
+    expect(r[1].snippet).toContain("Play review passed");
+    expect(searchMessages(states, "pl")).toEqual([]);
   });
 });

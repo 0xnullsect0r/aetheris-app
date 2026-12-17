@@ -20,7 +20,7 @@ import { postJson } from "@/components/api";
 import { PriorityPicker, PriorityPrompt, UsagePanel, UsageWidget } from "@/components/usage/Usage";
 import { useQuiet } from "@/lib/quiet";
 import { shownUsage, type UsageAction } from "@/lib/usage";
-import { systemPreview } from "@/lib/workspace";
+import { groupRepeats, itemTs, repeatStamp, sysText, systemPreview, type Repeated } from "@/lib/workspace";
 import { backgroundFooter, badgeState, isWorking, needsLiveRow, plainActivity, rowLine } from "@/lib/worker-status";
 
 export const ago = (ts: number) => {
@@ -126,7 +126,7 @@ export function ReceiptLine({ r, clientId, text, act }: { r: Receipt; clientId?:
   );
 }
 
-function ItemView({ item, showThinking, who, onAnswer, receipt, act }: { item: Item; showThinking: boolean; who: string; onAnswer: (q: string, a: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; receipt?: Receipt; act: ReceiptActions }) {
+function ItemView({ item, showThinking, who, onAnswer, receipt, act, repeat }: { item: Item; repeat?: Repeated; showThinking: boolean; who: string; onAnswer: (q: string, a: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; receipt?: Receipt; act: ReceiptActions }) {
   switch (item.type) {
     case "turn":
       return <TurnBlock turn={item.turn} messages={item.messages} showThinking={showThinking} who={item.turn.actor && item.turn.actor !== "aetheris" ? who : "Aetheris"} />;
@@ -153,7 +153,7 @@ function ItemView({ item, showThinking, who, onAnswer, receipt, act }: { item: I
       if (m.role === "system") {
         return (
           <details className="msg msg--system">
-            <summary className="msg__label"><span className="msg__src">{m.source === "events" ? "Worker events" : "System"} · {clock(m.ts)}</span> <span className="msg__preview">{systemPreview(m.text)}</span></summary>
+            <summary className="msg__label"><span className="msg__src">{m.source === "events" ? "Worker events" : "System"} · {repeatStamp(m.ts, repeat, clock)}</span> <span className="msg__preview">{systemPreview(m.text)}</span></summary>
             <div className="msg__body"><Markdown text={m.text} /></div>
             <ImageStrip images={m.attachments ?? []} />
           </details>
@@ -313,8 +313,8 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
               </p>
             </div>
           ) : null}
-          {items.map((it) => (
-            <ItemView key={it.key} item={it} showThinking={!!settings?.showThinking} who={who} onAnswer={app.answer} receipt={byKey.get(it.key)} act={act} />
+          {groupRepeats(items, sysText, itemTs).map(({ item: it, repeat }) => (
+            <ItemView key={it.key} item={it} repeat={repeat} showThinking={!!settings?.showThinking} who={who} onAnswer={app.answer} receipt={byKey.get(it.key)} act={act} />
           ))}
           {liveRow ? <LiveWorkingRow activity={plainActivity(info?.worker?.activity)} label={who} /> : null}
           {footer ? <p className="bg-footer" role="status"><span className="bg-footer__dot" aria-hidden />{footer}</p> : null}

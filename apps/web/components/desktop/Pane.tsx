@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 "use client";
 
+import { groupRepeats, itemTs, sysText } from "@/lib/workspace";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { stateWord, threadState, type ReceiptActions } from "@/components/chat/ChatApp";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
@@ -113,6 +114,8 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
   const canInt = interruptible(info, app);
   const open = openQuestions(items);
   const newestOpen = open.at(-1) ?? null;
+  // A number key selects an option of the newest open question; Enter (or the same number) sends it.
+  const [chosen, setChosen] = useState<{ qid: string; n: number } | null>(null);
   const [since] = useState(() => Date.now() / 1000);
 
   useImperativeHandle(ref, () => ({
@@ -130,7 +133,22 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
     pick: (n) => {
       const q = newestOpen;
       if (!q || n < 1 || n > q.options.length) return false;
-      void app.answer(q.qid, q.options[n - 1]);
+      if (chosen?.qid === q.qid && chosen.n === n) {
+        setChosen(null);
+        void app.answer(q.qid, q.options[n - 1]);
+      } else setChosen({ qid: q.qid, n });
+      return true;
+    },
+    confirmPick: () => {
+      const q = newestOpen;
+      if (!q || !chosen || chosen.qid !== q.qid) return false;
+      setChosen(null);
+      void app.answer(q.qid, q.options[chosen.n - 1]);
+      return true;
+    },
+    cancelPick: () => {
+      if (!chosen) return false;
+      setChosen(null);
       return true;
     },
     canInterrupt: () => canInt,
@@ -159,8 +177,10 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
               <p>{project ? "Messages here go straight to this project's worker. Shift+Tab in the prompt to ask Aetheris about it instead." : "Ask Aetheris anything: what's running, start a project, plan something, or hand work to a builder."}</p>
             </div>
           ) : null}
-          {items.map((it) => (
-            <TranscriptItem key={it.key} item={it} thread={id} who={who} receipt={byKey.get(it.key)} act={act} onAnswer={app.answer} canInterrupt={canInt} keysFor={active ? newestOpen?.qid ?? null : null} />
+          {groupRepeats(items, sysText, itemTs).map(({ item: it, repeat }) => (
+            <div key={it.key} id={`it-${id}-${it.key}`} className="dt-it">
+            <TranscriptItem item={it} repeat={repeat} thread={id} who={who} receipt={byKey.get(it.key)} act={act} onAnswer={app.answer} canInterrupt={canInt} keysFor={active ? newestOpen?.qid ?? null : null} chosen={chosen && chosen.qid === newestOpen?.qid ? chosen.n : null} />
+            </div>
           ))}
           {liveRow ? <SpinnerLine since={since} esc={canInt} label={who} activity={plainActivity(info?.worker?.activity)} /> : null}
           {footer ? <p className="dt-bg" role="status"><span className="bg-footer__dot" aria-hidden />{footer}</p> : null}

@@ -9,7 +9,7 @@ import { SLASH_COMMANDS } from "@/lib/slash";
 
 export interface PaletteItem {
   id: string;
-  group: "Threads" | "Actions";
+  group: "Threads" | "Actions" | "Messages";
   label: string;
   /** Extra text matched too (cwd, state, …) and shown dim. */
   hint?: string;
@@ -19,6 +19,12 @@ export interface PaletteItem {
   run: () => void;
 }
 
+/** Indices of the first case-insensitive occurrence of `q` in `text` (for a message search hit). */
+function substringAt(text: string, q: string): number[] {
+  const i = text.toLowerCase().indexOf(q.toLowerCase());
+  return i < 0 ? [] : Array.from({ length: q.length }, (_, k) => i + k);
+}
+
 function Highlight({ text, indices }: { text: string; indices: number[] }) {
   if (!indices.length) return <>{text}</>;
   const set = new Set(indices);
@@ -26,14 +32,16 @@ function Highlight({ text, indices }: { text: string; indices: number[] }) {
 }
 
 /** Ctrl/Cmd+K: jump to any thread (fuzzy) or run an action. */
-export function Palette({ items, placeholder, onClose }: { items: PaletteItem[]; placeholder: string; onClose: () => void }) {
+export function Palette({ items, placeholder, onClose, search }: { items: PaletteItem[]; placeholder: string; onClose: () => void; search?: (q: string) => PaletteItem[] }) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   useEffect(() => input.current?.focus(), []);
   const hits = rank(items, q, (x) => x.label);
-  const shown = q ? hits : [...hits.filter((h) => h.item.group === "Threads"), ...hits.filter((h) => h.item.group === "Actions")];
+  // Typed 3+ characters: matching messages of the loaded threads come after threads and actions.
+  const found = search && q.trim().length >= 3 ? search(q.trim()).map((item) => ({ item, hit: { score: 0, indices: substringAt(item.label, q.trim()) } })) : [];
+  const shown = q ? [...hits, ...found] : [...hits.filter((h) => h.item.group === "Threads"), ...hits.filter((h) => h.item.group === "Actions")];
   const cur = Math.min(sel, Math.max(0, shown.length - 1));
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
@@ -81,7 +89,7 @@ export function Palette({ items, placeholder, onClose }: { items: PaletteItem[];
         <ul className="dk-palette__list" id="dk-palette-list" role="listbox" ref={list}>
           {shown.length === 0 ? <li className="dk-palette__none">Nothing matches.</li> : null}
           {shown.map((h, i) => {
-            const head = h.item.group !== lastGroup && !q ? h.item.group : null;
+            const head = h.item.group !== lastGroup && (!q || h.item.group === "Messages") ? h.item.group : null;
             lastGroup = h.item.group;
             return (
               <li key={h.item.id} role="option" aria-selected={i === cur}>
@@ -125,7 +133,7 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
     ["/", "Focus the prompt"],
     ["↑ / ↓ in an empty prompt", "Recall earlier messages of this thread"],
     ["Shift+Tab in the prompt", "Switch the target: worker / Aetheris"],
-    ["1 – 9", "Pick an option of the open question"],
+    ["1 – 9, Enter", "Choose an option of the open question, then send it (Esc cancels)"],
     ["g g / G, Home / End", "Top / bottom of the transcript"],
     ["j / k, PageUp / PageDown", "Scroll the transcript"],
     ["o", "Collapse / show tool output"],

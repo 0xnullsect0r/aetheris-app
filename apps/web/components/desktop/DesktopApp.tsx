@@ -5,6 +5,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { stateWord, threadState } from "@/components/chat/ChatApp";
+import { clock } from "@/components/chat/TurnBlock";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
 import { modKey, WorkspaceContext, type App, type ControlAction, type PaneHandle, type Workspace } from "@/components/desktop/context";
 import { Inspector } from "@/components/desktop/Inspector";
@@ -14,7 +15,7 @@ import { Rail } from "@/components/desktop/Rail";
 import { PriorityPicker, PriorityPrompt, UsagePanel, UsageWidget } from "@/components/usage/Usage";
 import type { AeEvent } from "@/lib/timeline";
 import { shownUsage } from "@/lib/usage";
-import { workerCounts } from "@/lib/workspace";
+import { searchMessages, workerCounts } from "@/lib/workspace";
 
 interface Prefs {
   rail: boolean;
@@ -217,6 +218,14 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
         step(key === "ArrowUp" || (key === "Tab" && e.shiftKey) ? -1 : 1);
         return;
       }
+      if (key === "Escape" && !typing && h?.cancelPick()) {
+        e.preventDefault();
+        return;
+      }
+      if (key === "Enter" && !typing && !mod && !e.shiftKey && h?.confirmPick()) {
+        e.preventDefault();
+        return;
+      }
       if (key === "Escape") {
         if (!h) return;
         if (typing && !h.promptFocused()) {
@@ -278,6 +287,30 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
   }, [palette, sheet, active, prefs, setPref, step, control, activeId, tab, collapseAll, turns.collapsed]);
 
   const mod = modKey();
+  // The palette's message search: loaded threads only (older history loads as you scroll).
+  const searchHits = useCallback(
+    (q: string): PaletteItem[] =>
+      searchMessages(app.states, q).map((h) => ({
+        id: `m:${h.thread}:${h.key}`,
+        group: "Messages",
+        label: h.snippet,
+        hint: `${h.thread === "main" ? "Aetheris" : titleOf(infoOf(h.thread))} · ${h.who} · ${clock(h.ts)}`,
+        run: () => {
+          go(h.thread);
+          let tries = 0;
+          const find = () => {
+            const el = document.getElementById(`it-${h.thread}-${h.key}`);
+            if (el) {
+              el.scrollIntoView({ block: "center" });
+              el.setAttribute("data-flash", "");
+              setTimeout(() => el.removeAttribute("data-flash"), 1600);
+            } else if (tries++ < 20) setTimeout(find, 100);
+          };
+          setTimeout(find, 50);
+        },
+      })),
+    [app.states, go, infoOf],
+  );
   const paletteItems = useMemo((): PaletteItem[] => {
     const list = threads ?? [];
     const threadItems: PaletteItem[] = (list.some((t) => t.id === "main") ? list : [infoOf("main")!, ...list]).map((t) => {
@@ -374,7 +407,7 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
           </span>
         </footer>
       </div>
-      {palette ? <Palette key={palette} items={paletteItems} placeholder={palette === "split" ? "Open which thread beside this one?" : "Jump to a thread or run a command…"} onClose={() => setPalette(null)} /> : null}
+      {palette ? <Palette key={palette} items={paletteItems} search={palette === "split" ? undefined : searchHits} placeholder={palette === "split" ? "Open which thread beside this one?" : "Jump to a thread, run a command, or search messages…"} onClose={() => setPalette(null)} /> : null}
       {sheet ? <ShortcutSheet onClose={() => setSheet(false)} /> : null}
       {usage && usageOpen ? <UsagePanel u={usage} threads={threads} act={app.usageAction} placement="corner" onClose={() => setUsageOpen(false)} onPriorities={() => (setUsageOpen(false), setPicker("edit"))} /> : null}
       {usage && picker ? <PriorityPicker u={usage} threads={threads} act={app.usageAction} first={picker === "first"} onClose={() => setPicker(null)} /> : null}

@@ -298,6 +298,7 @@
 .dt-q__opts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .dt-q__opt { display: inline-flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 10px 0 0; border: var(--border) solid var(--line-strong); background: var(--ink); color: var(--bone); font-family: var(--mono); font-size: 0.8125rem; }
 .dt-q__opt:hover:not(:disabled) { border-color: var(--accent-bright); }
+.dt-q__opt[data-chosen] { border-color: var(--accent-bright); background: var(--ink-2); outline: var(--border) solid var(--accent-bright); }
 .dt-q__key { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; align-self: stretch; padding: 0 4px; background: var(--ink-3); color: var(--accent-bright); font-weight: 700; }
 .dt-q__form { display: flex; gap: var(--space-2); align-items: center; }
 .dt-q__input { flex: 1; min-width: 0; background: transparent; border: 0; border-bottom: var(--border) solid var(--line); color: var(--bone); font-family: var(--mono); font-size: 0.8125rem; padding: 4px 0; outline: none; }
@@ -484,3 +485,6 @@ button.dp-target:hover b { text-decoration: underline; text-underline-offset: 3p
 .dk-insp__tabs .dk-corner { gap: var(--space-2); margin-left: var(--space-2); }
 /* the inspector is narrow below ~1800 px: keys only there (each button keeps its title) */
 @media (max-width: 1799px) { .dk-insp__tabs .dk-corner__word { display: none; } }
+/* a transcript item (an anchor for the palette's message search); flashes when jumped to */
+.dt-it { min-width: 0; }
+.dt-it[data-flash] { outline: var(--border) solid var(--accent-bright); outline-offset: 4px; }

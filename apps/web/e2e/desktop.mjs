@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 // Walks the desktop workspace (components/desktop/*) against the mock backend: palette, a live
 // "#long" turn, the inspector's tool detail, Esc and double-Esc interrupt, slash commands, prompt
-// history, a question picked with "1", receipts, the shortcut sheet, split view, the wide screen,
+// history, a question chosen with "1" and sent with Enter, receipts, the shortcut sheet, split view, the wide screen,
 // and the phone layout still being the phone layout. Saves screenshots; prints PASS/FAIL lines.
 //   BASE=http://localhost:3000 OUT=/tmp node e2e/desktop.mjs   (the owner must exist; PW its password)
 import { chromium } from "@playwright/test";
@@ -125,8 +125,33 @@ check(!(await page.textContent(".dk-pane__bar"))?.includes("paused"), "/resume r
 await page.click(".dk-pane__bar");
 await page.locator(".dt-q").first().scrollIntoViewIfNeeded();
 await page.keyboard.press("1");
+await page.waitForSelector(".dt-q__opt[data-chosen]", { timeout: 3000 });
+check(!(await page.isVisible(".dt-q__answer")), "key 1 only selects the first option");
+await shot(page, "1440-question-chosen");
+await page.keyboard.press("Escape");
+await page.waitForTimeout(200);
+check(!(await page.isVisible(".dt-q__opt[data-chosen]")), "Esc clears the selection");
+await page.keyboard.press("1");
+await page.keyboard.press("Enter");
 await page.waitForSelector(".dt-q__answer", { timeout: 5000 });
-check(true, "key 1 picks the question's first option");
+check(true, "1 then Enter answers with the first option");
+
+// Repeated host events fold into one line; the palette searches message text and jumps to the hit.
+await page.keyboard.press("Control+k");
+await page.keyboard.type("Aetheris");
+await page.keyboard.press("Enter");
+await page.waitForTimeout(800);
+const folded = await page.locator(".dt-sys > summary", { hasText: "AriPC is back" }).allTextContents();
+check(folded.length === 1 && folded[0].includes("×3"), `repeated worker events fold into one ×3 line (${folded.length})`);
+await page.keyboard.press("Control+k");
+await page.keyboard.type("re-synced the brand");
+await page.waitForSelector(".dk-palette__group:has-text('Messages')", { timeout: 3000 });
+await shot(page, "1440-palette-messages");
+const hitLabel = await page.locator(".dk-palette li:has(.dk-palette__group:has-text('Messages')) .dk-palette__label").first().textContent();
+check(/re-synced the brand/i.test(hitLabel ?? ""), "palette finds a message by its text");
+await page.locator(".dk-palette li:has(.dk-palette__group:has-text('Messages')) button").first().click();
+await page.waitForSelector(".dt-it[data-flash]", { timeout: 3000 });
+check(true, "picking a message hit jumps to it and flashes it");
 
 // Shortcut sheet; rail and inspector toggles.
 await page.keyboard.press("?");

@@ -10,7 +10,7 @@ import { clock, FRAMES, useTicker } from "@/components/chat/TurnBlock";
 import { useWorkspace } from "@/components/desktop/context";
 import { stallText, type Receipt } from "@/lib/receipts";
 import { fmtSeconds, gerundAt, liveCounts, turnSummary, type Item, type Message, type Question, type Step, type ThinkingStep, type ToolStep, type Turn } from "@/lib/timeline";
-import { editDiff, outputPreview, resultSummary, systemPreview, toolTitle, turnFlow } from "@/lib/workspace";
+import { editDiff, outputPreview, repeatStamp, resultSummary, systemPreview, toolTitle, turnFlow, type Repeated } from "@/lib/workspace";
 
 /** Shared by the transcript and the inspector: an output, its first lines or all of it. */
 export function OutputLines({ step, full }: { step: ToolStep; full: boolean }) {
@@ -60,7 +60,7 @@ function ToolRow({ step, nested, thread, depth = 0 }: { step: ToolStep; nested: 
       </button>
       {!ws.toolsCollapsed && hasOut ? (
         <button type="button" className="dt-out" data-full={full || undefined} onClick={() => setFull(!full)} aria-expanded={full} title={full ? "Show less" : "Show all"}>
-          <span className="dt-out__elbow" aria-hidden>⎿</span>
+          <span className="dt-out__elbow" aria-hidden>└</span>
           <span className="dt-out__body"><OutputLines step={step} full={full} /></span>
         </button>
       ) : null}
@@ -177,7 +177,7 @@ function TurnView({ turn, messages, who, thread, canInterrupt }: { turn: Turn; m
   );
 }
 
-function QuestionBlock({ q, onAnswer, keys }: { q: Question; onAnswer: (qid: string, text: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; keys: boolean }) {
+function QuestionBlock({ q, onAnswer, keys, chosen }: { q: Question; onAnswer: (qid: string, text: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; keys: boolean; chosen: number | null }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -195,13 +195,13 @@ function QuestionBlock({ q, onAnswer, keys }: { q: Question; onAnswer: (qid: str
       <p className="dt-q__head">? Question{q.project ? ` · ${q.project}` : ""}{q.workerId ? ` · ${q.workerId}` : ""}{q.urgency !== "normal" ? ` · ${q.urgency}` : ""} · {clock(q.ts)}</p>
       <p className="dt-q__text">{q.question}</p>
       {answered ? (
-        <p className="dt-q__answer">⎿ Answered{q.by === "aetheris" ? " by Aetheris" : ""}: {q.answer}</p>
+        <p className="dt-q__answer">└ Answered{q.by === "aetheris" ? " by Aetheris" : ""}: {q.answer}</p>
       ) : (
         <>
           {q.options.length ? (
             <div className="dt-q__opts">
               {q.options.map((o, i) => (
-                <button key={o} type="button" className="dt-q__opt" disabled={busy} onClick={() => go(o)}>
+                <button key={o} type="button" className="dt-q__opt" data-chosen={chosen === i + 1 || undefined} disabled={busy} onClick={() => go(o)}>
                   <span className="dt-q__key">{i + 1}</span>{o}
                 </button>
               ))}
@@ -211,7 +211,11 @@ function QuestionBlock({ q, onAnswer, keys }: { q: Question; onAnswer: (qid: str
             <span className="dt-gt" aria-hidden>&gt;</span>
             <input className="dt-q__input" placeholder={q.options.length ? "Or type an answer, Enter to send" : "Type an answer, Enter to send"} value={text} onChange={(e) => setText(e.target.value)} aria-label="Answer" />
           </form>
-          {keys && q.options.length ? <p className="dt-q__hint">Press {q.options.length > 1 ? `1–${Math.min(9, q.options.length)}` : "1"} to pick</p> : null}
+          {keys && q.options.length ? (
+            <p className="dt-q__hint">
+              {chosen ? `Enter (or ${chosen} again) to send "${q.options[chosen - 1]}" · Esc to cancel` : `Press ${q.options.length > 1 ? `1–${Math.min(9, q.options.length)}` : "1"} to choose`}
+            </p>
+          ) : null}
           {error ? <p className="err" role="alert">{error}</p> : null}
         </>
       )}
@@ -220,12 +224,12 @@ function QuestionBlock({ q, onAnswer, keys }: { q: Question; onAnswer: (qid: str
 }
 
 /** One timeline item in the workspace's terminal style. */
-export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canInterrupt, keysFor }: { item: Item; thread: string; who: string; receipt?: Receipt; act: ReceiptActions; onAnswer: (qid: string, text: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; canInterrupt: boolean; keysFor: string | null }) {
+export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canInterrupt, keysFor, repeat, chosen }: { item: Item; repeat?: Repeated; chosen?: number | null; thread: string; who: string; receipt?: Receipt; act: ReceiptActions; onAnswer: (qid: string, text: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; canInterrupt: boolean; keysFor: string | null }) {
   switch (item.type) {
     case "turn":
       return <TurnView turn={item.turn} messages={item.messages} who={item.turn.actor === "aetheris" && thread !== "main" ? "Aetheris" : undefined} thread={thread} canInterrupt={canInterrupt} />;
     case "question":
-      return <QuestionBlock q={item.question} onAnswer={onAnswer} keys={keysFor === item.question.qid} />;
+      return <QuestionBlock q={item.question} onAnswer={onAnswer} keys={keysFor === item.question.qid} chosen={keysFor === item.question.qid ? chosen ?? null : null} />;
     case "notice":
       return <p className="dt-notice" data-level={item.notice.level}>※ {item.notice.text} <span className="dt-notice__time">{clock(item.notice.ts)}</span></p>;
     case "message": {
@@ -249,7 +253,7 @@ export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canI
       if (m.role === "system") {
         return (
           <details className="dt-sys">
-            <summary className="dt-who">※ {m.source === "events" ? "Worker events" : "System"} · {clock(m.ts)} · <span className="dt-sys__preview">{systemPreview(m.text)}</span></summary>
+            <summary className="dt-who">※ {m.source === "events" ? "Worker events" : "System"} · {repeatStamp(m.ts, repeat, clock)} · <span className="dt-sys__preview">{systemPreview(m.text)}</span></summary>
             <Markdown text={m.text} />
             <ImageStrip images={m.attachments ?? []} />
           </details>

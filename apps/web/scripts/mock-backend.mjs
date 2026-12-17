@@ -234,6 +234,8 @@ async function quietTurn(thread, actor, end) {
   emit("main", "message", { role: "user", text: "What's running right now?", source: "discord" });
   await scriptedTurn("main", "What's running right now?");
   emit("main", "message", { role: "system", source: "events", text: "(system: worker events, not a message from Ari. They are NOT watching this turn.) You just checked on the workers and found the following. Reply in your own words.\n\n- the lapboard thread's agent sent a MILESTONE: v0.9.2 is out on GitHub and in the Play closed test.\n- aetheris-app is waiting on a CI run." });
+  // A host event re-sent unchanged (as during a failover): the app folds the repeats into one "×3" line.
+  for (let i = 0; i < 3; i++) emit("main", "message", { role: "system", source: "events", text: "(system: worker events, not a message from Ari.) Host events:\n\n- AriPC is back, but copying the standby's work back to it failed, so the workers stay on the standby." });
   emit("project:aetheris-app", "message", { role: "user", text: "Build the web app first, then Android.", source: "app" });
   await scriptedTurn("project:aetheris-app", "Build the web app first", "worker");
   const qid = "q" + Math.random().toString(16).slice(2, 8);

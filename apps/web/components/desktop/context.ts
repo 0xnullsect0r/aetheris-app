@@ -10,7 +10,7 @@ export type ControlAction = "interrupt" | "stop" | "pause" | "resume" | "archive
 
 /** What every transcript in the workspace reads: the view toggles and the inspector's selection. */
 export interface Workspace {
-  /** Hide the "⎿" output previews (the ⏺ lines stay). */
+  /** Hide the "└" output previews (the ⏺ lines stay). */
   toolsCollapsed: boolean;
   /** Finished turns collapsed to their summary; `epoch` changes on every "collapse/expand all". */
   turns: { collapsed: boolean; epoch: number };
@@ -37,8 +37,13 @@ export interface PaneHandle {
   /** First Esc in a non-empty prompt: show "Esc again to interrupt". */
   armEsc: () => void;
   scroll: (where: "top" | "bottom" | "up" | "down") => void;
-  /** Picks option `n` (1-based) of the newest open question; false when there is none. */
+  /** Selects option `n` (1-based) of the newest open question (the same number again sends it); false when there
+   *  is none. A stray key never answers a question on its own. */
   pick: (n: number) => boolean;
+  /** Sends the selected option (Enter); false when nothing is selected. */
+  confirmPick: () => boolean;
+  /** Clears the selection (Esc); false when nothing was selected. */
+  cancelPick: () => boolean;
   /** The thread can be interrupted now (a project whose worker or turn is running). */
   canInterrupt: () => boolean;
 }

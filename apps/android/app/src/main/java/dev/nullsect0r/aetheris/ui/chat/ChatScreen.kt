@@ -25,6 +25,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import dev.nullsect0r.aetheris.core.Quotes
 import dev.nullsect0r.aetheris.core.TextSearch
 import dev.nullsect0r.aetheris.core.ThreadSearch
+import dev.nullsect0r.aetheris.core.SystemEvents
 import dev.nullsect0r.aetheris.voice.ReadAloud
 import androidx.compose.runtime.mutableStateListOf
 import dev.nullsect0r.aetheris.core.Attachment
@@ -139,7 +140,8 @@ import kotlinx.coroutines.launch
 /** One drawn row of the chat (the timeline plus streaming replies). */
 private sealed interface Row_ {
     val key: String
-    data class Of(val item: Item) : Row_ { override val key get() = item.key }
+    /** [repeat]: a run of identical background inputs folded into this one (SystemEvents.group). */
+    data class Of(val item: Item, val repeat: SystemEvents.Repeated? = null) : Row_ { override val key get() = item.key }
     data class Streaming(val turn: String, val text: String) : Row_ { override val key get() = "live:$turn" }
     /** The worker runs but no turn is open here: the working row anyway (docs/protocol.md). */
     data class LiveWork(val activity: String, val label: String?) : Row_ { override val key get() = "live-work" }
@@ -149,7 +151,11 @@ private sealed interface Row_ {
 
 /** Timeline items, with each running turn's streamed reply placed after that turn's last item. */
 private fun rows(ui: ThreadUi, info: dev.nullsect0r.aetheris.net.ThreadInfo?): List<Row_> {
-    val out = ui.items.map { Row_.Of(it) as Row_ }.toMutableList()
+    val out = SystemEvents.group(
+        ui.items,
+        { (it as? MessageItem)?.takeIf { m -> m.role == "system" }?.text },
+        { it.ts },
+    ).map { (item, rep) -> Row_.Of(item, rep) as Row_ }.toMutableList()
     for ((turn, live) in ui.live) {
         val text = live.replyText
         if (text.isBlank()) continue
@@ -300,7 +306,7 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
                                 is Row_.Streaming -> StreamingReply(r.text)
                                 is Row_.LiveWork -> LiveWorkingRow(r.activity, r.label)
                                 is Row_.Background -> BackgroundFooter(r.text)
-                                is Row_.Of -> ItemView(r.item, ui, isMain, settings.showThinking, threadId, highlight, receipts.of(r.item.key), title)
+                                is Row_.Of -> ItemView(r.item, ui, isMain, settings.showThinking, threadId, highlight, receipts.of(r.item.key), title, r.repeat)
                             }
                         }
                         item("top") {
@@ -417,14 +423,14 @@ private fun MenuItem(text: String, icon: androidx.compose.ui.graphics.vector.Ima
 }
 
 @Composable
-private fun ItemView(item: Item, ui: ThreadUi, isMain: Boolean, showThinking: Boolean, threadId: String, highlight: String?, receipt: Receipts.Receipt?, title: String) {
+private fun ItemView(item: Item, ui: ThreadUi, isMain: Boolean, showThinking: Boolean, threadId: String, highlight: String?, receipt: Receipts.Receipt?, title: String, repeat: SystemEvents.Repeated? = null) {
     when (item) {
         is MessageItem -> when {
             // What Aetheris writes to a worker (a brief, a follow-up) is user/aetheris: not the owner.
             item.role == "user" && item.source == "aetheris" -> AetherisToWorker(item, threadId, highlight)
             item.role == "user" -> OwnerBubble(item, threadId, highlight, receipt, title)
             item.role == "assistant" -> AssistantMessage(item, isMain, threadId, highlight)
-            item.source == "events" -> EventsInput(item)
+            item.source == "events" -> EventsInput(item, repeat)
             else -> SystemLine(item.text, "info")
         }
         is TurnItem -> TurnView(item, ui.live[item.turn], showThinking)
@@ -768,20 +774,27 @@ private fun AetherisToWorker(m: MessageItem, threadId: String, highlight: String
 
 /** system/events: the input of a background turn (worker events, the audit). Collapsed to one line. */
 @Composable
-private fun EventsInput(m: MessageItem) {
+private fun EventsInput(m: MessageItem, repeat: SystemEvents.Repeated? = null) {
     var open by rememberSaveable(m.key) { mutableStateOf(false) }
-    val lines = m.text.lines().count { it.isNotBlank() }
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button, onClickLabel = if (open) "Hide events" else "Show events") { open = !open },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    val preview = remember(m.text) { SystemEvents.preview(m.text) }
+    Column(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = if (open) "Hide the full input" else "Show the full input") { open = !open },
+    ) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).height(1.dp).background(Ae.c.line))
             Text(
-                "Worker events" + (if (lines > 1) " · $lines" else "") + if (open) " ▴" else " ▾",
+                "Worker events · " + SystemEvents.stamp(m.ts, repeat) { Format.clock(it) } + if (open) " ▴" else " ▾",
                 style = AeType.monoSmall, color = Ae.c.label, modifier = Modifier.padding(horizontal = 10.dp),
             )
             Box(Modifier.weight(1f).height(1.dp).background(Ae.c.line))
+        }
+        // What happened, in one or two lines; the brain's full prompt only on demand.
+        if (!open && preview.isNotBlank()) {
+            Text(
+                preview, style = AeType.small, color = Ae.c.paper, maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp),
+            )
         }
         if (open) SelectionContainer {
             Text(m.text, style = AeType.monoSmall, color = Ae.c.paper, modifier = Modifier.fillMaxWidth().border(1.dp, Ae.c.line).background(Ae.c.ink2).padding(12.dp))

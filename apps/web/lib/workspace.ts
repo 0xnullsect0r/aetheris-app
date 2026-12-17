@@ -3,7 +3,7 @@
 
 /**
  * The desktop workspace's view of a thread, the way Claude Code's terminal prints it:
- * "⏺ Bash(git status)" with "⎿" output previews, Read/Update/Write with paths, sub-agents nested,
+ * "⏺ Bash(git status)" with "└" output previews, Read/Update/Write with paths, sub-agents nested,
  * assistant text in between in time order. Plus the status bar's counts and the inspector's image
  * gallery. Pure: lib/timeline.ts holds the state, this only reads it.
  */
@@ -78,7 +78,7 @@ export function editDiff(s: ToolStep): DiffLine[] | null {
   return out.length ? out : null;
 }
 
-/** The "⎿" summary when the output itself is not the interesting part ("Read 42 lines"). */
+/** The "└" summary when the output itself is not the interesting part ("Read 42 lines"). */
 export function resultSummary(s: ToolStep): string | null {
   if (!s.result) return null;
   if (s.result.isError) return null;
@@ -170,11 +170,75 @@ export function threadImages(items: Item[]): { attachment: Attachment; ts: numbe
 /** Open (unanswered) questions of a thread, oldest first. */
 export const openQuestions = (items: Item[]) => items.flatMap((it) => (it.type === "question" && it.question.answer == null ? [it.question] : []));
 
-/** One line for a collapsed system/worker-events input: the first bullet (what actually happened) rather than
- *  the brain's instructions around it; else the text without a leading "(system: …)" note. */
+/** One line for a collapsed system/worker-events input: the bullet that says what happened (an agent's note, a
+ *  host or worker event) rather than the brain's instructions around it; else the first bullet; else the text
+ *  without a leading "(system: …)" note. */
 export function systemPreview(text: string, max = 140): string {
-  const bullet = text.split("\n").map((l) => l.trim()).find((l) => /^[-*•]\s+\S/.test(l));
-  let s = bullet ? bullet.replace(/^[-*•]\s+/, "") : text.replace(/^\s*\(system:[^)]*\)\s*/i, "");
+  const bullets = text.split("\n").map((l) => l.trim()).filter((l) => /^[-*•]\s+\S/.test(l)).map((l) => l.replace(/^[-*•]\s+/, ""));
+  const instruction = /^(verify|check|reply|ask|answer|tell|do not|don't|never|use|call|if |when |project that says)/i;
+  const event = /\b(agent|worker|thread)('s)?\b.*\b(sent|asked|reports?|finished|exited|stopped|is waiting|waits|failed|went|came)\b|\b(is back|is down|went down|failed|unreachable|restarted|took over)\b/i;
+  const pick = bullets.find((b) => event.test(b) && !instruction.test(b)) ?? bullets.find((b) => !instruction.test(b)) ?? bullets[0];
+  let s = pick ?? text.replace(/^\s*\(system:[^)]*\)\s*/i, "");
   s = s.replace(/\s+/g, " ").trim();
   return s.length > max ? s.slice(0, max - 1).trimEnd() + "…" : s;
+}
+
+/** A system message standing for `count` consecutive identical ones (the first at `firstTs`). */
+export interface Repeated { count: number; firstTs: number }
+
+/** Consecutive system / worker-events messages with the same text become one (the latest), with a repeat count,
+ *  so a host event re-sent every few minutes doesn't bury the conversation. Anything else is untouched. */
+export function groupRepeats<T extends { type: string }>(items: T[], textOf: (it: T) => string | null, tsOf: (it: T) => number): { item: T; repeat?: Repeated }[] {
+  const out: { item: T; repeat?: Repeated }[] = [];
+  for (const it of items) {
+    const t = textOf(it);
+    const prev = out.at(-1);
+    const pt = prev ? textOf(prev.item) : null;
+    if (t != null && pt != null && t.trim() === pt.trim()) {
+      const r = prev!.repeat ?? { count: 1, firstTs: tsOf(prev!.item) };
+      out[out.length - 1] = { item: it, repeat: { count: r.count + 1, firstTs: r.firstTs } };
+    } else out.push({ item: it });
+  }
+  return out;
+}
+
+/** For groupRepeats over a thread's items: the text of a system message item (else null), and an item's time. */
+export const sysText = (it: Item): string | null => (it.type === "message" && it.message.role === "system" ? it.message.text : null);
+export const itemTs = (it: Item): number => (it.type === "message" ? it.message.ts : it.type === "turn" ? it.turn.started : it.type === "question" ? it.question.ts : it.notice.ts);
+
+/** A message matching a search: where it is and a snippet around the match. */
+export interface MessageHit { thread: string; key: string; ts: number; who: string; snippet: string }
+
+/** Case-insensitive substring search over the messages of loaded threads (user, assistant and turn replies),
+ *  newest first. The snippet is the matching line, trimmed around the match. */
+export function searchMessages(states: Record<string, { items: Item[] } | undefined>, query: string, limit = 8): MessageHit[] {
+  const q = query.trim().toLowerCase();
+  if (q.length < 3) return [];
+  const hits: MessageHit[] = [];
+  for (const [thread, st] of Object.entries(states)) {
+    for (const it of st?.items ?? []) {
+      const msgs: { m: Message; key: string }[] =
+        it.type === "message" ? [{ m: it.message, key: it.key }] : it.type === "turn" ? it.messages.map((m) => ({ m, key: it.key })) : [];
+      for (const { m, key } of msgs) {
+        if (m.role === "system") continue;
+        // Matched and shown without markdown markers, so "re-synced the brand" finds "re-synced **the** brand".
+        const flat = m.text.replace(/```[\s\S]*?```/g, (c) => c.replace(/```\w*/g, " ")).replace(/[*_`#>|]+/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ");
+        if (!flat.toLowerCase().includes(q)) continue;
+        const j = flat.toLowerCase().indexOf(q);
+        // A short lead-in so the match itself stays visible in a one-line row.
+        const from = Math.max(0, j - 14);
+        const snippet = (from > 0 ? "…" : "") + flat.slice(from, j + q.length + 70).trim() + (j + q.length + 70 < flat.length ? "…" : "");
+        hits.push({ thread, key, ts: m.ts, who: m.role === "user" ? "you" : m.source === "worker" ? "worker" : "Aetheris", snippet });
+      }
+    }
+  }
+  return hits.sort((a, b) => b.ts - a.ts).slice(0, limit);
+}
+
+/** "×3 · 6:10 PM–6:42 PM" for a folded run of repeats (one time when they share the minute), else the time. */
+export function repeatStamp(ts: number, repeat: Repeated | undefined, clock: (t: number) => string): string {
+  if (!repeat) return clock(ts);
+  const a = clock(repeat.firstTs);
+  const b = clock(ts);
+  return `×${repeat.count} · ${a === b ? b : `${a}–${b}`}`;
 }

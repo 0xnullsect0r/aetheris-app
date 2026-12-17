@@ -423,9 +423,10 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .receipt__act:hover, .receipt__act:focus-visible { color: var(--bone); }
 .working[data-stalled] { color: var(--label); }
 /* system / worker-events inputs: collapsed to one line, tap to open */
-.msg--system > summary { cursor: pointer; list-style: none; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg--system > summary { cursor: pointer; list-style: none; display: block; }
 .msg--system > summary::-webkit-details-marker { display: none; }
-.msg__preview { color: var(--paper); font-size: 0.8125rem; }
+.msg__preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 2px; color: var(--paper); font-size: 0.8125rem; line-height: 1.45; }
+.msg--system[open] .msg__preview { display: none; }
 
 /* Nobody looking (tab hidden, or no input for a minute: lib/quiet.ts): no animation repaints. */
 html[data-quiet] *, html[data-quiet] *::before, html[data-quiet] *::after { animation-play-state: paused !important; }
