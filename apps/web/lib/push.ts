@@ -4,6 +4,7 @@ import "server-only";
 import webpush from "web-push";
 import { backendToken, backendUrl } from "@/lib/backend";
 import { all, getSettings, kvGet, kvSet, run } from "@/lib/db";
+import { pushesHeld } from "@/lib/presence";
 
 /**
  * Push to paired phones (docs/push.md). The web server follows the orchestrator's event stream and,
@@ -167,7 +168,7 @@ export function startNotifier() {
               continue;
             }
             const p = classify(e, getSettings());
-            if (p) await sendToDevices(p);
+            if (p && !pushesHeld()) await sendToDevices(p);   // held while the owner is chatting at a desktop
             if (e.id) kvSet("push.since", String(e.id));
           }
         }

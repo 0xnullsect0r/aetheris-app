@@ -303,6 +303,7 @@ Not forwarded; the web server answers these itself.
 | `POST /api/device/rotate` | device | → `{"token": "adv_…", "expires_at"}`: a new token; the one sent stops working at once. 10 an hour. |
 | `GET /api/device/channel?caps=…` | device | the device channel (SSE). See "Device channel". |
 | `POST /api/device/results` | device | a device's answer to a channel request. See "Device channel". |
+| `POST /api/device/presence` `{"client", "active"}` | device (`status`) | the owner is chatting at this client: phone pushes are held. See "Presence". |
 | `POST /api/device/pair-code` `{"name"?}` | device | → `{"code", "expiresAt"}`: a pairing code for a companion device (the phone's Set up watch), which pairs through `/api/device/pair` as its own device. Setting the watch up again replaces the device the same phone paired before (and older same-named duplicates). 10 an hour. |
 | `GET /api/device/me` | device | → `{"device": {"id" (integer), "name", "kind", "scopes", "caps", "expires_at"}, "instance": {…}, "settings": {…}}` |
 | `GET /api/instance` | anyone | → `{"name": "Aetheris", "url": "<PUBLIC_URL>", "setup": false, "version": "…"}`. The app checks an entered instance URL with it before pairing. |
@@ -450,3 +451,14 @@ Rules: nothing runs without the device's answer (exec is never silent on the ser
 allow" patterns live on the device, never on the server. Aetheris logs every request and its outcome to
 its audit log. `GET /app/v1/devices` (backend only, for the brain) lists online devices: `{"devices":
 [{"id", "name", "kind", "caps", "scopes", "actions", "since"}]}`.
+
+## Presence
+
+`POST /api/device/presence` (device token, `status` scope) with `{"client": "edex", "active": true}`:
+the owner is using this client's chat right now. A desktop sends it about every 60 s while its chat
+panel is open and in use, and `{"client": "edex", "active": false}` when it closes or goes idle.
+While any client reports active, the web server holds **phone pushes** (messages, questions,
+milestones): until 3 minutes after the last active heartbeat, or at once on `active: false`. The
+events still reach the app's stream; only the push is skipped. → `{"ok": true,
+"pushes_held_until": <unix seconds> | null}`; `422` on another body. Default-safe: kept in memory, so
+no heartbeat (or a server restart) means pushes work as usual.
