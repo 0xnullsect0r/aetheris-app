@@ -423,8 +423,8 @@ http
       if (!id) return json(res, 400, { error: "no device" });
       const caps = String(req.headers["x-aetheris-device-caps"] || "").split(" ").filter(Boolean);
       const scopes = String(req.headers["x-aetheris-device-scopes"] || "").split(" ").filter(Boolean);
-      const scopeOf = { exec: "exec", open_url: "exec", screenshot: "context", clipboard: "context", notify: "notify" };
-      const actions = ["exec", "open_url", "screenshot", "clipboard", "notify"].filter((a) => caps.includes(a) && scopes.includes(scopeOf[a]));
+      const scopeOf = { exec: "exec", open_url: "exec", screenshot: "context", clipboard: "context", notify: "notify", ui: "ui" };
+      const actions = ["exec", "open_url", "screenshot", "clipboard", "notify", "ui"].filter((a) => caps.includes(a) && scopes.includes(scopeOf[a]));
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       const send = (kind, data) => res.write(`event: ${kind}\ndata: ${JSON.stringify({ ts: now(), thread: "device", kind, data })}\n\n`);
       send("hello", { device: { id, name: decodeURIComponent(String(req.headers["x-aetheris-device-name"] || "")), kind: req.headers["x-aetheris-device-kind"], caps, scopes, actions, since: now() }, ping_s: 15 });

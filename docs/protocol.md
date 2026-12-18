@@ -356,9 +356,10 @@ token is not owner power: it carries **scopes**, checked by the web server on ev
 | `notify` | `/api/device/push`; `notify` requests on the device channel | yes |
 | `exec` | `exec` and `open_url` requests on the device channel | **no**: granted per device |
 | `context` | `screenshot` and `clipboard` requests on the device channel | **no**: granted per device |
+| `ui` | `ui` requests on the device channel (drive the desktop's own interface) | **no**: granted per device |
 
-Every kind pairs with `chat status notify`. The owner grants `exec` and `context` per device in Settings →
-Devices (desktops only in the UI), and turning either on needs a fresh **passkey** assertion (purpose
+Every kind pairs with `chat status notify`. The owner grants `exec`, `context` and `ui` per device in Settings →
+Devices (desktops only in the UI), and turning any of them on needs a fresh **passkey** assertion (purpose
 `reauth`; on an instance without a passkey, the password and TOTP code). Removing a scope needs nothing.
 A missing scope answers `403 {"error": "this device lacks the chat scope", "scope": "chat"}`. The owner's
 browser session has every scope. Devices paired before scopes existed keep `chat status notify` (what
@@ -402,8 +403,9 @@ not served on the public address: there `/app/v1/…` answers `307` to the sign-
 One SSE stream per running desktop session, for what Aetheris asks **of** the device. Chat and
 notifications still come from `GET /api/a/stream`.
 
-`GET /api/device/channel?caps=exec,screenshot,clipboard,notify,open_url` (device token; `caps` = what
-this device can do, any of `exec`, `screenshot`, `clipboard`, `notify`, `open_url`). Opening it records
+`GET /api/device/channel?caps=exec,screenshot,clipboard,notify,open_url,ui` (device token; `caps` = what
+this device can do, any of `exec`, `screenshot`, `clipboard`, `notify`, `open_url`, `ui`; unknown ones
+are dropped). Opening it records
 the caps and marks the device **online** (Settings → Devices shows it) until it closes. The web server
 forwards it to the backend's `GET /app/v1/device/channel` with `X-Aetheris-Device-Id`, `-Name`, `-Kind`,
 `-Scopes` and `-Caps` headers (only the web server can set them: it holds the app token). Events (SSE,
@@ -411,7 +413,7 @@ forwards it to the backend's `GET /app/v1/device/channel` with `X-Aetheris-Devic
 
 - `hello` `{"device": {"id", "name", "kind", "caps", "scopes", "actions", "since"}, "ping_s": 15}`, first.
   `actions` = what may actually be asked: a cap the device reported **and** a scope it holds (`exec`,
-  `open_url` → `exec`; `screenshot`, `clipboard` → `context`; `notify` → `notify`).
+  `open_url` → `exec`; `screenshot`, `clipboard` → `context`; `notify` → `notify`; `ui` → `ui`).
 - `request` `{"rid": "dr_<hex>", "action", "args", "reason", "timeout", "ts"}`:
 
   | `action` | `args` | The device |
@@ -421,6 +423,7 @@ forwards it to the backend's `GET /app/v1/device/channel` with `X-Aetheris-Devic
   | `screenshot` | `{"target"?: "screen" \| "window" \| "region"}` | asks, captures, uploads it (`POST /api/a/attachments`), returns the attachment id |
   | `clipboard` | `{}` | asks, returns the clipboard text |
   | `notify` | `{"title", "body", "urgency"?: "low" \| "normal" \| "high"}` | shows a notice (no approval needed) |
+  | `ui` | `{"command": "<edex-de ipc command>"}`, e.g. `"toggle settings"`, `"show sidebar-left"`, `"preset modern"`, `"state"`, `"screenshot-scene"` | runs the command on its own interface (eDEX-DE's IPC) and returns its JSON reply as `output`; refuses program, power and quit commands with `status: "error"` |
 
   `reason` is Aetheris's one-line why, for the approval card. `timeout` (seconds, 5–1800, default 300) is
   how long Aetheris waits.
@@ -437,6 +440,11 @@ forwards it to the backend's `GET /app/v1/device/channel` with `X-Aetheris-Devic
 `text` (the clipboard), `attachment` (an `att_…` id for a screenshot), `error`, `pattern` (the device's
 "always allow" pattern that approved it without asking, for the audit). → `{"ok": true}`; `404` unknown
 or finished request, `403` the request went to another device, `422` bad status.
+
+A desktop reports the `ui` cap only while its owner allows it there (eDEX-DE: "Aetheris may drive the eDEX
+interface", off by default), and the server sends `ui` requests only with the `ui` scope granted too:
+two switches, one on each side. Whether a `ui` request also shows an approval card is the desktop's
+choice (its setting); the answer is `approved` (with `output` = the command's JSON reply) or `error`.
 
 Rules: nothing runs without the device's answer (exec is never silent on the server's side), and "always
 allow" patterns live on the device, never on the server. Aetheris logs every request and its outcome to

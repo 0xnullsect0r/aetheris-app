@@ -101,6 +101,10 @@ describe("devices: kinds and scopes", () => {
     const yes = await POST(req("/api/devices", { body: { action: "scopes", id: d.device.id, scopes: ["chat", "status", "notify", "exec", "context"], password: "correct horse battery" } }));
     expect(yes.status).toBe(200);
     expect((await yes.json()).device.scopes).toEqual(["chat", "status", "notify", "exec", "context"]);
+    // ui (drive the eDEX interface) is granted the same way.
+    expect((await POST(req("/api/devices", { body: { action: "scopes", id: d.device.id, scopes: ["chat", "status", "notify", "exec", "context", "ui"] } }))).status).toBe(403);
+    const ui = await POST(req("/api/devices", { body: { action: "scopes", id: d.device.id, scopes: ["chat", "status", "notify", "exec", "context", "ui"], password: "correct horse battery" } }));
+    expect((await ui.json()).device.scopes).toContain("ui");
     const less = await POST(req("/api/devices", { body: { action: "scopes", id: d.device.id, scopes: ["chat", "status"] } }));
     expect((await less.json()).device.scopes).toEqual(["chat", "status"]);
   });
@@ -128,13 +132,13 @@ describe("devices: kinds and scopes", () => {
     const { GET } = await import("@/app/api/device/channel/route");
     const saved = jar.cookie;
     jar.cookie = undefined;
-    const res = await GET(req("/api/device/channel?caps=exec,screenshot,bogus,notify", { headers: bearer(d.token) }));
+    const res = await GET(req("/api/device/channel?caps=exec,screenshot,bogus,notify,ui", { headers: bearer(d.token) }));
     expect(res.status).toBe(200);
     expect(sent.url).toBe("http://backend.test:8787/app/v1/device/channel");
-    expect(sent.init?.headers).toMatchObject({ "x-aetheris-device-id": String(d.device.id), "x-aetheris-device-caps": "exec screenshot notify" });
+    expect(sent.init?.headers).toMatchObject({ "x-aetheris-device-id": String(d.device.id), "x-aetheris-device-caps": "exec screenshot notify ui" });
     const { isOnline, listDevicesWithPresence } = await import("@/lib/devices");
     expect(isOnline(d.device.id)).toBe(true);
-    expect(listDevicesWithPresence().find((x) => x.id === d.device.id)?.caps).toEqual(["exec", "screenshot", "notify"]);
+    expect(listDevicesWithPresence().find((x) => x.id === d.device.id)?.caps).toEqual(["exec", "screenshot", "notify", "ui"]);
     await res.body!.cancel();
     expect(isOnline(d.device.id)).toBe(false);
     // Removing the device closes an open channel within the recheck interval.

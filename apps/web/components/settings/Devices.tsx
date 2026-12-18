@@ -22,6 +22,7 @@ const KIND_LABEL: Record<DeviceRow["kind"], string> = { android: "Phone", wear: 
 const SENSITIVE: { scope: string; label: string; hint: string }[] = [
   { scope: "exec", label: "Run commands and open apps", hint: "Aetheris may ask to run a command or open an app or link; each request is approved on the desktop." },
   { scope: "context", label: "Screenshot and clipboard", hint: "Aetheris may ask for a screenshot or the clipboard; each request is approved on the desktop." },
+  { scope: "ui", label: "Drive the interface", hint: "Aetheris may operate eDEX-DE itself (open panels and settings, switch presets, read its state). Programs, power and quit are refused by the desktop. The desktop must allow it too (\u201cAetheris may drive the eDEX interface\u201d)." },
 ];
 const date = (ts: number | null) => (ts ? new Date(ts * 1000).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" }) : "never");
 
@@ -59,7 +60,7 @@ export function Devices({ initial, url, auth, say }: { initial: DeviceRow[]; url
     setBusy(null);
     if ("error" in r) say(false, r.error);
     else {
-      say(true, on ? `${d.name} may now be asked to ${scope === "exec" ? "run commands" : "share its screen or clipboard"}; each request is approved there.` : "Removed.");
+      say(true, on ? `${d.name} may now be asked to ${scope === "exec" ? "run commands" : scope === "ui" ? "drive its interface" : "share its screen or clipboard"}.` : "Removed.");
       void refresh();
     }
   }
