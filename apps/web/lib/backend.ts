@@ -1,6 +1,8 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import "server-only";
+import type { Device } from "@/lib/devices";
+import type { Scope } from "@/lib/scopes";
 
 /**
  * The Aetheris backend (docs/protocol.md): AETHERIS_API_URL (e.g. http://aetheris:8787) and
@@ -24,39 +26,61 @@ function readTokenFile(): string {
  * The forwarded paths, and the methods each allows. Anything else is 404 here, so the browser
  * can never reach a backend route that isn't part of the app protocol.
  */
-const ROUTES: [RegExp, string][] = [
-  [/^info$/, "GET"],
-  [/^status$/, "GET"],
-  [/^usage$/, "POST"],
-  [/^threads$/, "GET"],
-  [/^threads\/[^/]+\/events$/, "GET"],
-  [/^search$/, "GET"],
-  [/^threads\/[^/]+\/messages$/, "POST"],
-  [/^threads\/[^/]+\/control$/, "POST"],
-  [/^questions\/[^/]+\/answer$/, "POST"],
-  [/^stream$/, "GET"],
-  [/^tts$/, "POST"],
-  [/^attachments$/, "POST"],
-  [/^attachments\/att_[0-9a-f]{8,64}$/, "GET"],
+const ROUTES: [RegExp, string, Scope | "device"][] = [
+  [/^info$/, "GET", "status"],
+  [/^status$/, "GET", "status"],
+  [/^usage$/, "GET", "status"],
+  [/^usage$/, "POST", "chat"],
+  [/^usage\/priority$/, "PUT", "chat"],
+  [/^threads$/, "GET", "status"],
+  [/^threads\/[^/]+\/events$/, "GET", "status"],
+  [/^search$/, "GET", "status"],
+  [/^threads\/[^/]+\/messages$/, "POST", "chat"],
+  [/^threads\/[^/]+\/control$/, "POST", "chat"],
+  [/^questions\/[^/]+\/answer$/, "POST", "chat"],
+  [/^stream$/, "GET", "status"],
+  [/^tts$/, "POST", "chat"],
+  [/^stt$/, "POST", "chat"],
+  [/^attachments$/, "POST", "chat"],
+  [/^attachments\/att_[0-9a-f]{8,64}$/, "GET", "status"],
+  // The device channel (docs/protocol.md, "Device channel"): a paired device's own, never a browser's.
+  // Reached through /api/device/channel and /api/device/results, which add who the device is.
+  [/^device\/channel$/, "GET", "device"],
+  [/^device\/results$/, "POST", "device"],
 ];
 
-/** Image uploads (docs/protocol.md, "Images"): raw bytes, at most this many. */
+/** Uploads (docs/protocol.md, "Attachments"): raw bytes, at most this many. */
 export const MAX_UPLOAD = 10 * 1024 * 1024;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+/** Attachment types the web passes on (the backend decides from the bytes; text is capped at 1 MB there). */
+const UPLOAD_TYPES = new Set([...IMAGE_TYPES, "application/pdf", "text/plain", "text/markdown", "text/csv", "application/json", "application/octet-stream"]);
+/** Speech for POST stt (docs/protocol.md, "Voice"). */
+const AUDIO_TYPES = new Set(["audio/ogg", "audio/webm", "audio/wav", "audio/x-wav", "audio/wave", "audio/mpeg", "audio/mp4", "audio/aac", "audio/flac", "application/octet-stream"]);
+/** Served inline by attachments/{id}: images only; anything else downloads. */
+const INLINE_TYPES = IMAGE_TYPES;
 
 /** The backend path for URL segments, or null when not forwarded. Segments are re-encoded one by one. */
 export function forwardPath(segments: string[], method: string): string | null {
+  return forwardRoute(segments, method)?.path ?? null;
+}
+
+/** The forwarded path and what a caller needs for it: a scope, or "device" (a device's own channel). */
+export function forwardRoute(segments: string[], method: string): { path: string; need: Scope | "device" } | null {
   if (!segments.length || segments.some((s) => !s || s === "." || s === ".." || s.length > 300)) return null;
   const path = segments.map((s) => encodeURIComponent(s)).join("/");
-  const route = ROUTES.find(([re]) => re.test(path));
-  return route && route[1] === method ? path : null;
+  const route = ROUTES.find(([re, m]) => re.test(path) && m === method);
+  return route ? { path, need: route[2] } : null;
 }
 
 /** Query keys passed through, each with its longest value (a search text may be a sentence). */
 const QUERY_KEYS = new Map([["before", 40], ["limit", 40], ["since", 40], ["q", 200], ["thread", 300]]);
 
-/** Forwards one request. `stream` keeps the body streaming (SSE). */
-export async function forward(req: Request, path: string): Promise<Response> {
+/**
+ * Forwards one request. `stream` keeps the body streaming (SSE). `device`: the paired device calling,
+ * sent to the backend as X-Aetheris-Device-* headers (its id, kind, scopes and reported caps); the
+ * backend trusts them because only this server holds the app token.
+ */
+export async function forward(req: Request, path: string, device?: Device | null): Promise<Response> {
   const token = backendToken();
   if (!token) return Response.json({ error: "AETHERIS_APP_TOKEN is not set on the web server" }, { status: 503 });
   const inUrl = new URL(req.url);
@@ -65,22 +89,34 @@ export async function forward(req: Request, path: string): Promise<Response> {
     const max = QUERY_KEYS.get(k);
     if (max) out.searchParams.set(k, v.slice(0, max));
   }
-  const isStream = path === "stream";
+  const isStream = path === "stream" || path === "device/channel";
   // EventSource reconnects send Last-Event-ID: resume exactly from there.
   const last = req.headers.get("last-event-id");
   if (isStream && last && /^\d+$/.test(last)) out.searchParams.set("since", last);
   const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+  if (device) {
+    headers["x-aetheris-device-id"] = String(device.id);
+    headers["x-aetheris-device-kind"] = device.kind;
+    headers["x-aetheris-device-name"] = encodeURIComponent(device.name).slice(0, 300);
+    headers["x-aetheris-device-scopes"] = device.scopes.join(" ");
+    headers["x-aetheris-device-caps"] = device.caps.join(" ");
+  }
   let body: string | ArrayBuffer | undefined;
-  if (req.method === "POST" && path === "attachments") {
+  const raw = req.method === "POST" && (path === "attachments" || path === "stt");
+  if (raw) {
     const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-    if (!IMAGE_TYPES.has(type)) return Response.json({ error: "only PNG, JPEG, WebP or GIF images" }, { status: 415 });
-    if (Number(req.headers.get("content-length") ?? 0) > MAX_UPLOAD) return Response.json({ error: "image too large (10 MB at most)" }, { status: 413 });
+    const ok = path === "stt" ? AUDIO_TYPES : UPLOAD_TYPES;
+    if (!ok.has(type)) {
+      const what = path === "stt" ? "audio (ogg, webm, wav, mp3, m4a or flac)" : "images (PNG, JPEG, WebP, GIF), PDF or text";
+      return Response.json({ error: `only ${what}` }, { status: 415 });
+    }
+    if (Number(req.headers.get("content-length") ?? 0) > MAX_UPLOAD) return Response.json({ error: "too large (10 MB at most)" }, { status: 413 });
     body = await req.arrayBuffer();
-    if (body.byteLength > MAX_UPLOAD) return Response.json({ error: "image too large (10 MB at most)" }, { status: 413 });
+    if (body.byteLength > MAX_UPLOAD) return Response.json({ error: "too large (10 MB at most)" }, { status: 413 });
     headers["content-type"] = type;
     const name = req.headers.get("x-filename");
     if (name) headers["x-filename"] = encodeURIComponent(decodeURIComponentSafe(name)).slice(0, 300);
-  } else if (req.method === "POST") {
+  } else if (req.method === "POST" || req.method === "PUT") {
     body = await req.text();
     if (body.length > 256_000) return Response.json({ error: "too large" }, { status: 413 });
     headers["content-type"] = "application/json";
@@ -102,7 +138,13 @@ export async function forward(req: Request, path: string): Promise<Response> {
     // Immutable by id; private (only the owner's browser caches it). nosniff: served as the stored type only.
     return new Response(res.body, {
       status: 200,
-      headers: { "content-type": IMAGE_TYPES.has(type.split(";")[0]) ? type : "application/octet-stream", "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox" },
+      headers: {
+        "content-type": INLINE_TYPES.has(type.split(";")[0]) ? type : "application/octet-stream",
+        ...(INLINE_TYPES.has(type.split(";")[0]) ? {} : { "content-disposition": "attachment" }),
+        "cache-control": "private, max-age=31536000, immutable",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; sandbox",
+      },
     });
   }
   return new Response(res.body, { status: res.status, headers: { "content-type": type, "cache-control": "no-store" } });

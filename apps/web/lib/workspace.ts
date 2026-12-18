@@ -152,7 +152,7 @@ export function threadImages(items: Item[]): { attachment: Attachment; ts: numbe
   const seen = new Set<string>();
   const add = (list: Attachment[] | undefined, ts: number, from: string) => {
     for (const a of list ?? []) {
-      if (seen.has(a.id)) continue;
+      if (seen.has(a.id) || (a.mime && !a.mime.startsWith("image/"))) continue;   // documents aren't images
       seen.add(a.id);
       out.push({ attachment: a, ts, from });
     }

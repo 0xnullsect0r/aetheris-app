@@ -70,6 +70,19 @@ export const MIGRATIONS: Migration[] = [
   ALTER TABLE devices ADD COLUMN parent_id INTEGER;
   ALTER TABLE pair_codes ADD COLUMN parent_id INTEGER;
   `,
+  // Device kinds and scopes (docs/protocol.md, "Devices"): a token is no longer full owner power.
+  // Existing devices keep what they used (chat, status, notify); exec and context are granted
+  // one by one, after a passkey. Optional expiry; caps = what a desktop reports it can do.
+  `
+  ALTER TABLE devices ADD COLUMN kind TEXT NOT NULL DEFAULT 'android';
+  ALTER TABLE devices ADD COLUMN scopes TEXT NOT NULL DEFAULT 'chat status notify';
+  ALTER TABLE devices ADD COLUMN expires_at INTEGER;
+  ALTER TABLE devices ADD COLUMN caps TEXT NOT NULL DEFAULT '';
+  ALTER TABLE devices ADD COLUMN rotated_at INTEGER;
+  UPDATE devices SET kind = 'wear' WHERE parent_id IS NOT NULL OR name LIKE '% watch';
+  ALTER TABLE pair_codes ADD COLUMN kind TEXT;
+  ALTER TABLE pair_codes ADD COLUMN ttl_days INTEGER;
+  `,
 ];
 
 declare global {

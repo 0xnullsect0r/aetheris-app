@@ -21,6 +21,12 @@ data class Attachment(
     val width: Int? = null,
     val height: Int? = null,
 ) {
+    /** An image (thumbnail, viewer); else a document (PDF, text), shown by name. */
+    val isImage: Boolean get() = mime.startsWith("image/")
+
+    /** "PDF" or "TXT" for a document's badge. */
+    val docKind: String get() = if (mime == "application/pdf") "PDF" else "TXT"
+
     /** width / height when both are known and sane. */
     val aspect: Float? get() = if (width != null && height != null && width > 0 && height > 0) width.toFloat() / height else null
 

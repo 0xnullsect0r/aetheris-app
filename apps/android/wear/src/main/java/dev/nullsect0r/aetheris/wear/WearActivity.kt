@@ -738,9 +738,14 @@ private fun MessageRow(b: WearModel.Bubble, nowS: Double, onLong: () -> Unit, on
             if (b.text.isNotEmpty()) Text(WearModel.folded(b.text, open), color = C.bone, fontSize = 16.sp, lineHeight = 21.sp)
         }
         if (long) Text(if (open) "Show less" else "Read all", color = C.bright, fontSize = 12.sp)
-        if (b.attachments.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-            b.attachments.take(3).forEach { a -> Thumb(a, onImage) }
-            if (b.images > 3) Text("+${b.images - 3}", color = C.label, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterVertically))
+        val pics = b.attachments.filter { it.isImage }
+        if (pics.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+            pics.take(3).forEach { a -> Thumb(a, onImage) }
+            if (pics.size > 3) Text("+${pics.size - 3}", color = C.label, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterVertically))
+        }
+        // Documents (PDF, text) can't be read on a watch: just their names.
+        b.attachments.filter { !it.isImage }.forEach { a ->
+            Text("${a.docKind} · ${a.name}", color = C.label, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
         }
     }
 }

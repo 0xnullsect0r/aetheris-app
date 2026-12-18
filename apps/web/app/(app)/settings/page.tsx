@@ -5,7 +5,7 @@ import { BackIcon } from "@/components/icons";
 import { Settings } from "@/components/settings/Settings";
 import { pageOwner } from "@/lib/auth";
 import { backendJson } from "@/lib/backend";
-import { listDevices } from "@/lib/devices";
+import { listDevicesWithPresence } from "@/lib/devices";
 import { getSettings } from "@/lib/db";
 import { recoveryLeft, totpOn } from "@/lib/owner";
 import { listPasskeys } from "@/lib/passkeys";
@@ -26,7 +26,7 @@ export default async function SettingsPage() {
         totp={totpOn()}
         passkeys={listPasskeys()}
         recoveryLeft={recoveryLeft()}
-        devices={listDevices()}
+        devices={listDevicesWithPresence()}
         settings={getSettings()}
         instance={{ url: publicUrl(), version: version(), backend: info ? { version: info.version ?? "?", tts: !!info.voice?.tts, provider: info.voice?.provider ?? "", discord: !!info.discord } : null }}
       />

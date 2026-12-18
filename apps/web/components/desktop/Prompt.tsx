@@ -3,7 +3,7 @@
 "use client";
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { IMAGE_TYPES, MAX_BYTES, MAX_FILES, upload } from "@/components/chat/Composer";
+import { ACCEPT, IMAGE_TYPES, MAX_FILES, sendProblem, sendType, upload } from "@/components/chat/Composer";
 import { ImageIcon, XIcon } from "@/components/icons";
 import { freshCursor, historyDown, historyUp, pushHistory, readHistory, type HistoryCursor } from "@/lib/history";
 import { completeSlash, parseSlash, slashMenu } from "@/lib/slash";
@@ -12,6 +12,7 @@ import type { Attachment } from "@/lib/timeline";
 interface Pending {
   key: string;
   url: string;
+  image: boolean;
   name: string;
   state: "uploading" | "done" | "error";
   attachment?: Attachment;
@@ -82,15 +83,16 @@ export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ th
 
   function addFiles(list: FileList | File[]) {
     const all = [...list];
-    const imgs = all.filter((f) => IMAGE_TYPES.includes(f.type));
-    setNote(imgs.length < all.length ? "Only PNG, JPEG, WebP and GIF images can be sent." : "");
-    for (const f of imgs) {
-      if (f.size > MAX_BYTES) {
-        setNote(`${f.name} is over 10 MB.`);
+    setNote("");
+    for (const f of all) {
+      const problem = sendProblem(f);
+      if (problem) {
+        setNote(problem);
         continue;
       }
       const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const item: Pending = { key, url: URL.createObjectURL(f), name: f.name || "image", state: "uploading" };
+      const image = IMAGE_TYPES.includes(f.type);
+      const item: Pending = { key, url: image ? URL.createObjectURL(f) : "", image, name: f.name || "file", state: "uploading" };
       setFiles((cur) => (cur.length >= MAX_FILES ? cur : [...cur, item]));
       upload(f).then(
         (attachment) => setFiles((cur) => cur.map((x) => (x.key === key ? { ...x, state: "done", attachment: { ...attachment, url: x.url } } : x))),
@@ -216,7 +218,7 @@ export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ th
           {files.map((f) => (
             <div key={f.key} className="composer__file" data-state={f.state} title={f.error ?? f.name}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={f.url} alt={f.name} />
+              {f.image ? <img src={f.url} alt={f.name} /> : <span className="composer__doc">{f.name}</span>}
               <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles((cur) => cur.filter((x) => x.key !== f.key))}><XIcon /></button>
             </div>
           ))}
@@ -255,7 +257,7 @@ export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ th
             if (note && !e.target.value) setNote("");
           }}
           onPaste={(e) => {
-            const imgs = [...e.clipboardData.files].filter((f) => IMAGE_TYPES.includes(f.type));
+            const imgs = [...e.clipboardData.files].filter((f) => sendType(f) != null);
             if (imgs.length) {
               e.preventDefault();
               addFiles(imgs.map((f, i) => (f.name && f.name !== "image.png" ? f : new File([f], `pasted-${Date.now()}-${i}.${f.type.split("/")[1]}`, { type: f.type }))));
@@ -263,7 +265,7 @@ export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ th
           }}
           onKeyDown={onKey}
         />
-        <input ref={fileInput} type="file" accept={IMAGE_TYPES.join(",")} multiple hidden onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
+        <input ref={fileInput} type="file" accept={ACCEPT} multiple hidden onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
         <button type="button" className="dp-attach" aria-label="Attach images" title="Attach images (or paste / drop them)" onClick={(e) => { e.stopPropagation(); fileInput.current?.click(); }}>
           <ImageIcon />
         </button>

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -112,7 +114,12 @@ fun AttachmentImage(a: Attachment, width: Dp, maxHeight: Dp, onClick: () -> Unit
 /** A message's (or tool result's) images, under its text. Tap → the viewer. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AttachmentImages(list: List<Attachment>, modifier: Modifier = Modifier, alignEnd: Boolean = false, small: Boolean = false) {
+fun AttachmentImages(all: List<Attachment>, modifier: Modifier = Modifier, alignEnd: Boolean = false, small: Boolean = false) {
+    if (all.isEmpty()) return
+    // Documents (PDF, text) are listed by name and open in another app; images show as thumbnails.
+    val docs = all.filter { !it.isImage }
+    val list = all.filter { it.isImage }
+    if (docs.isNotEmpty()) DocumentRows(docs, if (list.isEmpty()) modifier else Modifier, alignEnd)
     if (list.isEmpty()) return
     // The width comes from onSizeChanged, not BoxWithConstraints: these sit inside rows measured
     // with IntrinsicSize (the turn timeline's rule), which subcomposition can't answer.
@@ -129,6 +136,38 @@ fun AttachmentImages(list: List<Attachment>, modifier: Modifier = Modifier, alig
             verticalArrangement = Arrangement.spacedBy(gap),
         ) {
             list.forEachIndexed { i, a -> AttachmentImage(a, cellW, cellH, { AppEvents.viewer.value = list to i }) }
+        }
+    }
+}
+
+/** Document attachments: a row each (kind, name, size); tap opens it in another app. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DocumentRows(docs: List<Attachment>, modifier: Modifier, alignEnd: Boolean) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    FlowRow(
+        modifier.fillMaxWidth().padding(bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, if (alignEnd) Alignment.End else Alignment.Start),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        docs.forEach { a ->
+            Row(
+                Modifier.heightIn(min = 40.dp).border(1.dp, Ae.c.lineStrong).background(Ae.c.ink2)
+                    .clickable(role = Role.Button, onClickLabel = "Open ${a.name}") {
+                        scope.launch { Images.open(ctx, a).onFailure { android.widget.Toast.makeText(ctx, "No app here opens ${a.name}", android.widget.Toast.LENGTH_SHORT).show() } }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(a.docKind, style = AeType.monoSmall, color = Ae.c.label, modifier = Modifier.background(Ae.c.ink3).padding(horizontal = 5.dp, vertical = 1.dp))
+                Spacer(Modifier.size(8.dp))
+                Text(a.name, style = AeType.monoSmall, color = Ae.c.bone, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
+                if (a.size > 0) {
+                    Spacer(Modifier.size(8.dp))
+                    Text(if (a.size < 1024 * 1024) "${maxOf(1, a.size / 1024)} KB" else "%.1f MB".format(a.size / 1048576.0), style = AeType.monoSmall, color = Ae.c.label)
+                }
+            }
         }
     }
 }

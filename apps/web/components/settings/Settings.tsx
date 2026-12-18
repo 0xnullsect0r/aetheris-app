@@ -6,13 +6,14 @@ import { useEffect, useState } from "react";
 import { postJson, sendJson } from "@/components/api";
 import { LogoutIcon } from "@/components/icons";
 import { addPasskey, passkeysSupported } from "@/components/passkey-client";
+import { Devices, type DeviceRow } from "@/components/settings/Devices";
 
 interface Props {
   owner: { name: string };
   totp: boolean;
   passkeys: { id: string; name: string; created_at: number; last_used: number | null }[];
   recoveryLeft: number;
-  devices: { id: number; name: string; created_at: number; last_seen: number | null }[];
+  devices: DeviceRow[];
   settings: { voiceReplies: boolean; dictation: boolean; showThinking: boolean; notifyQuestions: boolean; notifyMessages: boolean; notifyMilestones: boolean };
   instance: { url: string; version: string; backend: { version: string; tts: boolean; provider: string; discord: boolean } | null };
 }
@@ -68,7 +69,6 @@ export function Settings(p: Props) {
   const [auth, setAuth] = useState({ password: "", code: "" });
   const [codes, setCodes] = useState<string[] | null>(null);
   const [pk, setPk] = useState(false);
-  const [pair, setPair] = useState<{ code: string; link: string; svg: string; expiresAt: number } | null>(null);
   const [totpSetup, setTotpSetup] = useState<{ secret: string; svg: string } | null>(null);
   const [totpCode, setTotpCode] = useState("");
   const [newPw, setNewPw] = useState("");
@@ -90,11 +90,6 @@ export function Settings(p: Props) {
     }
   }
 
-  async function newPair() {
-    const r = await postJson("/api/devices", { action: "pair", name: "Phone" });
-    if (r.ok) setPair(r.data as unknown as typeof pair);
-    else say(false, String(r.data.error ?? "Couldn't make a code."));
-  }
 
   return (
     <div>
@@ -110,35 +105,8 @@ export function Settings(p: Props) {
         <Toggle label="Notify me about milestones" hint="Agents' own progress notes: releases, builds done, blockers." value={settings.notifyMilestones} onChange={(v) => save({ notifyMilestones: v })} />
       </Section>
 
-      <Section label="Phones">
-        <p className="text-paper mb-3">Install Aetheris on Android, enter this instance&apos;s address ({p.instance.url}), then scan the code or type it in.</p>
-        {pair ? (
-          <div className="flex flex-wrap gap-6 items-start mb-4">
-            <div className="qr" dangerouslySetInnerHTML={{ __html: pair.svg }} aria-label="Pairing QR code" />
-            <div className="flex flex-col gap-2">
-              <p className="eyebrow">Pairing code</p>
-              <p className="paircode">{pair.code.slice(0, 4)} {pair.code.slice(4)}</p>
-              <p className="text-paper text-sm">Valid for 10 minutes, once.</p>
-              <button type="button" className="btn btn-secondary self-start" onClick={newPair}>New code</button>
-            </div>
-          </div>
-        ) : (
-          <button type="button" className="btn btn-primary mb-4" onClick={newPair}>Pair a phone</button>
-        )}
-        {p.devices.length === 0 ? <p className="text-label text-sm">No phones paired.</p> : null}
-        {p.devices.map((d) => (
-          <div className="list-row" key={d.id}>
-            <div>
-              <p className="mono">{d.name}</p>
-              <p className="text-label text-sm">Paired {date(d.created_at)} · last seen {date(d.last_seen)}</p>
-            </div>
-            <button type="button" className="icon-btn" data-tone="danger" onClick={async () => {
-              if (!confirm(`Unpair ${d.name}? It signs out at once.`)) return;
-              const r = await postJson("/api/devices", { action: "revoke", id: d.id });
-              if (r.ok) reload();
-            }}>Unpair</button>
-          </div>
-        ))}
+      <Section label="Devices">
+        <Devices initial={p.devices} url={p.instance.url} auth={auth} say={say} />
       </Section>
 
       <Section label="Signing in">

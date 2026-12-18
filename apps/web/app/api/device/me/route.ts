@@ -10,5 +10,5 @@ export const runtime = "nodejs";
 export async function GET(req: Request) {
   const d = deviceFromRequest(req);
   if (!d) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  return NextResponse.json({ device: { id: d.id, name: d.name }, instance: { name: instanceName(), url: publicUrl(req), version: version() }, settings: getSettings() });
+  return NextResponse.json({ device: { id: d.id, name: d.name, kind: d.kind, scopes: d.scopes, caps: d.caps, expires_at: d.expires_at }, instance: { name: instanceName(), url: publicUrl(req), version: version() }, settings: getSettings() });
 }

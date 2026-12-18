@@ -8,6 +8,11 @@ the apps that registered with it. The usual distributor is **ntfy** (the ntfy An
 your own ntfy server or ntfy.sh). Only the phone can read the messages; the push server relays
 ciphertext.
 
+**Desktops don't use push.** A desktop client (eDEX-DE) runs while its session runs, so it holds the
+event stream (`GET /api/a/stream`) and its device channel open and shows notifications itself; it
+registers no UnifiedPush endpoint and needs no ntfy (docs/protocol.md, "Devices"). Push is for phones
+and watches, which the system may put to sleep.
+
 ## What is pushed
 
 | Channel on the phone | Importance | Sent for |

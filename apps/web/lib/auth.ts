@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
 import { bearer, deviceFromRequest, type Device } from "@/lib/devices";
 import { currentSession, type Owner } from "@/lib/owner";
+import type { Scope } from "@/lib/scopes";
 
 /** Who is calling: the owner in a browser, or one of the owner's paired devices. */
 export type Caller = { kind: "browser"; owner: Owner } | { kind: "device"; device: Device };
@@ -35,3 +36,19 @@ export async function pageOwner(): Promise<Owner> {
 }
 
 export const isResponse = (v: unknown): v is NextResponse => v instanceof NextResponse;
+
+/** The owner in a browser has every scope; a device only those it was given (lib/scopes.ts). */
+export const callerHas = (c: Caller, scope: Scope) => c.kind === "browser" || c.device.scopes.includes(scope);
+
+/** 403 unless the caller has `scope`. */
+export function requireScope(c: Caller, scope: Scope): NextResponse | null {
+  return callerHas(c, scope) ? null : NextResponse.json({ error: `this device lacks the ${scope} scope`, scope }, { status: 403 });
+}
+
+/** A paired device with `scope` (device-only routes). */
+export function requireDeviceScope(req: Request, scope: Scope | null): Device | NextResponse {
+  const d = deviceFromRequest(req);
+  if (!d) return unauthorized();
+  if (scope && !d.scopes.includes(scope)) return NextResponse.json({ error: `this device lacks the ${scope} scope`, scope }, { status: 403 });
+  return d;
+}

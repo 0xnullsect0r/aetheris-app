@@ -45,3 +45,25 @@ export async function addPasskey(name: string, auth: { password?: string; code?:
   if (!r.ok) return { error: String(r.data.error ?? "Couldn't save the passkey.") };
   return { ok: true, recoveryCodes: r.data.recoveryCodes as string[] | undefined };
 }
+
+/**
+ * Sets a device's scopes. Granting exec or context asks for a passkey (purpose "reauth"), or the
+ * password and code when the instance has no passkey yet.
+ */
+export async function setDeviceScopes(id: number, scopes: string[], sensitive: boolean, auth: { password?: string; code?: string }): Promise<{ ok: true } | { error: string }> {
+  let response: unknown;
+  if (sensitive) {
+    const o = await postJson("/api/devices", { action: "reauth-options" });
+    if (!o.ok) return { error: String(o.data.error ?? "Couldn't start the passkey.") };
+    if (!o.data.password) {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        response = await startAuthentication({ optionsJSON: o.data.options as any });
+      } catch (e) {
+        return { error: passkeyError(e) };
+      }
+    } else if (!auth.password) return { error: "Enter your password above first (this instance has no passkey)." };
+  }
+  const r = await postJson("/api/devices", { action: "scopes", id, scopes, ...(response ? { response } : auth) });
+  return r.ok ? { ok: true } : { error: String(r.data.error ?? "Couldn't change that.") };
+}

@@ -3,10 +3,16 @@
 Two hops, one shape:
 
 ```
- Android app ─┐  device token (Bearer adv_…)
+ Android app ─┐
+ Wear OS app ─┤  device token (Bearer adv_…, with scopes)
+ desktop ─────┤
               ├──▶ web (Next.js, apps/web) ──▶ Aetheris backend (Python, aetheris/app_api.py)
  browser ─────┘  session cookie                 AETHERIS_APP_TOKEN (Bearer), never leaves the server
 ```
+
+A **desktop** client (eDEX-DE) uses exactly this protocol: pair (Devices), read and stream threads,
+send messages, answer questions; and it keeps a **device channel** open so Aetheris can ask it to run
+a command, open a link or share a screenshot, each one approved on the desktop (Device channel).
 
 The web server is the only client of the backend. It authenticates the owner (passkey, password +
 TOTP) or a paired device, then forwards `/api/a/<path>` to the backend's `/app/v1/<path>` with the
@@ -204,20 +210,37 @@ on a project that already is/isn't paused, `archive`/`unarchive` on a project th
 archived, `archive` while the worker is running (`"worker is running; interrupt or wait"`), and `interrupt`/`stop`
 without a worker are `409`.
 
-## Images (attachments)
+## Attachments (images and documents)
 
 Images go both ways: the owner sends screenshots to Aetheris or a worker (they reach the model as
 real image input, as when pasting an image into Claude Code), and Aetheris and the workers send
-images to the owner (they show inline, tap to enlarge and save).
+images to the owner (they show inline, tap to enlarge and save). The owner can also send
+**documents**: a PDF, or text (a clipboard snippet, notes, a log, csv, json).
 
 An **attachment** is `{"id": "att_<hex>", "name": "screen.png", "mime": "image/png", "size": 123456,
-"width": 1080, "height": 2400}` (`width`/`height` may be null). Types: `image/png`, `image/jpeg`,
-`image/webp`, `image/gif`; at most 10 MB each. Stored by the backend under its data directory.
+"width": 1080, "height": 2400}` (`width`/`height` are null for documents and may be null for images).
+Stored by the backend under its data directory. Types and caps:
 
-- `POST attachments` with the raw image as the body (`Content-Type` = its type, optional header
-  `X-Filename`) → `201 {"attachment": Attachment}`. `413` too large, `415` not an image type.
+| Kind | `mime` | Cap | How the type is decided |
+|---|---|---|---|
+| image | `image/png`, `image/jpeg`, `image/webp`, `image/gif` | 10 MB | magic bytes |
+| PDF | `application/pdf` | 10 MB | `%PDF-` |
+| text | `text/plain`, `text/markdown`, `text/csv`, `application/json` | 1 MB | UTF-8 without NUL bytes; the name's extension (`.md`, `.csv`, `.json`) picks the subtype |
+
+The type always comes from the bytes, never from `Content-Type` or the name alone. A **clipboard
+snippet** is a text attachment: upload the text with `X-Filename: clipboard.txt` (the default name for
+unnamed text).
+
+- `POST attachments` with the raw file as the body (`Content-Type` = its type; the web server passes
+  `image/*` as above, `application/pdf`, `text/plain`, `text/markdown`, `text/csv`, `application/json`
+  and `application/octet-stream`; optional header `X-Filename`, URL-encoded) → `201 {"attachment":
+  Attachment}`. `413` too large, `415` not a supported type.
 - `GET attachments/{id}` → the bytes, its `Content-Type`, `Cache-Control: private, max-age=31536000,
-  immutable`. `404` unknown.
+  immutable`. Images are served inline; documents as `application/octet-stream` with
+  `Content-Disposition: attachment` (they download). `404` unknown.
+- Clients tell documents from images by `mime` (`image/*` or not): documents show as a named chip
+  (PDF/TXT, name, size) that downloads or opens in another app. Older clients that render every
+  attachment as an image show a broken thumbnail for a document, nothing worse.
 - `POST threads/{id}/messages` takes `"attachments": ["att_…", …]` (at most 8, uploaded first); `text`
   may then be empty. The echoed `message` event carries the full attachment objects.
 - A `message` event's `data.attachments` (any role) is a list of attachments; clients show them under
@@ -226,11 +249,14 @@ An **attachment** is `{"id": "att_<hex>", "name": "screen.png", "mime": "image/p
 - Owner images reach the brain as image content blocks of that turn, and a worker as image blocks of
   its stream-json user message. Large images are downscaled by the backend to at most 1568 px on the
   long side before they go to the model (the stored original is kept for the owner).
+- Text reaches the model as a text block (`[Attachment notes.md (text/markdown, 812 bytes)]` and the
+  text, at most 100,000 characters). A PDF reaches it as its extracted text (`pdftotext`) when the
+  backend has poppler-utils, else as a PDF document block.
 
 Agents attaching images:
 
 - **Workers** (Claude Code): the worker MCP tool `send_image(path, caption="", also_main=false)` reads
-  a PNG/JPEG/WebP/GIF on the worker's machine and posts it to the API (`POST /attach` with the worker
+  a PNG/JPEG/WebP/GIF on the worker's machine (images only) and posts it to the API (`POST /attach` with the worker
   token, body `{"worker_id", "name", "mime", "data" (base64), "caption", "also_main"}`); it appears as
   an assistant `message` (source `worker`) with the image in the project's thread, and in `main` too
   when `also_main`.
@@ -245,14 +271,26 @@ Agents attaching images:
 `GET status` → `{"availability": "…", "budget": "API spend today $1.20/$10, month …",
 "workers": [ … same objects as Thread.worker, with project … ]}`.
 
+### Voice
+
 `POST tts` `{"text": "…"}` → `audio/ogg` (Opus; clients should also accept `audio/mpeg`), using the backend's configured voice
 (ElevenLabs or local). `404` when voice is off on the backend. Clients only call it when the
 owner turned voice replies on in the app's settings (off by default).
 
+`POST stt` with the raw audio as the body (`Content-Type` one of `audio/ogg`, `audio/webm`, `audio/wav`,
+`audio/mpeg`, `audio/mp4`, `audio/aac`, `audio/flac` or `application/octet-stream`; at most 10 MB;
+`?cleanup=1` for the dictation cleanup pass) → `{"text": "…", "seconds": 4.2, "provider":
+"faster-whisper"}`. The backend decodes any format with ffmpeg and transcribes with its configured
+speech-to-text (`aetheris/voice.py`: faster-whisper locally by default, or Deepgram, OpenAI, ElevenLabs,
+falling back to local on an API error). Under 0.1 s of audio gives `{"text": ""}`. `413` too large,
+`415` undecodable audio, `422` empty body, `503` recognition failed. Push-to-talk clients (the desktop)
+record, upload and put the text in the message box for the owner to send; like the phone's dictation,
+off until the owner turns it on.
+
 ## Errors
 
-`401` bad token · `404` unknown thread/question · `409` conflict (state does not allow it) · `422`
-bad body · `503` backend not ready. Body: `{"error": "…"}`. The web server answers `502
+`401` bad or expired token · `403` the device lacks the scope (`{"error", "scope"}`) · `404` unknown
+thread/question · `409` conflict (state does not allow it) · `422` bad body · `503` backend not ready. Body: `{"error": "…"}`. The web server answers `502
 {"error": "backend unreachable"}` when it cannot reach the backend.
 
 ## Web-only endpoints (apps/web)
@@ -261,12 +299,16 @@ Not forwarded; the web server answers these itself.
 
 | Route | Who | What |
 |---|---|---|
-| `POST /api/device/pair` `{"code", "name"}` | anyone with a code | → `{"token": "adv_…", "device": {"id", "name"}, "instance": {"name", "url"}}`. Code: 8 characters from Settings → Phones, single use, 10 minutes. |
+| `POST /api/device/pair` `{"code", "name"?, "kind"?}` | anyone with a code | → `{"token": "adv_…", "device": {"id", "name", "kind", "scopes", "expires_at"}, "instance": {"name", "url"}}`. Code: 8 characters from Settings → Devices, single use, 10 minutes. `kind`: `android` (default), `wear`, `desktop`; a code the owner made for a desktop pairs as `desktop`. See "Devices". |
+| `POST /api/device/rotate` | device | → `{"token": "adv_…", "expires_at"}`: a new token; the one sent stops working at once. 10 an hour. |
+| `GET /api/device/channel?caps=…` | device | the device channel (SSE). See "Device channel". |
+| `POST /api/device/results` | device | a device's answer to a channel request. See "Device channel". |
 | `POST /api/device/pair-code` `{"name"?}` | device | → `{"code", "expiresAt"}`: a pairing code for a companion device (the phone's Set up watch), which pairs through `/api/device/pair` as its own device. Setting the watch up again replaces the device the same phone paired before (and older same-named duplicates). 10 an hour. |
-| `GET /api/device/me` | device | → `{"device": {…}, "instance": {…}, "settings": {…}}` |
+| `GET /api/device/me` | device | → `{"device": {"id", "name", "kind", "scopes", "caps", "expires_at"}, "instance": {…}, "settings": {…}}` |
 | `GET /api/instance` | anyone | → `{"name": "Aetheris", "url": "<PUBLIC_URL>", "setup": false, "version": "…"}`. The app checks an entered instance URL with it before pairing. |
-| `GET/PUT /api/settings` | owner, device | the owner's app settings: `{"voiceReplies": false, "dictation": false, "showThinking": false, "notifyQuestions": true}` |
-| `/api/auth/*`, `/api/account/*`, `/api/devices*` | browser | sign-in, passkeys, TOTP, devices (single user) |
+| `GET/PUT /api/settings` | owner, device (`status` / `chat`) | the owner's app settings: `{"voiceReplies": false, "dictation": false, "showThinking": false, "notifyQuestions": true}` |
+| `/api/auth/*`, `/api/account/*`, `/api/devices*` | browser | sign-in, passkeys, TOTP, devices (single user). `GET /api/devices` lists devices with `kind`, `scopes`, `caps`, `online`, `last_seen`, `expires_at`. |
+| `PUT /api/device/push`, `GET/DELETE/POST` | device (`notify`) | the phone's UnifiedPush endpoint (docs/push.md). Desktops don't use it. |
 
 Pairing link (QR on the Devices page): `aetheris://pair?server=<PUBLIC_URL>&code=<code>`.
 
@@ -288,6 +330,11 @@ show nothing):
 orange · red. `priority_projects` is ORDERED (first = most important, throttled last). `priority_chosen`
 false means nobody chose yet: clients ask once (first-run card, snoozable).
 
+`GET usage` → the usage object above plus `"candidates": [project names]` (what can be prioritised).
+`PUT usage/priority` `{"projects": ["name", …]}` (ordered; `[]` is a choice too) → the same object as `GET
+usage`. Both are forwarded by the web server (`/api/a/usage`, `/api/a/usage/priority`; scopes `status` and
+`chat`).
+
 `POST /app/v1/usage` `{action}`: `refresh` · `set {percent}` (0–100) · `override {project, hours?=24}` ·
 `clear-override {project}` · `clear-queue` · `priorities {projects: [ordered keys]}` (`[]` is a choice
 too) → `{"usage": {...}}`, plus `threads_changed`. `422` on bad input.
@@ -296,3 +343,91 @@ Clients: desktop web shows a compact widget at the status bar's bottom right (we
 marker, reset, agent cap, queued) that opens the details and controls; the commands/keys buttons live at
 the top right only. Narrow web and the phone show a chip in the list header; the watch appends
 "· N% week" to its summary.
+
+## Devices
+
+A paired device is a **phone** (`android`), a **watch** (`wear`) or a **desktop** (`desktop`). Its
+token is not owner power: it carries **scopes**, checked by the web server on every request.
+
+| Scope | Allows | Default |
+|---|---|---|
+| `status` | `info`, `status`, `threads`, `threads/{id}/events`, `search`, `stream`, `usage` (GET), `attachments/{id}` (GET), `GET /api/settings` | yes |
+| `chat` | `threads/{id}/messages`, `threads/{id}/control`, `questions/{id}/answer`, `attachments` (POST), `tts`, `stt`, `usage` (POST), `usage/priority`, `PUT /api/settings`, `/api/device/pair-code` | yes |
+| `notify` | `/api/device/push`; `notify` requests on the device channel | yes |
+| `exec` | `exec` and `open_url` requests on the device channel | **no**: granted per device |
+| `context` | `screenshot` and `clipboard` requests on the device channel | **no**: granted per device |
+
+Every kind pairs with `chat status notify`. The owner grants `exec` and `context` per device in Settings →
+Devices (desktops only in the UI), and turning either on needs a fresh **passkey** assertion (purpose
+`reauth`; on an instance without a passkey, the password and TOTP code). Removing a scope needs nothing.
+A missing scope answers `403 {"error": "this device lacks the chat scope", "scope": "chat"}`. The owner's
+browser session has every scope. Devices paired before scopes existed keep `chat status notify` (what
+they used); watches are marked `wear`.
+
+**Pairing a desktop.** The owner picks "Desktop" in Settings → Devices (optionally a token expiry: 30,
+90 or 365 days, else never) and gets a code and QR (`aetheris://pair?server=…&code=…`). The desktop:
+
+1. normalises the instance URL to `https://` and checks `GET /api/instance`;
+2. `POST /api/device/pair {"code", "name": "<hostname>", "kind": "desktop"}` → `{token, device: {id, name,
+   kind, scopes, expires_at}}`, and keeps the token in the Secret Service;
+3. uses `Authorization: Bearer <token>` on `/api/a/*` and `/api/device/*`.
+
+**Expiry and rotation.** `expires_at` (unix seconds, or null) is when the token stops working (`401`).
+`POST /api/device/rotate` gives a new token and invalidates the old one at once; an expiring token gets
+the same span again from the rotation. A client rotates when it likes (say weekly, or within a week of
+`expires_at`) and must store the new token before dropping the old.
+
+**Unpairing.** Removing a device on the website ends its access at once: the next request gets `401`,
+and its open device channel and stream close within 20 s. A desktop's own "Unpair" forgets the token
+and tells the owner to remove the device on the website (there is no self-revoke endpoint). The channel
+also closes when the device's scopes change, so the device reconnects with the new grants.
+
+**Push.** Desktops don't need UnifiedPush or any push server: while the session runs, the desktop holds
+`GET /api/a/stream` (all events, for chat and notifications) and its device channel open, and shows
+notifications itself. `/api/device/push` is for phones only.
+
+## Device channel
+
+One SSE stream per running desktop session, for what Aetheris asks **of** the device. Chat and
+notifications still come from `GET /api/a/stream`.
+
+`GET /api/device/channel?caps=exec,screenshot,clipboard,notify,open_url` (device token; `caps` = what
+this device can do, any of `exec`, `screenshot`, `clipboard`, `notify`, `open_url`). Opening it records
+the caps and marks the device **online** (Settings → Devices shows it) until it closes. The web server
+forwards it to the backend's `GET /app/v1/device/channel` with `X-Aetheris-Device-Id`, `-Name`, `-Kind`,
+`-Scopes` and `-Caps` headers (only the web server can set them: it holds the app token). Events (SSE,
+`event: <kind>`, `data` = `{"ts", "thread": "device", "kind", "data"}`), and `: ping` every 15 s:
+
+- `hello` `{"device": {"id", "name", "kind", "caps", "scopes", "actions", "since"}, "ping_s": 15}`, first.
+  `actions` = what may actually be asked: a cap the device reported **and** a scope it holds (`exec`,
+  `open_url` → `exec`; `screenshot`, `clipboard` → `context`; `notify` → `notify`).
+- `request` `{"rid": "dr_<hex>", "action", "args", "reason", "timeout", "ts"}`:
+
+  | `action` | `args` | The device |
+  |---|---|---|
+  | `exec` | `{"command": "…", "cwd"?: "…"}` | shows an approval card with the full command; on approval runs it (a shell), returns stdout/stderr/exit code |
+  | `open_url` | `{"url": "https://…"}` or `{"app": "<desktop entry or name>"}` | asks, then opens it |
+  | `screenshot` | `{"target"?: "screen" \| "window" \| "region"}` | asks, captures, uploads it (`POST /api/a/attachments`), returns the attachment id |
+  | `clipboard` | `{}` | asks, returns the clipboard text |
+  | `notify` | `{"title", "body", "urgency"?: "low" \| "normal" \| "high"}` | shows a notice (no approval needed) |
+
+  `reason` is Aetheris's one-line why, for the approval card. `timeout` (seconds, 5–1800, default 300) is
+  how long Aetheris waits.
+- `cancel` `{"rid"}`: Aetheris stopped waiting (timeout). Close the card; don't run it any more.
+
+**Answer** every request once: `POST /api/device/results` (device token) with
+
+```json
+{"rid": "dr_…", "status": "approved", "output": "…", "stderr": "…", "exit_code": 0}
+```
+
+`status`: `approved` (done; with the result), `denied` (the owner said no) or `error` (it failed:
+`error`). Optional fields: `output`, `stderr` (strings, up to 200,000 characters kept), `exit_code` (int),
+`text` (the clipboard), `attachment` (an `att_…` id for a screenshot), `error`, `pattern` (the device's
+"always allow" pattern that approved it without asking, for the audit). → `{"ok": true}`; `404` unknown
+or finished request, `403` the request went to another device, `422` bad status.
+
+Rules: nothing runs without the device's answer (exec is never silent on the server's side), and "always
+allow" patterns live on the device, never on the server. Aetheris logs every request and its outcome to
+its audit log. `GET /app/v1/devices` (backend only, for the brain) lists online devices: `{"devices":
+[{"id", "name", "kind", "caps", "scopes", "actions", "since"}]}`.

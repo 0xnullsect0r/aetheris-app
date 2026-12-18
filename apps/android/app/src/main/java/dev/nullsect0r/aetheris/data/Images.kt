@@ -166,4 +166,15 @@ object Images {
         val send = Intent(Intent.ACTION_SEND).setType(a.mime).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         ctx.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+
+    /** Opens a document attachment (PDF, text) in another app (a cache copy through the FileProvider). */
+    suspend fun open(ctx: Context, a: Attachment): Result<Unit> = runCatching {
+        val b = bytes(a)
+        val f = withContext(Dispatchers.IO) {
+            File(ctx.cacheDir, "share").apply { mkdirs() }.let { d -> File(d, Uploads.headerFilename(a.name)).apply { writeBytes(b) } }
+        }
+        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, a.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        ctx.startActivity(Intent.createChooser(view, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 }

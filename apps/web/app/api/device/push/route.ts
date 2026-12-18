@@ -3,7 +3,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { run } from "@/lib/db";
-import { deviceFromRequest } from "@/lib/devices";
+import { isResponse, requireDeviceScope } from "@/lib/auth";
 import { sendToDevices, vapid } from "@/lib/push";
 
 export const runtime = "nodejs";
@@ -16,13 +16,15 @@ const Body = z.object({
 
 /** docs/push.md. GET: this instance's VAPID public key. PUT: the phone's UnifiedPush endpoint + WebPush keys. DELETE: stop pushing. */
 export async function GET(req: Request) {
-  const d = deviceFromRequest(req);
+  const d = requireDeviceScope(req, "notify");
+  if (isResponse(d)) return d;
   if (!d) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   return NextResponse.json({ vapidPublicKey: vapid().publicKey });
 }
 
 export async function PUT(req: Request) {
-  const d = deviceFromRequest(req);
+  const d = requireDeviceScope(req, "notify");
+  if (isResponse(d)) return d;
   if (!d) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const p = Body.safeParse(await req.json().catch(() => null));
   if (!p.success) return NextResponse.json({ error: "endpoint, p256dh and auth are required" }, { status: 422 });
@@ -31,7 +33,8 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const d = deviceFromRequest(req);
+  const d = requireDeviceScope(req, "notify");
+  if (isResponse(d)) return d;
   if (!d) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   run("UPDATE devices SET push_endpoint = NULL, push_p256dh = NULL, push_auth = NULL WHERE id = ?", d.id);
   return NextResponse.json({ ok: true });
@@ -39,7 +42,8 @@ export async function DELETE(req: Request) {
 
 /** POST: a test notification to every registered phone (the app's "Send a test notification"). */
 export async function POST(req: Request) {
-  const d = deviceFromRequest(req);
+  const d = requireDeviceScope(req, "notify");
+  if (isResponse(d)) return d;
   if (!d) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const n = await sendToDevices({ v: 1, kind: "message", thread: "main", title: "Aetheris", body: "Test notification: push works.", event_id: 0 });
   return NextResponse.json({ ok: n > 0, sent: n });

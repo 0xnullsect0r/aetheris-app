@@ -9,19 +9,45 @@ import type { Attachment } from "@/lib/timeline";
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 export const MAX_FILES = 8;
 export const MAX_BYTES = 10 * 1024 * 1024;
+/** Documents (docs/protocol.md, "Attachments"): PDF up to 10 MB, text up to 1 MB. */
+const DOC_EXT: Record<string, string> = { pdf: "application/pdf", txt: "text/plain", log: "text/plain", md: "text/markdown", markdown: "text/markdown", csv: "text/csv", json: "application/json" };
+export const MAX_TEXT_BYTES = 1024 * 1024;
+
+/** The type to upload a file as (browsers leave .md and others untyped), or null when it can't be sent. */
+export function sendType(f: File): string | null {
+  if (IMAGE_TYPES.includes(f.type)) return f.type;
+  const ext = (f.name.split(".").pop() ?? "").toLowerCase();
+  if (f.type === "application/pdf" || ext === "pdf") return "application/pdf";
+  if (DOC_EXT[ext]) return DOC_EXT[ext];
+  if (f.type.startsWith("text/")) return "text/plain";
+  return null;
+}
+/** The file picker's accept list. */
+export const ACCEPT = [...IMAGE_TYPES, "application/pdf", "text/*", ".md", ".txt", ".csv", ".json", ".log"].join(",");
+export const SEND_NOTE = "Images (PNG, JPEG, WebP, GIF), PDFs and text files can be sent.";
+
+/** Checks one picked file: null when it can go, else why not. */
+export function sendProblem(f: File): string | null {
+  const t = sendType(f);
+  if (!t) return SEND_NOTE;
+  if (t.startsWith("text/") || t === "application/json") return f.size > MAX_TEXT_BYTES ? `${f.name} is over 1 MB (text files at most 1 MB).` : null;
+  return f.size > MAX_BYTES ? `${f.name} is over 10 MB.` : null;
+}
 
 interface Pending {
   key: string;
   url: string;
+  /** An image (shown as a thumbnail) or a document (shown by name). */
+  image: boolean;
   name: string;
   state: "uploading" | "done" | "error";
   attachment?: Attachment;
   error?: string;
 }
 
-/** Uploads one image (docs/protocol.md, "Images"): raw bytes to /api/a/attachments. */
+/** Uploads one image or document (docs/protocol.md, "Attachments"): raw bytes to /api/a/attachments. */
 export async function upload(file: File): Promise<Attachment> {
-  const r = await fetch("/api/a/attachments", { method: "POST", headers: { "content-type": file.type, "x-filename": encodeURIComponent(file.name || "image") }, body: file });
+  const r = await fetch("/api/a/attachments", { method: "POST", headers: { "content-type": sendType(file) ?? file.type, "x-filename": encodeURIComponent(file.name || "image") }, body: file });
   const d = (await r.json().catch(() => ({}))) as { attachment?: Attachment; error?: string };
   if (!r.ok || !d.attachment) throw new Error(d.error || `upload failed (${r.status})`);
   return d.attachment;
@@ -43,16 +69,16 @@ export function Composer({ project, disabled, dictation, onSend, draftKey }: { p
 
   function addFiles(list: FileList | File[]) {
     const all = [...list];
-    const imgs = all.filter((f) => IMAGE_TYPES.includes(f.type));
-    if (imgs.length < all.length) setNote("Only PNG, JPEG, WebP and GIF images can be sent.");
-    else setNote("");
-    for (const f of imgs) {
-      if (f.size > MAX_BYTES) {
-        setNote(`${f.name} is over 10 MB.`);
+    setNote("");
+    for (const f of all) {
+      const problem = sendProblem(f);
+      if (problem) {
+        setNote(problem);
         continue;
       }
       const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const item: Pending = { key, url: URL.createObjectURL(f), name: f.name || "image", state: "uploading" };
+      const image = IMAGE_TYPES.includes(f.type);
+      const item: Pending = { key, url: image ? URL.createObjectURL(f) : "", image, name: f.name || "file", state: "uploading" };
       setFiles((cur) => (cur.length >= MAX_FILES ? cur : [...cur, item]));
       upload(f).then(
         (attachment) => setFiles((cur) => cur.map((x) => (x.key === key ? { ...x, state: "done", attachment: { ...attachment, url: x.url } } : x))),
@@ -123,7 +149,7 @@ export function Composer({ project, disabled, dictation, onSend, draftKey }: { p
             {files.map((f) => (
               <div key={f.key} className="composer__file" data-state={f.state} title={f.error ?? f.name}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={f.url} alt={f.name} />
+                {f.image ? <img src={f.url} alt={f.name} /> : <span className="composer__doc">{f.name}</span>}
                 <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles((cur) => cur.filter((x) => x.key !== f.key))}><XIcon /></button>
               </div>
             ))}
@@ -146,7 +172,7 @@ export function Composer({ project, disabled, dictation, onSend, draftKey }: { p
             addFiles(e.dataTransfer.files);
           }}
         >
-          <input ref={fileInput} type="file" accept={IMAGE_TYPES.join(",")} multiple hidden onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
+          <input ref={fileInput} type="file" accept={ACCEPT} multiple hidden onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
           <button type="button" className="attach" aria-label="Attach images" title="Attach images (or paste / drop them)" onClick={() => fileInput.current?.click()}>
             <ImageIcon />
           </button>
@@ -158,7 +184,7 @@ export function Composer({ project, disabled, dictation, onSend, draftKey }: { p
             aria-label="Message"
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => {
-              const imgs = [...e.clipboardData.files].filter((f) => IMAGE_TYPES.includes(f.type));
+              const imgs = [...e.clipboardData.files].filter((f) => sendType(f) != null);
               if (imgs.length) {
                 e.preventDefault();
                 addFiles(imgs.map((f, i) => (f.name && f.name !== "image.png" ? f : new File([f], `pasted-${Date.now()}-${i}.${f.type.split("/")[1]}`, { type: f.type }))));

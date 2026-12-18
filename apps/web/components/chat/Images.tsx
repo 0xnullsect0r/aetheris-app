@@ -9,19 +9,33 @@ import type { Attachment } from "@/lib/timeline";
 export const attachmentUrl = (a: Attachment) => a.url ?? `/api/a/attachments/${encodeURIComponent(a.id)}`;
 
 /** Images under a message (or a tool result): a wrapping row of thumbnails; a tap opens the viewer. */
-export function ImageStrip({ images, compact = false }: { images: Attachment[]; compact?: boolean }) {
+export function ImageStrip({ images: all, compact = false }: { images: Attachment[]; compact?: boolean }) {
   const [open, setOpen] = useState<number | null>(null);
-  if (!images.length) return null;
+  // Documents (PDF, text) are listed by name and download; images show as thumbnails.
+  const images = all.filter((a) => !a.mime || a.mime.startsWith("image/"));
+  const docs = all.filter((a) => a.mime && !a.mime.startsWith("image/"));
+  if (!all.length) return null;
   return (
     <>
-      <div className={`imgs${compact ? " imgs--compact" : ""}`}>
+      {docs.length ? (
+        <div className="docs">
+          {docs.map((a) => (
+            <a key={a.id} className="docs__item" href={attachmentUrl(a)} download={a.name} title={`${a.name} · ${a.mime}`}>
+              <span className="docs__kind">{a.mime === "application/pdf" ? "PDF" : "TXT"}</span>
+              <span className="docs__name">{a.name}</span>
+              <span className="docs__size">{fmtSize(a.size)}</span>
+            </a>
+          ))}
+        </div>
+      ) : null}
+      {images.length ? <div className={`imgs${compact ? " imgs--compact" : ""}`}>
         {images.map((a, i) => (
           <button key={a.id} type="button" className="imgs__item" onClick={() => setOpen(i)} aria-label={`Open image ${a.name}`}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={attachmentUrl(a)} alt={a.name} loading="lazy" width={a.width ?? undefined} height={a.height ?? undefined} />
           </button>
         ))}
-      </div>
+      </div> : null}
       {open != null ? <Lightbox images={images} start={open} onClose={() => setOpen(null)} /> : null}
     </>
   );
@@ -81,4 +95,10 @@ export function Lightbox({ images, start, onClose }: { images: Attachment[]; sta
       ) : null}
     </div>
   );
+}
+
+/** "12 KB", "3.4 MB". */
+function fmtSize(n: number | null | undefined): string {
+  if (!n) return "";
+  return n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
 }

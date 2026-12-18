@@ -83,6 +83,10 @@ const sampleImage = () => {
   }
 };
 
+/** Open device channels (id → send) and the results devices posted (for checks). */
+const deviceConns = new Map();
+const deviceResults = [];
+
 function emit(thread, kind, data, turn, persist = true) {
   const e = { ts: now(), thread, kind, ...(turn ? { turn } : {}), data };
   if (persist) {
@@ -389,11 +393,57 @@ http
       const chunks = [];
       for await (const c of req) chunks.push(c);
       const buf = Buffer.concat(chunks);
-      const mime = (req.headers["content-type"] || "").split(";")[0];
-      if (!/^image\/(png|jpeg|webp|gif)$/.test(mime)) return json(res, 415, { error: "not an image" });
-      if (buf.length > 10 * 1024 * 1024) return json(res, 413, { error: "too large" });
-      return json(res, 201, { attachment: attach(buf, mime, decodeURIComponent(req.headers["x-filename"] || "image")) });
+      const declared = (req.headers["content-type"] || "").split(";")[0];
+      const name = decodeURIComponent(req.headers["x-filename"] || "");
+      // Like the backend: the type from the bytes (an image or PDF by magic bytes, else UTF-8 text).
+      const mime = /^image\/(png|jpeg|webp|gif)$/.test(declared) ? declared
+        : buf.subarray(0, 5).toString() === "%PDF-" ? "application/pdf"
+        : !buf.includes(0) ? (/\.md$/i.test(name) ? "text/markdown" : /\.csv$/i.test(name) ? "text/csv" : /\.json$/i.test(name) ? "application/json" : "text/plain")
+        : null;
+      if (!mime) return json(res, 415, { error: "not an image, a PDF or text" });
+      if (buf.length > (mime.startsWith("image/") || mime === "application/pdf" ? 10 : 1) * 1024 * 1024) return json(res, 413, { error: "too large" });
+      return json(res, 201, { attachment: attach(buf, mime, name || (mime === "text/plain" ? "clipboard.txt" : "image")) });
     }
+    if (p === "stt" && req.method === "POST") {
+      for await (const _ of req) void _;
+      return json(res, 200, { text: "this is what you said", seconds: 2.1, provider: "mock" });
+    }
+    if (p === "usage" && req.method === "GET") return json(res, 200, { ...usage, candidates: Object.keys(threads).filter((t) => t !== "main").map((t) => t.slice(8)) });
+    if (p === "usage/priority" && req.method === "PUT") {
+      const b = await body(req);
+      if (!Array.isArray(b.projects)) return json(res, 422, { error: "projects must be a list of project names" });
+      usage.priority_projects = b.projects;
+      usage.priority_chosen = true;
+      return json(res, 200, { ...usage, candidates: [] });
+    }
+    // The device channel (docs/protocol.md, "Device channel"): hello, pings, and a demo request when the
+    // device may exec (it is answered through device/results).
+    if (p === "device/channel") {
+      const id = Number(req.headers["x-aetheris-device-id"]);
+      if (!id) return json(res, 400, { error: "no device" });
+      const caps = String(req.headers["x-aetheris-device-caps"] || "").split(" ").filter(Boolean);
+      const scopes = String(req.headers["x-aetheris-device-scopes"] || "").split(" ").filter(Boolean);
+      const scopeOf = { exec: "exec", open_url: "exec", screenshot: "context", clipboard: "context", notify: "notify" };
+      const actions = ["exec", "open_url", "screenshot", "clipboard", "notify"].filter((a) => caps.includes(a) && scopes.includes(scopeOf[a]));
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+      const send = (kind, data) => res.write(`event: ${kind}\ndata: ${JSON.stringify({ ts: now(), thread: "device", kind, data })}\n\n`);
+      send("hello", { device: { id, name: decodeURIComponent(String(req.headers["x-aetheris-device-name"] || "")), kind: req.headers["x-aetheris-device-kind"], caps, scopes, actions, since: now() }, ping_s: 15 });
+      deviceConns.set(id, send);
+      const ping = setInterval(() => res.write(": ping\n\n"), 15000);
+      req.on("close", () => {
+        clearInterval(ping);
+        if (deviceConns.get(id) === send) deviceConns.delete(id);
+      });
+      if (actions.includes("exec")) setTimeout(() => send("request", { rid: "dr_demo" + id, action: "exec", args: { command: "uname -a" }, reason: "Check the kernel version", timeout: 300, ts: now() }), 500);
+      return;
+    }
+    if (p === "device/results" && req.method === "POST") {
+      const b = await body(req);
+      if (typeof b.rid !== "string" || !["approved", "denied", "error"].includes(b.status)) return json(res, 422, { error: "status must be approved, denied or error" });
+      deviceResults.push({ device: Number(req.headers["x-aetheris-device-id"]), ...b });
+      return json(res, 200, { ok: true });
+    }
+    if (p === "devices") return json(res, 200, { devices: [...deviceConns.keys()].map((id) => ({ id })) });
     if (seg[0] === "attachments" && seg[1]) {
       const a = attachments[seg[1]];
       if (!a) return json(res, 404, { error: "unknown attachment" });
