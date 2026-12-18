@@ -304,7 +304,7 @@ Not forwarded; the web server answers these itself.
 | `GET /api/device/channel?caps=…` | device | the device channel (SSE). See "Device channel". |
 | `POST /api/device/results` | device | a device's answer to a channel request. See "Device channel". |
 | `POST /api/device/pair-code` `{"name"?}` | device | → `{"code", "expiresAt"}`: a pairing code for a companion device (the phone's Set up watch), which pairs through `/api/device/pair` as its own device. Setting the watch up again replaces the device the same phone paired before (and older same-named duplicates). 10 an hour. |
-| `GET /api/device/me` | device | → `{"device": {"id", "name", "kind", "scopes", "caps", "expires_at"}, "instance": {…}, "settings": {…}}` |
+| `GET /api/device/me` | device | → `{"device": {"id" (integer), "name", "kind", "scopes", "caps", "expires_at"}, "instance": {…}, "settings": {…}}` |
 | `GET /api/instance` | anyone | → `{"name": "Aetheris", "url": "<PUBLIC_URL>", "setup": false, "version": "…"}`. The app checks an entered instance URL with it before pairing. |
 | `GET/PUT /api/settings` | owner, device (`status` / `chat`) | the owner's app settings: `{"voiceReplies": false, "dictation": false, "showThinking": false, "notifyQuestions": true}` |
 | `/api/auth/*`, `/api/account/*`, `/api/devices*` | browser | sign-in, passkeys, TOTP, devices (single user). `GET /api/devices` lists devices with `kind`, `scopes`, `caps`, `online`, `last_seen`, `expires_at`. |
@@ -369,7 +369,15 @@ they used); watches are marked `wear`.
 
 1. normalises the instance URL to `https://` and checks `GET /api/instance`;
 2. `POST /api/device/pair {"code", "name": "<hostname>", "kind": "desktop"}` → `{token, device: {id, name,
-   kind, scopes, expires_at}}`, and keeps the token in the Secret Service;
+   kind, scopes, expires_at}}`, and keeps the token in the Secret Service. Exactly:
+
+   ```json
+   {"token": "adv_…", "device": {"id": 13, "name": "laptop", "kind": "desktop", "scopes": ["chat", "status", "notify"],
+    "expires_at": null}, "instance": {"name": "Aetheris", "url": "https://aetheris.example"}}
+   ```
+
+   `device.id` is an **integer** (the same in `/api/device/me`, the channel's `hello` and `GET
+   /api/devices`); `expires_at` is unix seconds or null;
 3. uses `Authorization: Bearer <token>` on `/api/a/*` and `/api/device/*`.
 
 **Expiry and rotation.** `expires_at` (unix seconds, or null) is when the token stops working (`401`).
@@ -387,6 +395,9 @@ also closes when the device's scopes change, so the device reconnects with the n
 notifications itself. `/api/device/push` is for phones only.
 
 ## Device channel
+
+Clients call the web server's routes (`/api/device/*`, `/api/a/*`). The backend's `/app/v1/*` paths are
+not served on the public address: there `/app/v1/…` answers `307` to the sign-in page.
 
 One SSE stream per running desktop session, for what Aetheris asks **of** the device. Chat and
 notifications still come from `GET /api/a/stream`.
