@@ -94,6 +94,10 @@ export async function forward(req: Request, path: string, device?: Device | null
   const last = req.headers.get("last-event-id");
   if (isStream && last && /^\d+$/.test(last)) out.searchParams.set("since", last);
   const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+  // For a message without a `surface` (an older client), the orchestrator infers one from the client's own browser
+  // User-Agent (docs/protocol.md, "Surfaces"); this server's fetch would otherwise show it Node's.
+  const ua = req.headers.get("user-agent");
+  if (ua) headers["x-aetheris-client-user-agent"] = ua.slice(0, 400);
   if (device) {
     headers["x-aetheris-device-id"] = String(device.id);
     headers["x-aetheris-device-kind"] = device.kind;

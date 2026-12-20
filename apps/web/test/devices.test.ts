@@ -90,6 +90,8 @@ describe("devices: kinds and scopes", () => {
     jar.cookie = undefined;
     expect((await api("threads", { headers: bearer(d.token) })).status).toBe(200);
     expect(sent.init?.headers).toMatchObject({ "x-aetheris-device-kind": "desktop", "x-aetheris-device-scopes": "status" });
+    await api("threads", { headers: { ...bearer(d.token), "user-agent": "Mozilla/5.0 (Linux; Android 16) Mobile" } });
+    expect(sent.init?.headers).toMatchObject({ "x-aetheris-client-user-agent": "Mozilla/5.0 (Linux; Android 16) Mobile" });
     const r = await api("threads/main/messages", { headers: bearer(d.token), body: { text: "hi" } });
     expect(r.status).toBe(403);
     expect((await r.json()).scope).toBe("chat");

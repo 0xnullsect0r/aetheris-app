@@ -537,6 +537,11 @@ a surface of its own (the watch) sends none, and a server without surface suppor
 | `launcher-search` | the eDEX-DE launcher's search bar (a one-shot question; the answer is 1–3 plain sentences) |
 | `launcher-chat` | the eDEX-DE launcher's chat panel |
 
+Without a `surface` in the body, the orchestrator infers one (and marks it `surface_inferred`): from an
+`X-Aetheris-Surface` header, else the device kind (android/wear → `mobile-app`, desktop → `desktop-app`), else the
+browser's User-Agent, which the web server forwards as `X-Aetheris-Client-User-Agent`. An unknown value → `422`
+(checked before anything is stored).
+
 The web app decides per message (a window can be resized); `apps/web/lib/surface.ts`. The Android app sends
 `mobile-app` on every message, including replies from a notification. Other clients send their own value; a
 client that gets `422` for an unknown field (an older server) may resend without it.
