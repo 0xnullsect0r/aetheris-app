@@ -454,11 +454,49 @@ its audit log. `GET /app/v1/devices` (backend only, for the brain) lists online 
 
 ## Presence
 
-`POST /api/device/presence` (device token, `status` scope) with `{"client": "edex", "active": true}`:
-the owner is using this client's chat right now. A desktop sends it about every 60 s while its chat
-panel is open and in use, and `{"client": "edex", "active": false}` when it closes or goes idle.
-While any client reports active, the web server holds **phone pushes** (messages, questions,
-milestones): until 3 minutes after the last active heartbeat, or at once on `active: false`. The
-events still reach the app's stream; only the push is skipped. → `{"ok": true,
-"pushes_held_until": <unix seconds> | null}`; `422` on another body. Default-safe: kept in memory, so
-no heartbeat (or a server restart) means pushes work as usual.
+Notifications follow the owner: whichever client they are actively using right now holds the
+notifications on **every other** client. A client's own presence never holds its own notifications.
+
+**Heartbeat.** `POST /api/device/presence` `{"client": "<name>", "active": true}` about every 60 s while
+the owner is actively using that client, and `{"client": "<name>", "active": false}` once when they stop.
+Authentication: a device token (`status` scope), or the owner's browser session (the web app). A
+heartbeat holds the others for **3 minutes**; `active: false` releases at once. Default-safe: kept in
+memory, so no heartbeat (or a server restart) means every client notifies as before.
+
+| Client | `client` | Active while |
+|---|---|---|
+| Android app | `android` | the app is in the foreground (screen on) |
+| Web app | `web` | the tab is visible, focused and touched (keys, pointer, scroll) in the last 2 minutes; a closing tab sends `active:false` with `sendBeacon` (a `text/plain` JSON body is accepted) |
+| eDEX-DE chat | `edex` | the chat panel is on screen and the owner is at the machine (any input, with the compositor's idle watch) |
+| Wear OS app | `wear` | the watch app is on screen |
+| any later client | its own name | it decides; the rule is "the owner is looking at it and using it" |
+
+**Answer** (to `POST` and to `GET /api/device/presence`, which changes nothing):
+
+```json
+{"ok": true, "hold": true, "held_until": 1797600180, "pushes_held_until": null,
+ "active": [{"client": "web", "kind": "browser", "device_id": null, "self": false, "until": 1797600180}]}
+```
+
+- `hold`: this client should hold its own notifications now (another client is active), until
+  `held_until` (unix seconds).
+- `pushes_held_until`: until when **this caller's** heartbeats hold the others (unix seconds, or null).
+  It keeps the meaning eDEX-DE 4.7+ reads.
+- `active`: who is active (`kind` is the device kind, or `browser`; `self` marks this caller's entries).
+
+**What holds where.**
+
+- **Server pushes** (UnifiedPush to phones and watches): each device is skipped while another client
+  is active. The events still reach every app's stream; only the push is skipped.
+- **Notifications a client makes itself** must ask: the Android app's live connection and its
+  15-minute check, the watch's own check, and eDEX-DE's toasts. They call `GET /api/device/presence`
+  (or use the last heartbeat answer) and skip the notification while `hold` is true. Cache an answer
+  for up to ~20 s, and treat a stale one as expired at `held_until`. An unreachable server or an
+  unreadable answer means **notify** (default-safe).
+- **The device channel** carries a `presence` event, one when the channel opens and one whenever this
+  device's `hold` changes (someone became active, stopped, or expired):
+  `event: presence`, `data: {"ts", "thread": "device", "kind": "presence", "data": {<the answer above>}}`.
+  A desktop uses it to hold its toasts without polling.
+- The web app shows no notifications of its own; it only reports presence.
+
+`422` on another body, `401` without a token or session, `403` for a device without `status`.

@@ -36,6 +36,12 @@ interface Backend {
     fun usage(request: kotlinx.serialization.json.JsonObject): UsageInfo =
         throw ApiError(404, "Not available")
 
+    /** POST /api/device/presence (docs/protocol.md, "Presence"). Default: nothing (the demo; older servers). */
+    fun presence(client: String, active: Boolean): dev.nullsect0r.aetheris.core.Presence = dev.nullsect0r.aetheris.core.Presence.NONE
+
+    /** GET /api/device/presence: whether this client's notifications are held now. Default: not held. */
+    fun presenceState(): dev.nullsect0r.aetheris.core.Presence = dev.nullsect0r.aetheris.core.Presence.NONE
+
     /** The event stream from [since], until the calling coroutine is cancelled. */
     suspend fun stream(since: Long?, onEvent: (Event) -> Unit, onSignal: (StreamSignal) -> Unit)
 }

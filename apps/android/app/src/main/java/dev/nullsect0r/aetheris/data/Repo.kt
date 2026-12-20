@@ -436,6 +436,39 @@ object Repo {
         }
     }
 
+    // ------------------------------------------------------------------ presence (docs/protocol.md, "Presence")
+
+    private var presenceJob: Job? = null
+    @Volatile private var presenceCache: Pair<Long, dev.nullsect0r.aetheris.core.Presence>? = null
+
+    /**
+     * The app came to the front ([on]) or left it. While in front it heartbeats {"client": "android", "active": true}
+     * every minute, so the owner's other clients (web, desktop, watch) hold their notifications; leaving sends
+     * active:false at once. Nothing in the demo or unpaired.
+     */
+    fun presenceInFront(on: Boolean) {
+        presenceJob?.cancel()
+        presenceJob = null
+        if (!prefs.paired || prefs.demo) return
+        presenceJob = scope.launch(Dispatchers.IO) {
+            if (on) {
+                while (true) {
+                    runCatching { api().presence("android", true) }
+                    kotlinx.coroutines.delay(dev.nullsect0r.aetheris.core.Presence.EVERY_MS)
+                }
+            } else runCatching { api().presence("android", false) }
+        }
+    }
+
+    /** Should a notification this app is about to show be held (the owner is active on another client)? Cached briefly. */
+    suspend fun heldElsewhere(): Boolean {
+        if (!prefs.paired || prefs.demo) return false
+        val now = System.currentTimeMillis()
+        val p = presenceCache?.takeIf { now - it.first < dev.nullsect0r.aetheris.core.Presence.CACHE_MS }?.second
+            ?: withContext(Dispatchers.IO) { runCatching { api().presenceState() }.getOrNull() }?.also { presenceCache = now to it }
+        return dev.nullsect0r.aetheris.core.Presence.holds(p, now / 1000)
+    }
+
     fun stopStream() {
         streamJob?.cancel()
         streamJob = null
@@ -445,7 +478,8 @@ object Repo {
     private fun handle(e: Event) {
         e.id?.let(::seen)
         if (liveNotify) PushRules.classify(e, settings.value)?.let { p ->
-            if (!PushRules.suppressed(p, foreground.value, visibleThread.value)) Notifier.show(app, p)
+            // Not while the owner is active on another client (presence): checked just before showing.
+            if (!PushRules.suppressed(p, foreground.value, visibleThread.value)) scope.launch { if (!heldElsewhere()) Notifier.show(app, p) }
         }
         when (e.kind) {
             "threads_changed", "message", "turn_start", "turn_end", "question", "question_answered", "worker_state" -> requestThreads()

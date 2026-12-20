@@ -27,5 +27,5 @@ export async function GET(req: Request) {
   // Online while the stream is open; it closes once the device is removed, expires or is re-scoped.
   const close = markOnline(d.id);
   audit("device.online", `${d.name} [${caps.join(" ")}]`);
-  return guardDeviceStream(res, dev, req.signal, close);
+  return guardDeviceStream(res, dev, req.signal, close, { presence: true });
 }

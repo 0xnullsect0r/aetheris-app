@@ -72,7 +72,10 @@ object WearNotify {
         val repo = WearRepo.init(ctx)
         if (!repo.paired.value || !repo.notifyOwn || repo.onScreen) return false
         val phone = PhoneLink.state(ctx, repo.url)
-        return WatchNotifyPolicy.ownNotifications(repo.notifyOwn, phone.sameInstance, phone.connected, repo.onScreen)
+        if (!WatchNotifyPolicy.ownNotifications(repo.notifyOwn, phone.sameInstance, phone.connected, repo.onScreen)) return false
+        // Not while the owner is active on another client (docs/protocol.md, "Presence"); unreachable = notify.
+        val presence = withContext(Dispatchers.IO) { runCatching { repo.api().presenceState() }.getOrNull() }
+        return !dev.nullsect0r.aetheris.core.Presence.holds(presence, System.currentTimeMillis() / 1000)
     }
 
     /** Posts [p] once (by its shared key), if the policy allows. */

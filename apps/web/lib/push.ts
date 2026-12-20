@@ -4,7 +4,7 @@ import "server-only";
 import webpush from "web-push";
 import { backendToken, backendUrl } from "@/lib/backend";
 import { all, getSettings, kvGet, kvSet, run } from "@/lib/db";
-import { pushesHeld } from "@/lib/presence";
+import { deviceHeld } from "@/lib/presence";
 
 /**
  * Push to paired phones (docs/push.md). The web server follows the orchestrator's event stream and,
@@ -85,9 +85,12 @@ interface Target {
   push_auth: string;
 }
 
-/** Sends one payload to every phone with a push endpoint. Gone endpoints (404/410) are dropped. */
-export async function sendToDevices(p: PushPayload): Promise<number> {
-  const targets = all<Target>("SELECT id, push_endpoint, push_p256dh, push_auth FROM devices WHERE push_endpoint IS NOT NULL AND push_p256dh IS NOT NULL AND push_auth IS NOT NULL");
+/**
+ * Sends one payload to every phone and watch with a push endpoint, except those held by presence (the owner is
+ * active on another client: lib/presence.ts). Gone endpoints (404/410) are dropped.
+ */
+export async function sendToDevices(p: PushPayload, held: (deviceId: number) => boolean = deviceHeld): Promise<number> {
+  const targets = all<Target>("SELECT id, push_endpoint, push_p256dh, push_auth FROM devices WHERE push_endpoint IS NOT NULL AND push_p256dh IS NOT NULL AND push_auth IS NOT NULL").filter((t) => !held(t.id));
   if (!targets.length) return 0;
   const keys = vapid();
   const subject = process.env.PUBLIC_URL?.trim() || "https://localhost";
@@ -168,7 +171,7 @@ export function startNotifier() {
               continue;
             }
             const p = classify(e, getSettings());
-            if (p && !pushesHeld()) await sendToDevices(p);   // held while the owner is chatting at a desktop
+            if (p) await sendToDevices(p);   // each device skipped while the owner is active on another client
             if (e.id) kvSet("push.since", String(e.id));
           }
         }

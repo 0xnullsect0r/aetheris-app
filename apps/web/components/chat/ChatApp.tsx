@@ -11,6 +11,7 @@ import { Markdown } from "@/components/chat/Markdown";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { clock, LiveWorkingRow, TurnBlock } from "@/components/chat/TurnBlock";
 import { useAetheris, type ThreadInfo } from "@/components/chat/useAetheris";
+import { usePresence } from "@/components/chat/usePresence";
 import { DesktopApp } from "@/components/desktop/DesktopApp";
 import { ArchiveIcon, BackIcon, GearIcon, InterruptIcon, PauseIcon, PlayIcon, SpeakerIcon, StopIcon } from "@/components/icons";
 import { Mark } from "@/components/Mark";
@@ -344,6 +345,7 @@ const subscribeDesk = (f: () => void) => {
 export function ChatApp() {
   const app = useAetheris();
   useQuiet();   // starts the idle/hidden watch that pauses animations (lib/quiet.ts)
+  usePresence();   // while the owner uses this tab, the other clients hold their notifications
   const pathname = usePathname();
   const router = useRouter();
   const raw = pathname.startsWith("/chat/") ? pathname.slice(6) : null;

@@ -99,6 +99,18 @@ class Api(private val server: String, private val token: String = "") : Backend 
 
     fun deletePush() { text(req(url("api", "device", "push")).delete().build()) }
 
+    // ---- presence (docs/protocol.md, "Presence")
+
+    /** POST /api/device/presence: this client is (not) in use now. -> whether its own notifications are held. */
+    override fun presence(client: String, active: Boolean): dev.nullsect0r.aetheris.core.Presence =
+        dev.nullsect0r.aetheris.core.Presence.parse(text(req(url("api", "device", "presence")).post(body(buildJsonObject {
+            put("client", client); put("active", active)
+        })).build()))
+
+    /** GET /api/device/presence: should this client hold a notification now (another client active)? */
+    override fun presenceState(): dev.nullsect0r.aetheris.core.Presence =
+        dev.nullsect0r.aetheris.core.Presence.parse(text(req(url("api", "device", "presence")).get().build()))
+
     fun testPush(): PushTest = json.decodeFromString(text(req(url("api", "device", "push")).post(body(JsonObject(emptyMap()))).build()))
 
     // ---- forwarded to the backend (/api/a/…)

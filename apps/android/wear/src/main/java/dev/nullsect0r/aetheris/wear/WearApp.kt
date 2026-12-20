@@ -18,12 +18,14 @@ class WearApp : Application() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 repo.onScreen = true
+                repo.presenceOnScreen(true)
                 repo.startStream()
                 WearNotify.cancelAll(this@WearApp)
             }
 
             override fun onStop(owner: LifecycleOwner) {
                 repo.onScreen = false
+                repo.presenceOnScreen(false)
                 repo.stopStream()
                 WearSpeech.shutdown()
             }

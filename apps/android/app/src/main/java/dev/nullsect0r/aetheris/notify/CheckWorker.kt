@@ -45,6 +45,12 @@ class CheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
                 (reset.takeIf { it >= 0 } ?: api.threads().mapNotNull { it.last?.eventId }.maxOrNull())?.let { prefs.lastSeenId = it }
                 return@withContext Result.success()
             }
+            // The owner is active on another client (web, desktop): they've seen it there; just move on.
+            val held = dev.nullsect0r.aetheris.core.Presence.holds(runCatching { api.presenceState() }.getOrNull(), System.currentTimeMillis() / 1000)
+            if (held) {
+                events.mapNotNull { it.id }.maxOrNull()?.let { if (it > prefs.lastSeenId) prefs.lastSeenId = it }
+                return@withContext Result.success()
+            }
             val picked = Picker.pick(events, prefs.settings.notifyQuestions)
             picked.questions.forEach { q ->
                 Notifier.question(applicationContext, q.str("qid") ?: "", q.thread, q.str("project"), q.str("question") ?: "", q.strings("options"))

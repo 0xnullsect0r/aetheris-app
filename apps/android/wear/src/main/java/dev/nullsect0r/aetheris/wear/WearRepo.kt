@@ -67,6 +67,26 @@ object WearRepo {
     val homeSavedAt = MutableStateFlow(0L)
     /** The app is on screen (its own notifications stay quiet then). */
     @Volatile var onScreen = false
+
+    private var presenceJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * The watch app is open ([on]) or closed: heartbeat {"client": "wear", "active": true} every minute while open,
+     * so the phone, web and desktop hold their notifications; active:false when it closes (docs/protocol.md, "Presence").
+     */
+    fun presenceOnScreen(on: Boolean) {
+        presenceJob?.cancel()
+        presenceJob = null
+        if (!paired.value) return
+        presenceJob = scope.launch(Dispatchers.IO) {
+            if (on) {
+                while (true) {
+                    runCatching { api().presence("wear", true) }
+                    kotlinx.coroutines.delay(dev.nullsect0r.aetheris.core.Presence.EVERY_MS)
+                }
+            } else runCatching { api().presence("wear", false) }
+        }
+    }
     private val stores = HashMap<String, ThreadStore>()
     private val flows = HashMap<String, MutableStateFlow<WearThread>>()
     /** Threads loaded from the network in this session (the others show their cache first). */

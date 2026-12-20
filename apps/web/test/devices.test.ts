@@ -7,6 +7,18 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const jar = vi.hoisted(() => ({ cookie: undefined as string | undefined }));
+// web-push: record which endpoints a push went to (lib/push.ts), instead of sending.
+const pushed = vi.hoisted(() => [] as string[]);
+vi.mock("web-push", () => ({
+  default: {
+    generateVAPIDKeys: () => ({ publicKey: "BPub", privateKey: "priv" }),
+    sendNotification: async (sub: { endpoint: string }) => {
+      pushed.push(sub.endpoint);
+      return {};
+    },
+  },
+}));
+
 vi.mock("next/headers", () => ({
   cookies: async () => ({ get: (name: string) => (jar.cookie && name === "ae_session" ? { name, value: jar.cookie } : undefined) }),
   headers: async () => new Headers(),
@@ -147,8 +159,9 @@ describe("devices: kinds and scopes", () => {
     expect(isOnline(d.device.id)).toBe(true);
     (await import("@/lib/devices")).revokeDevice(d.device.id);
     const r = again.body!.getReader();
-    await r.read();                                   // the backend's first frame
-    expect((await r.read()).done).toBe(true);         // then closed by the recheck
+    let frames = 0;
+    while (!(await r.read()).done) frames++;           // the presence event and the backend's frame,
+    expect(frames).toBeGreaterThanOrEqual(1);          // then closed by the recheck
     expect(isOnline(d.device.id)).toBe(false);
     delete process.env.DEVICE_RECHECK_MS;
     jar.cookie = saved;
@@ -166,5 +179,98 @@ describe("devices: kinds and scopes", () => {
     expect((await api("stt", { headers: h("audio/ogg"), raw: "OggS" })).status).toBe(200);
     expect(sent.url).toBe("http://backend.test:8787/app/v1/stt");
     expect((await api("stt", { headers: h("text/plain"), raw: "x" })).status).toBe(415);
+  });
+});
+
+describe("presence across clients (routes)", () => {
+  beforeEach(async () => {
+    await fresh();
+    (await import("@/lib/presence")).resetPresence();
+    pushed.length = 0;
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const presence = async (init: NonNullable<Parameters<typeof req>[1]>) => {
+    const m = await import("@/app/api/device/presence/route");
+    const r = init.body === undefined ? await m.GET(req("/api/device/presence", init)) : await m.POST(req("/api/device/presence", init));
+    return { status: r.status, body: await r.json() };
+  };
+
+  it("whichever client is active holds the others: phone ↔ desktop ↔ web", async () => {
+    const phone = await pair();
+    const desk = await pair("desktop");
+    const browserCookie = jar.cookie;
+    jar.cookie = undefined;
+    // Nothing reported: nobody holds.
+    expect((await presence({ headers: bearer(desk.token) })).body.hold).toBe(false);
+    // The phone app comes to the foreground.
+    const a = await presence({ headers: bearer(phone.token), body: { client: "android", active: true } });
+    expect(a.body).toMatchObject({ ok: true, hold: false });
+    expect(a.body.pushes_held_until).toBeGreaterThan(Date.now() / 1000);
+    const d = await presence({ headers: bearer(desk.token) });
+    expect(d.body.hold).toBe(true);                                   // the desktop holds its toasts
+    expect(d.body.active).toEqual([expect.objectContaining({ client: "android", kind: "android", device_id: phone.device.id, self: false })]);
+    // The phone goes to the background: released at once.
+    await presence({ headers: bearer(phone.token), body: { client: "android", active: false } });
+    expect((await presence({ headers: bearer(desk.token) })).body.hold).toBe(false);
+    // The web tab in use (the owner's session, no token) holds phone and desktop.
+    jar.cookie = browserCookie;
+    const w = await presence({ body: { client: "web", active: true } });
+    expect(w.body.hold).toBe(false);
+    jar.cookie = undefined;
+    expect((await presence({ headers: bearer(phone.token) })).body.hold).toBe(true);
+    expect((await presence({ headers: bearer(desk.token) })).body.hold).toBe(true);
+    // A closing tab's sendBeacon (text/plain body) releases.
+    jar.cookie = browserCookie;
+    const m = await import("@/app/api/device/presence/route");
+    const beacon = await m.POST(new Request("http://aetheris.test/api/device/presence", { method: "POST", headers: { "content-type": "text/plain;charset=UTF-8" }, body: JSON.stringify({ client: "web", active: false }) }));
+    expect(beacon.status).toBe(200);
+    jar.cookie = undefined;
+    expect((await presence({ headers: bearer(phone.token) })).body.hold).toBe(false);
+  });
+
+  it("server pushes skip exactly the held devices", async () => {
+    const phone = await pair();
+    const desk = await pair("desktop");
+    const { run } = await import("@/lib/db");
+    run("UPDATE devices SET push_endpoint = 'https://push.test/phone', push_p256dh = 'k', push_auth = 'a' WHERE id = ?", phone.device.id);
+    const { sendToDevices } = await import("@/lib/push");
+    const payload = { kind: "message", thread: "main", title: "Aetheris", body: "hi" } as never;
+    expect(await sendToDevices(payload)).toBe(1);                      // no presence: pushed
+    jar.cookie = undefined;
+    await presence({ headers: bearer(desk.token), body: { client: "edex", active: true } });
+    expect(await sendToDevices(payload)).toBe(0);                      // the desktop is active: held
+    await presence({ headers: bearer(desk.token), body: { client: "edex", active: false } });
+    await presence({ headers: bearer(phone.token), body: { client: "android", active: true } });
+    expect(await sendToDevices(payload)).toBe(1);                      // only the phone itself is active: not held
+    expect(pushed).toEqual(["https://push.test/phone", "https://push.test/phone"]);
+  });
+
+  it("refuses a bad body, a browser without a session, and a device without the status scope", async () => {
+    const desk = await pair("desktop");
+    jar.cookie = undefined;
+    expect((await presence({ headers: bearer(desk.token), body: { client: "edex" } })).status).toBe(422);
+    expect((await presence({ body: { client: "web", active: true } })).status).toBe(401);
+    (await import("@/lib/devices")).setScopes(desk.device.id, ["chat"]);
+    expect((await presence({ headers: bearer(desk.token), body: { client: "edex", active: true } })).status).toBe(403);
+  });
+
+  it("the device channel carries a presence event now and whenever the hold changes", async () => {
+    const phone = await pair();
+    const desk = await pair("desktop");
+    vi.stubGlobal("fetch", async () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(": hello\n\n")); } }), { status: 200, headers: { "content-type": "text/event-stream" } }));
+    jar.cookie = undefined;
+    const { GET } = await import("@/app/api/device/channel/route");
+    const res = await GET(req("/api/device/channel?caps=notify", { headers: bearer(desk.token) }));
+    const r = res.body!.getReader();
+    const text = async () => new TextDecoder().decode((await r.read()).value);
+    const first = await text();
+    expect(first).toContain("event: presence");
+    expect(first).toContain('"hold":false');
+    await presence({ headers: bearer(phone.token), body: { client: "android", active: true } });
+    let got = "";
+    for (let i = 0; i < 3 && !got.includes("event: presence"); i++) got += await text();
+    expect(got).toContain('"hold":true');
+    await r.cancel();
   });
 });

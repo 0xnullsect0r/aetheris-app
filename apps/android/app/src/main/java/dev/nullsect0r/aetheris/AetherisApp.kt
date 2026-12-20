@@ -24,12 +24,14 @@ class AetherisApp : Application() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 repo.foreground.value = true
+                repo.presenceInFront(true)   // the owner's other clients hold their notifications meanwhile
                 repo.startStream()
                 Notifier.clearAll(this@AetherisApp)
             }
 
             override fun onStop(owner: LifecycleOwner) {
                 repo.foreground.value = false
+                repo.presenceInFront(false)
                 // Icon switches are applied only now: disabling the alias the open task was
                 // launched from makes Android close that task, so it must not happen in front.
                 AppIcons.reconcile(this@AetherisApp)
