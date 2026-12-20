@@ -77,14 +77,19 @@ object WearRepo {
     fun presenceOnScreen(on: Boolean) {
         presenceJob?.cancel()
         presenceJob = null
-        if (!paired.value) return
         presenceJob = scope.launch(Dispatchers.IO) {
             if (on) {
+                // Checks every few seconds, so setting the watch up while it's open starts the heartbeat at once.
+                var last = 0L
                 while (true) {
-                    runCatching { api().presence("wear", true) }
-                    kotlinx.coroutines.delay(dev.nullsect0r.aetheris.core.Presence.EVERY_MS)
+                    val now = System.currentTimeMillis()
+                    if (paired.value && now - last >= dev.nullsect0r.aetheris.core.Presence.EVERY_MS) {
+                        last = now
+                        runCatching { api().presence("wear", true) }
+                    }
+                    kotlinx.coroutines.delay(5_000)
                 }
-            } else runCatching { api().presence("wear", false) }
+            } else if (paired.value) runCatching { api().presence("wear", false) }
         }
     }
     private val stores = HashMap<String, ThreadStore>()

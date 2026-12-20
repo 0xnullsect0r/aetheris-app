@@ -449,14 +449,19 @@ object Repo {
     fun presenceInFront(on: Boolean) {
         presenceJob?.cancel()
         presenceJob = null
-        if (!prefs.paired || prefs.demo) return
         presenceJob = scope.launch(Dispatchers.IO) {
             if (on) {
+                // Checks every few seconds, so pairing while the app is in front starts the heartbeat at once.
+                var last = 0L
                 while (true) {
-                    runCatching { api().presence("android", true) }
-                    kotlinx.coroutines.delay(dev.nullsect0r.aetheris.core.Presence.EVERY_MS)
+                    val now = System.currentTimeMillis()
+                    if (prefs.paired && !prefs.demo && now - last >= dev.nullsect0r.aetheris.core.Presence.EVERY_MS) {
+                        last = now
+                        runCatching { api().presence("android", true) }
+                    }
+                    kotlinx.coroutines.delay(5_000)
                 }
-            } else runCatching { api().presence("android", false) }
+            } else if (prefs.paired && !prefs.demo) runCatching { api().presence("android", false) }
         }
     }
 
