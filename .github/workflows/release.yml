@@ -200,11 +200,17 @@ jobs:
     runs-on: ubuntu-latest
     env:
       PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      # PLAY_SKIP=true (repository variable): no Play upload at all, e.g. a web-only release while the previous
+      # phone and watch builds are still in review. GitHub release and website ship as usual.
+      PLAY_SKIP: ${{ vars.PLAY_SKIP }}
     steps:
       - name: Check whether to upload
         id: gate
         run: |
-          if [ -z "$PLAY_JSON" ]; then
+          if [ "$PLAY_SKIP" = "true" ]; then
+            echo "::notice title=Google Play upload skipped::Repository variable PLAY_SKIP is true (the previous builds are still in review)."
+            echo "upload=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$PLAY_JSON" ]; then
             echo "::notice title=Google Play upload skipped::Repository secret PLAY_SERVICE_ACCOUNT_JSON isn't set (docs/play.md)."
             echo "upload=false" >> "$GITHUB_OUTPUT"
           elif [[ "$GITHUB_REF_NAME" == *-* ]]; then
