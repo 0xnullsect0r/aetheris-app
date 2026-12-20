@@ -354,7 +354,10 @@ http
       if (!b?.text && !atts.length) return json(res, 422, { error: "text required" });
       const t = threads[seg[1]];
       if (!t) return json(res, 404, { error: "unknown thread" });
-      const e = emit(seg[1], "message", { role: "user", text: b.text || "", source: "app", client_id: b.client_id, ...(atts.length ? { attachments: atts } : {}) });
+      // surface (docs/protocol.md, "Surfaces"): optional; one of the known values, kept with the message.
+      const SURFACES = ["desktop-web", "mobile-web", "mobile-app", "desktop-sidebar", "desktop-app", "launcher-search", "launcher-chat"];
+      if (b.surface != null && !SURFACES.includes(b.surface)) return json(res, 422, { error: `surface must be one of ${SURFACES.join(", ")}` });
+      const e = emit(seg[1], "message", { role: "user", text: b.text || "", source: "app", client_id: b.client_id, ...(b.surface ? { surface: b.surface } : {}), ...(atts.length ? { attachments: atts } : {}) });
       json(res, 202, { ok: true, event_id: e.id });
       const actor = t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris";
       if (/#silent/.test(b.text || "")) return;
