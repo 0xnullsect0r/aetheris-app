@@ -69,6 +69,7 @@ object Repo {
     private lateinit var app: Context
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    const val SURFACE = "mobile-app"
     private val serial = Dispatchers.Default.limitedParallelism(1)
 
     val foreground = MutableStateFlow(false)
@@ -111,7 +112,8 @@ object Repo {
     }
 
     /** The instance, or the in-process demo (which never touches the network). */
-    fun api(): Backend = if (prefs.demo) DemoBackend else Api(prefs.instanceUrl, prefs.token)
+    /** Messages from the phone app carry surface "mobile-app" (docs/protocol.md, "Surfaces"). */
+    fun api(): Backend = if (prefs.demo) DemoBackend else Api(prefs.instanceUrl, prefs.token, SURFACE)
 
     val demo = MutableStateFlow(false)
 

@@ -35,7 +35,11 @@ data class EventPage(val events: List<Event>, val more: Boolean)
  * The instance's HTTP API as the app sees it (docs/protocol.md): the web server's own routes and
  * the forwarded /api/a/… ones. Blocking calls; callers run them on Dispatchers.IO.
  */
-class Api(private val server: String, private val token: String = "") : Backend {
+/**
+ * [surface]: where the owner is writing from, sent with every message (docs/protocol.md, "Surfaces"):
+ * the phone app sends "mobile-app"; null sends none (the watch, which has no surface of its own).
+ */
+class Api(private val server: String, private val token: String = "", private val surface: String? = null) : Backend {
     private val json = Event.json
     private val jsonType = "application/json".toMediaType()
 
@@ -139,6 +143,7 @@ class Api(private val server: String, private val token: String = "") : Backend 
     fun sendRequest(thread: String, text: String, clientId: String, to: String?, attachments: List<String>): Request =
         req(url("api", "a", "threads", thread, "messages")).post(body(buildJsonObject {
             put("text", text); put("client_id", clientId); if (to != null) put("to", to)
+            if (surface != null) put("surface", surface)
             if (attachments.isNotEmpty()) put("attachments", JsonArray(attachments.map { JsonPrimitive(it) }))
         })).build()
 

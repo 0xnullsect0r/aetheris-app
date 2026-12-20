@@ -52,6 +52,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="aetheris" android:host="pair" />
             </intent-filter>
+            <!-- aetheris://thread/<id> : open that thread (the eDEX-DE launcher hands off a conversation) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="aetheris" android:host="thread" />
+            </intent-filter>
             <!-- aetheris://open?thread=… : the watch's "Open on phone" -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

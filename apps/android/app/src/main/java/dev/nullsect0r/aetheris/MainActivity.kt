@@ -43,8 +43,9 @@ class MainActivity : ComponentActivity() {
             else IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
             if (uris.isNotEmpty()) AppEvents.shared.value = uris.take(Uploads.MAX_PER_MESSAGE)
         }
-        if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "aetheris" && intent.data?.host == "open") {
-            intent.data?.getQueryParameter("thread")?.takeIf { it.isNotBlank() }?.let { AppEvents.openThread.value = it }
+        // aetheris://thread/<id> (the eDEX-DE launcher's hand-off) and aetheris://open?thread=<id> (the watch).
+        if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "aetheris" && intent.data?.host in setOf("thread", "open")) {
+            dev.nullsect0r.aetheris.core.DeepLinks.thread(intent.dataString)?.let { AppEvents.openThread.value = it }
             return
         }
         if (intent.action == Intent.ACTION_VIEW) {

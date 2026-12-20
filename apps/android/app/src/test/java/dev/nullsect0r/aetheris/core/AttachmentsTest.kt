@@ -107,6 +107,15 @@ class AttachmentRequestTest {
         val plain = api.sendRequest("main", "hi", "c-2", null, emptyList())
         val pb = Event.json.parseToJsonElement(Buffer().also { plain.body!!.writeTo(it) }.readUtf8()).jsonObject
         assertTrue("no attachments key without images", "attachments" !in pb)
+        assertTrue("no surface from a client without one (the watch)", "surface" !in pb)
+    }
+
+    @Test fun thePhoneAppTagsItsMessagesMobileApp() {
+        val phone = dev.nullsect0r.aetheris.net.Api("https://aetheris.example.com", "adv_tok", "mobile-app")
+        val r = phone.sendRequest("main", "hi", "c-3", null, emptyList())
+        val body = Event.json.parseToJsonElement(Buffer().also { r.body!!.writeTo(it) }.readUtf8()).jsonObject
+        assertEquals("\"mobile-app\"", body["surface"].toString())
+        assertEquals("mobile-app", dev.nullsect0r.aetheris.data.Repo.SURFACE)
     }
 }
 
