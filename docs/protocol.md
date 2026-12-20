@@ -90,7 +90,7 @@ belong to no turn, including the `user`/`system` message that started it (it pre
 
 | kind | persisted | data |
 |---|---|---|
-| `message` | yes | `role`: `user` · `assistant` · `system`; `text`; `source`: `app` · `discord` · `voice` · `aetheris` · `worker` · `events`; `client_id` (echo of the sender's id, for `user` from the app); `urgency` (deliveries) |
+| `message` | yes | `role`: `user` · `assistant` · `system`; `text`; `source`: `app` · `discord` · `voice` · `aetheris` · `worker` · `events`; `client_id` (echo of the sender's id, for `user` from the app); `surface` (+ `surface_inferred: true` when guessed; `user` from the app, see "Surfaces"); `urgency` (deliveries) |
 | `turn_start` | yes | `actor`: `aetheris` or a worker id; `label` (e.g. `builder w1a2b`) |
 | `thinking_delta` | no | `block` (index), `text` (the next piece) |
 | `text_delta` | no | `block`, `text` |
@@ -160,7 +160,7 @@ and events from now on are sent.
 
 ## Writing
 
-`POST threads/{id}/messages` `{"text": "…", "client_id": "c-…", "to": "worker" | "aetheris"}` →
+`POST threads/{id}/messages` `{"text": "…", "client_id": "c-…", "to": "worker" | "aetheris", "surface": "desktop-web"}` →
 `202 {"ok": true, "event_id": 1044}`. The message is stored and echoed as a `message` event with
 the same `client_id`; the answer streams in as events. In a project thread, `to` defaults to
 `worker` (as writing in a Discord project thread); a text that starts with the wake word (“Aetheris,
@@ -168,7 +168,26 @@ the same `client_id`; the answer streams in as events. In a project thread, `to`
 resumed by a message. If the worker has a pending question, a `worker`-bound message answers it (a bare
 option number picks that option). A project without a worker sends the message to Aetheris. In `main`,
 `to` is ignored. The turn runs in the background: an unknown thread is `404`, a missing/empty `text` or
-a bad `to`/`client_id` is `422`.
+a bad `to`/`client_id`/`surface` is `422`.
+
+**Surfaces.** `surface` says where the owner is writing from; the orchestrator stores it on the `message`
+event and puts it in the brain's per-turn `where:` line, which also sets the reply style:
+
+| `surface` | Client | Replies |
+|---|---|---|
+| `desktop-web` | a browser on a desktop | normal |
+| `mobile-web` | a browser on a phone | normal |
+| `mobile-app` | the Android app | normal |
+| `desktop-sidebar` | the eDEX-DE sidebar | compact |
+| `desktop-app` | the full desktop app | normal |
+| `launcher-search` | the eDEX Launcher search bar ("Ask Aetheris") | 1–3 sentences, plain text, no markdown (shown in a search result) |
+| `launcher-chat` | the eDEX Launcher chat sheet | normal |
+
+Optional; old clients keep working. Without it the orchestrator infers one and marks the event
+`"surface_inferred": true`: from `X-Aetheris-Surface` if the web server sets it, else
+`X-Aetheris-Device-Kind` (`android`/`wear` → `mobile-app`, `desktop` → `desktop-app`), else the browser's
+User-Agent (`X-Aetheris-Client-User-Agent`, else `User-Agent`): a mobile UA → `mobile-web`, otherwise
+`desktop-web`. A value outside the table is `422`.
 
 ### Client behaviour: receipts
 
@@ -500,3 +519,38 @@ memory, so no heartbeat (or a server restart) means every client notifies as bef
 - The web app shows no notifications of its own; it only reports presence.
 
 `422` on another body, `401` without a token or session, `403` for a device without `status`.
+
+## Surfaces
+
+Every message a client sends carries where the owner wrote it: `POST threads/{id}/messages` with
+`"surface": "<value>"`. The orchestrator validates it against this list, shows it in its "where:" context
+line and stores it with the message (the echoed `message` event carries it). It's optional: a client without
+a surface of its own (the watch) sends none, and a server without surface support ignores it.
+
+| `surface` | Client |
+|---|---|
+| `desktop-web` | the web app in a desktop browser |
+| `mobile-web` | the web app in a phone or tablet browser (User-Agent Client Hints `mobile`, or a mobile UA string), or in a window narrower than 768 px |
+| `mobile-app` | the Android app |
+| `desktop-sidebar` | eDEX-DE's chat sidebar |
+| `desktop-app` | a full desktop chat app (eDEX-DE's chat window) |
+| `launcher-search` | the eDEX-DE launcher's search bar (a one-shot question; the answer is 1–3 plain sentences) |
+| `launcher-chat` | the eDEX-DE launcher's chat panel |
+
+The web app decides per message (a window can be resized); `apps/web/lib/surface.ts`. The Android app sends
+`mobile-app` on every message, including replies from a notification. Other clients send their own value; a
+client that gets `422` for an unknown field (an older server) may resend without it.
+
+## Deep links
+
+The Android app opens a thread from a link, landing on that thread scrolled to the newest message, whether it
+is already open or cold-started:
+
+- `aetheris://thread/<id>`: `<id>` is `main` or `project:<name>`, raw or URL-encoded
+  (`aetheris://thread/project%3Alapboard`). The eDEX-DE launcher's "Open in app" sends it as an explicit
+  `ACTION_VIEW` intent to `dev.nullsect0r.aetheris`; search-bar questions go to `main`, so in practice it is
+  `aetheris://thread/main`.
+- `aetheris://open?thread=<id>`: the older form (the watch's "Open on phone"), still accepted.
+- `aetheris://pair?server=<url>&code=<code>`: pairing (see "Devices").
+
+Anything that isn't a thread id (`main` or `project:<name>`) is ignored.
