@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 "use client";
 
-import { webSurface } from "@/lib/surface";
+import { messageBody, webSurface } from "@/lib/surface";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJson } from "@/components/api";
 import type { Usage, UsageAction } from "@/lib/usage";
@@ -190,7 +190,7 @@ export function useAetheris() {
   const sentTo = useRef(new Map<string, "worker" | "aetheris" | undefined>());
   const post = useCallback(async (id: string, text: string, clientId: string, to: "worker" | "aetheris" | undefined, attachments: Attachment[]) => {
     // surface: where it was written (docs/protocol.md, "Surfaces"), decided per message (a window can be resized).
-    const r = await postJson(`/api/a/threads/${encodeURIComponent(id)}/messages`, { text, client_id: clientId, surface: webSurface(), ...(to ? { to } : {}), ...(attachments.length ? { attachments: attachments.map((a) => a.id) } : {}) });
+    const r = await postJson(`/api/a/threads/${encodeURIComponent(id)}/messages`, messageBody({ text, clientId, surface: webSurface(), to, attachments }));
     if (!r.ok) {
       store.current[id] = cloneThread(markFailed(thread(id), clientId));
       bump();

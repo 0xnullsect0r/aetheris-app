@@ -28,3 +28,17 @@ export function webSurface(): Surface {
   const nav = navigator as Navigator & { userAgentData?: { mobile?: boolean } };
   return surfaceFor({ mobileHint: nav.userAgentData?.mobile ?? null, userAgent: nav.userAgent, width: window.innerWidth });
 }
+
+/**
+ * The body of POST threads/{id}/messages (docs/protocol.md, "Writing" and "Surfaces"). Every web send path (a new
+ * message, Retry, Resend, "Ask Aetheris", slash commands, dictated text) builds it here, so each carries `surface`.
+ */
+export function messageBody(o: { text: string; clientId: string; surface: Surface; to?: "worker" | "aetheris"; attachments?: { id: string }[] }) {
+  return {
+    text: o.text,
+    client_id: o.clientId,
+    surface: o.surface,
+    ...(o.to ? { to: o.to } : {}),
+    ...(o.attachments?.length ? { attachments: o.attachments.map((a) => a.id) } : {}),
+  };
+}

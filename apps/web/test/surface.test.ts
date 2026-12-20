@@ -1,7 +1,7 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { describe, expect, it } from "vitest";
-import { surfaceFor, SURFACES } from "@/lib/surface";
+import { messageBody, surfaceFor, SURFACES } from "@/lib/surface";
 
 const DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0 Safari/537.36";
 const ANDROID_UA = "Mozilla/5.0 (Linux; Android 16; Pixel 11 Pro XL) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0 Mobile Safari/537.36";
@@ -20,5 +20,19 @@ describe("the web app's surface", () => {
   });
   it("every value is one the orchestrator accepts", () => {
     expect(SURFACES).toEqual(["desktop-web", "mobile-web", "mobile-app", "desktop-sidebar", "desktop-app", "launcher-search", "launcher-chat"]);
+  });
+});
+
+describe("every web message carries its surface", () => {
+  it("a plain message, one to the worker, one with images", () => {
+    expect(messageBody({ text: "hi", clientId: "c-1", surface: "desktop-web" })).toEqual({ text: "hi", client_id: "c-1", surface: "desktop-web" });
+    expect(messageBody({ text: "go", clientId: "c-2", surface: "mobile-web", to: "worker", attachments: [{ id: "att_1" }] })).toEqual({ text: "go", client_id: "c-2", surface: "mobile-web", to: "worker", attachments: ["att_1"] });
+  });
+  it("useAetheris sends only through messageBody (one place: send, retry, resend, Ask Aetheris)", async () => {
+    const src = (await import("node:fs")).readFileSync(new URL("../components/chat/useAetheris.ts", import.meta.url), "utf8");
+    expect(src.match(/\/messages`/g)?.length).toBe(1);
+    expect(src).toMatch(/\/messages`, messageBody\(\{[^}]*surface: webSurface\(\)/);
+    for (const via of ["retry", "resend", "askAetheris"]) expect(src).toMatch(new RegExp(`const ${via} = useCallback`));
+    expect(src).toMatch(/return post\(id, it\.message\.text, clientId/);   // retry re-posts through post()
   });
 });
