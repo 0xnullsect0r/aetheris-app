@@ -90,10 +90,13 @@ class Prefs(context: Context) {
     var wakeWord: Boolean
         get() = p.getBoolean("wakeWord", true)
         set(v) = p.edit().putBoolean("wakeWord", v).apply()
-    /** The wake word's score threshold (openWakeWord, 0..1). */
+    /**
+     * The wake word's score threshold (openWakeWord, 0..1), with two chunks in a row over it. 0.7 for the model trained
+     * with Ari's voice (v0.5.14): 0 false alarms in 11 h of validation audio, 15 of his 17 saved clips.
+     */
     var wakeThreshold: Float
-        get() = p.getFloat("wakeThreshold", 0.3f)
-        set(v) = p.edit().putFloat("wakeThreshold", v).apply()
+        get() = p.getFloat("wakeThreshold2", 0.7f)
+        set(v) = p.edit().putFloat("wakeThreshold2", v).apply()
 
     /** Settings → Voice → Pause before it answers: the trailing silence (ms) that ends a spoken request. */
     var assistantPauseMs: Int

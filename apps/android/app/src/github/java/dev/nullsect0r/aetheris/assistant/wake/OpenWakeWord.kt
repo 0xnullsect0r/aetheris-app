@@ -38,6 +38,9 @@ class OpenWakeWord(melModel: ByteArray, embModel: ByteArray, wakeModel: ByteArra
     private val melFrames = ArrayDeque<FloatArray>().apply { repeat(76) { addLast(FloatArray(32) { 1f }) } }
     private val embeddings = ArrayDeque<FloatArray>()
     private var warmup = 5                                   // openWakeWord ignores its first predictions
+    /** The last chunk was over the threshold too: a hit needs two in a row (160 ms), which cut false alarms on 11 h of
+     *  validation audio from 0.09 to 0 per hour at 0.7, without losing any of Ari's clips. */
+    private var lastOver = false
 
     /** The last score (for the log). */
     var score = 0f
@@ -90,7 +93,10 @@ class OpenWakeWord(melModel: ByteArray, embModel: ByteArray, wakeModel: ByteArra
         }
         stageNs[2] += System.nanoTime() - t
         if (warmup > 0) { warmup--; return false }
-        return score >= threshold
+        val over = score >= threshold
+        val hit = over && lastOver
+        lastOver = over && !hit           // a hit starts a fresh pair
+        return hit
     }
 
     fun release() { ww.close(); emb.close(); mel.close() }
