@@ -1,0 +1,177 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
+
+package dev.nullsect0r.aetheris.core.assistant
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.sin
+
+class SpeechChunkerTest {
+    private fun run(vararg deltas: String): List<String> {
+        val c = SpeechChunker()
+        val out = ArrayList<String>()
+        deltas.forEach { out += c.feed(it) }
+        out += c.finish()
+        return out
+    }
+
+    @Test fun firstSentenceGoesOutAtOnce() {
+        val c = SpeechChunker()
+        assertEquals(emptyList<String>(), c.feed("Sure, I set"))
+        assertEquals(listOf("Sure, I set a timer."), c.feed(" a timer. It ends at"))
+    }
+
+    @Test fun laterShortSentencesMerge() {
+        val out = run("Done. ", "One. ", "Two. ", "Three.")
+        assertEquals("Done.", out.first())
+        assertEquals("One. Two. Three.", out.drop(1).joinToString(" "))
+    }
+
+    @Test fun abbreviationsAndDecimalsDontSplit() {
+        val out = run("Dr. Smith said e.g. 3.5 percent is fine. Next.")
+        assertEquals("Dr. Smith said e.g. 3.5 percent is fine.", out.first())
+    }
+
+    @Test fun nothingIsLost() {
+        val text = "The weather today is mild. Expect light rain after four, then clearing. Tomorrow looks sunny! Enjoy it."
+        val out = run(*text.chunked(7).toTypedArray())
+        assertEquals(text, out.joinToString(" "))
+    }
+
+    @Test fun longRunWithoutPunctuationIsCut() {
+        val words = (1..80).joinToString(" ") { "word$it" }
+        val out = run(words)
+        assertTrue(out.size > 1)
+        assertEquals(words, out.joinToString(" "))
+    }
+
+    @Test fun speakableStripsMarkup() {
+        assertEquals("Run it now.", SpeechChunker.speakable("Run **it** now."))
+        assertEquals("See a link.", SpeechChunker.speakable("See https://example.com/x."))
+        assertFalse(SpeechChunker.speakable("Here:\n```\nrm -rf /\n```\nDone").contains("rm -rf"))
+        assertEquals("Nice", SpeechChunker.speakable("Nice 🎉").trim())
+    }
+}
+
+class ClosingTest {
+    @Test fun closes() {
+        listOf("that's all", "Thanks!", "thank you", "never mind", "Stop.", "goodbye", "ok thanks", "no that's it",
+            "thanks Aetheris", "okay that's all").forEach { assertTrue(it, Closing.isClosing(it)) }
+    }
+
+    @Test fun doesntCloseRealRequests() {
+        listOf("stop the timer", "thanks, now call mum", "tell me all about it", "what's that", "", "set a timer")
+            .forEach { assertFalse(it, Closing.isClosing(it)) }
+    }
+}
+
+class ConfirmTest {
+    @Test fun rules() {
+        assertEquals(Confirm.Rule.YES_AND_UNLOCK, Confirm.rule("call"))
+        assertEquals(Confirm.Rule.YES_AND_UNLOCK, Confirm.rule("text"))
+        assertEquals(Confirm.Rule.JUST_DO, Confirm.rule("timer", mapOf("seconds" to 60)))
+        assertEquals(Confirm.Rule.YES, Confirm.rule("timer", mapOf("do" to "delete")))
+        assertEquals(Confirm.Rule.JUST_DO, Confirm.rule("media"))
+        assertEquals(Confirm.Rule.JUST_DO, Confirm.rule("open_app"))
+        assertEquals(Confirm.Rule.JUST_DO, Confirm.rule("navigate"))
+        assertEquals(Confirm.Rule.UNLOCK, Confirm.rule("read_notifications"))
+        assertEquals(Confirm.Rule.YES, Confirm.rule("something_new"))
+    }
+
+    @Test fun answers() {
+        listOf("yes", "Yeah.", "yes please", "send it", "go ahead", "yep, do it").forEach { assertEquals(it, Confirm.Answer.YES, Confirm.answer(it)) }
+        listOf("no", "nope", "cancel", "yes, wait, no", "don't", "hold on", "not yet").forEach { assertEquals(it, Confirm.Answer.NO, Confirm.answer(it)) }
+        listOf(null, "", "what's the weather", "banana").forEach { assertEquals("$it", Confirm.Answer.UNCLEAR, Confirm.answer(it)) }
+    }
+}
+
+class EndpointerTest {
+    private fun tone(ms: Int, amp: Double): ShortArray = ShortArray(16 * ms) { (amp * 32767 * sin(2 * PI * 300 * it / 16000)).toInt().toShort() }
+    private fun noise(ms: Int, amp: Double, seed: Int = 1): ShortArray {
+        val r = java.util.Random(seed.toLong())
+        return ShortArray(16 * ms) { (r.nextGaussian() * amp * 32767).toInt().coerceIn(-32768, 32767).toShort() }
+    }
+    private fun feed(e: Endpointer, pcm: ShortArray): Endpointer.State {
+        var s = e.state
+        pcm.toList().chunked(320).forEach { s = e.frame(it.toShortArray()) }   // 20 ms frames
+        return s
+    }
+
+    @Test fun speechThenSilenceEnds() {
+        val e = Endpointer()
+        feed(e, noise(500, 0.002))
+        assertEquals(Endpointer.State.SPEAKING, feed(e, tone(1000, 0.3)))
+        assertEquals(Endpointer.State.DONE_SPEECH, feed(e, noise(1000, 0.002, 2)))
+        assertTrue(e.done)
+    }
+
+    @Test fun shortPausesDontEnd() {
+        val e = Endpointer()
+        feed(e, noise(300, 0.002))
+        feed(e, tone(600, 0.3))
+        assertEquals(Endpointer.State.SPEAKING, feed(e, noise(300, 0.002, 3)))
+        feed(e, tone(400, 0.3))
+        assertFalse(e.done)
+    }
+
+    @Test fun nothingSaidTimesOut() {
+        val e = Endpointer()
+        assertEquals(Endpointer.State.DONE_SILENCE, feed(e, noise(7500, 0.002)))
+    }
+
+    @Test fun neverStopsTalkingHitsMax() {
+        val e = Endpointer()
+        feed(e, noise(200, 0.002))
+        assertEquals(Endpointer.State.DONE_MAX, feed(e, tone(16000, 0.3)))
+    }
+
+    @Test fun aClickIsNotSpeech() {
+        val e = Endpointer()
+        feed(e, noise(300, 0.002))
+        feed(e, tone(20, 0.5))
+        assertEquals(Endpointer.State.WAITING, feed(e, noise(200, 0.002, 4)))
+    }
+}
+
+class LocalIntentsTest {
+    private fun p(s: String) = LocalIntents.parse(s)
+
+    @Test fun timers() {
+        assertEquals(LocalIntents.Intent("timer", mapOf("seconds" to 600)), p("Set a timer for ten minutes"))
+        assertEquals(600, p("10 minute timer")!!.args["seconds"])
+        assertEquals(5400, p("set a timer for an hour and a half")!!.args["seconds"])
+        assertEquals(4500, p("timer for 1 hour 15 minutes")!!.args["seconds"])
+        assertEquals(90, p("Aetheris, timer 90 seconds please")!!.args["seconds"])
+        assertEquals("cancel", p("cancel the timer")!!.args["do"])
+        assertNull(p("set a timer"))
+    }
+
+    @Test fun alarms() {
+        assertEquals(LocalIntents.Intent("alarm", mapOf("hour" to 7, "minute" to 0)), p("wake me up at seven"))
+        assertEquals(LocalIntents.Intent("alarm", mapOf("hour" to 18, "minute" to 30)), p("set an alarm for 6:30 pm"))
+        assertEquals(LocalIntents.Intent("alarm", mapOf("hour" to 7, "minute" to 30)), p("alarm at seven thirty am"))
+        assertEquals(LocalIntents.Intent("alarm", mapOf("hour" to 0, "minute" to 0)), p("alarm for 12 am"))
+    }
+
+    @Test fun others() {
+        assertEquals(LocalIntents.Intent("flashlight", mapOf("on" to true)), p("turn on the flashlight"))
+        assertEquals(LocalIntents.Intent("flashlight", mapOf("on" to false)), p("torch off"))
+        assertEquals(LocalIntents.Intent("media", mapOf("do" to "pause")), p("Pause the music."))
+        assertEquals(LocalIntents.Intent("media", mapOf("do" to "next")), p("next song"))
+        assertEquals(LocalIntents.Intent("call", mapOf("contact" to "mum")), p("call mum"))
+        assertEquals(LocalIntents.Intent("call", mapOf("contact" to "dave")), p("call dave on his mobile"))
+        assertEquals(LocalIntents.Intent("open_app", mapOf("name" to "spotify")), p("open spotify"))
+        assertEquals(LocalIntents.Intent("open_app", mapOf("name" to "camera")), p("launch the camera app"))
+        assertEquals(LocalIntents.Intent("navigate", mapOf("to" to "home")), p("take me home"))
+        assertEquals(LocalIntents.Intent("navigate", mapOf("to" to "the airport")), p("navigate to the airport"))
+    }
+
+    @Test fun questionsAreForTheBrain() {
+        listOf("what's the weather", "tell me a joke", "how long is a minute", "").forEach { assertNull(it, p(it)) }
+    }
+}
