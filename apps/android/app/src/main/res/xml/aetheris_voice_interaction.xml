@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aetheris — Copyright (C) 2026 Ari Cummings
+     SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
+     Aetheris as the digital assistant (docs/PLAN-ASSISTANT.md, decision 1). -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="dev.nullsect0r.aetheris.assistant.AssistSessionService"
+    android:recognitionService="dev.nullsect0r.aetheris.assistant.RecognitionForwarder"
+    android:settingsActivity="dev.nullsect0r.aetheris.MainActivity"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true"
+    android:supportsLocalInteraction="true" />

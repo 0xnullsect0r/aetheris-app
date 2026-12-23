@@ -155,3 +155,10 @@ data class PushTest(val ok: Boolean = false, val sent: Int = 0)
 
 @Serializable
 data class OkText(val ok: Boolean = false, val text: String? = null, @SerialName("event_id") val eventId: Long? = null)
+
+/** POST stt → the transcript; `provider` answered, `fallback` when it wasn't the configured one. */
+@Serializable
+data class Transcript(val text: String = "", val seconds: Double? = null, val provider: String? = null, val fallback: Boolean = false)
+
+/** POST tts with a profile: the audio, and who spoke it. */
+class SpokenAudio(val bytes: ByteArray, val type: String, val provider: String, val fallback: Boolean)

@@ -70,6 +70,7 @@ object Repo {
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     const val SURFACE = "mobile-app"
+    const val VOICE_SURFACE = "voice-assistant"
     private val serial = Dispatchers.Default.limitedParallelism(1)
 
     val foreground = MutableStateFlow(false)
@@ -114,6 +115,12 @@ object Repo {
     /** The instance, or the in-process demo (which never touches the network). */
     /** Messages from the phone app carry surface "mobile-app" (docs/protocol.md, "Surfaces"). */
     fun api(): Backend = if (prefs.demo) DemoBackend else Api(prefs.instanceUrl, prefs.token, SURFACE)
+
+    /**
+     * The voice assistant's client (assistant/): its messages carry surface "voice-assistant" and whether the phone
+     * is locked. Null in the demo and when unpaired (the assistant needs a real instance).
+     */
+    fun voiceApi(locked: Boolean): Api? = if (prefs.demo || !prefs.paired) null else Api(prefs.instanceUrl, prefs.token, VOICE_SURFACE, locked)
 
     val demo = MutableStateFlow(false)
 

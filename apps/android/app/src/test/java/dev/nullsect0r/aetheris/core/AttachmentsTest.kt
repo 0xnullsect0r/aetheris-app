@@ -112,11 +112,13 @@ class AttachmentRequestTest {
 
     @Test fun everyPhoneSendPathUsesTheTaggedClient() {
         // Messages leave the phone app only through Repo.api() (Api with surface "mobile-app"): new messages, Retry,
-        // Resend, "Ask Aetheris", notification replies, dictated text (it goes through the composer).
+        // Resend, "Ask Aetheris", notification replies, dictated text (it goes through the composer). The voice
+        // assistant sends through Repo.voiceApi() (surface "voice-assistant", with the locked flag).
         val src = java.io.File("src/main/java").walkTopDown().filter { it.extension == "kt" }.toList()
-        val sends = src.flatMap { f -> f.readLines().mapIndexedNotNull { i, l -> if (Regex("""\.send\(""").containsMatchIn(l) && !l.contains("Repo.send(")) "${f.name}:${i + 1}: ${l.trim()}" else null } }
+        val sends = src.flatMap { f -> f.readLines().mapIndexedNotNull { i, l -> if (Regex("""\.send\(""").containsMatchIn(l) && !l.contains("Repo.send(") && !l.contains("clips.send(") /* SpeechOut's audio queue */) "${f.name}:${i + 1}: ${l.trim()}" else null } }
         assertTrue("found the send call sites", sends.isNotEmpty())
-        sends.forEach { assertTrue("sends through the tagged client: $it", it.contains("api().send(")) }
+        sends.forEach { assertTrue("sends through the tagged client: $it", it.contains("api().send(") || it.contains("voiceApi(") || it.contains("voice.send(")) }
+        assertTrue(src.first { it.name == "Repo.kt" }.readText().contains("Api(prefs.instanceUrl, prefs.token, VOICE_SURFACE, locked)"))
         val repo = src.first { it.name == "Repo.kt" }.readText()
         assertTrue(repo.contains("Api(prefs.instanceUrl, prefs.token, SURFACE)"))
         assertTrue("no untagged Api client sends messages", src.none { f -> Regex("""Api\(prefs\.instanceUrl, prefs\.token\)\.send""").containsMatchIn(f.readText()) })
@@ -128,6 +130,17 @@ class AttachmentRequestTest {
         val body = Event.json.parseToJsonElement(Buffer().also { r.body!!.writeTo(it) }.readUtf8()).jsonObject
         assertEquals("\"mobile-app\"", body["surface"].toString())
         assertEquals("mobile-app", dev.nullsect0r.aetheris.data.Repo.SURFACE)
+    }
+
+    @Test fun theVoiceAssistantTagsItsMessagesAndSaysIfLocked() {
+        val voice = dev.nullsect0r.aetheris.net.Api("https://aetheris.example.com", "adv_tok", "voice-assistant", true)
+        val body = Event.json.parseToJsonElement(Buffer().also { voice.sendRequest("main", "hi", "c-4", null, emptyList()).body!!.writeTo(it) }.readUtf8()).jsonObject
+        assertEquals("\"voice-assistant\"", body["surface"].toString())
+        assertEquals("true", body["locked"].toString())
+        assertEquals("voice-assistant", dev.nullsect0r.aetheris.data.Repo.VOICE_SURFACE)
+        val phone = dev.nullsect0r.aetheris.net.Api("https://aetheris.example.com", "adv_tok", "mobile-app")
+        val pb = Event.json.parseToJsonElement(Buffer().also { phone.sendRequest("main", "hi", "c-5", null, emptyList()).body!!.writeTo(it) }.readUtf8()).jsonObject
+        assertTrue("no locked flag outside the assistant", "locked" !in pb)
     }
 }
 

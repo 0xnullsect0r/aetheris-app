@@ -14,6 +14,10 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Dictation (asked for only when Settings → Dictation is on and the mic is tapped) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- The voice assistant (assistant/, docs/PLAN-ASSISTANT.md): timers and alarms through the clock app, and the
+         echo canceller's audio mode -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
@@ -21,6 +25,11 @@
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <!-- The assistant's "open <app>": launcher entries only (no QUERY_ALL_PACKAGES) -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <!-- Read aloud without the instance's voice: the phone's text-to-speech engine -->
         <intent>
@@ -74,6 +83,56 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+
+        <!-- The voice assistant (docs/PLAN-ASSISTANT.md). The service and the session service are bound only by the
+             system (BIND_VOICE_INTERACTION) while Aetheris is the digital assistant. -->
+        <service
+            android:name=".assistant.AetherisVoiceService"
+            android:exported="true"
+            android:label="Aetheris"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/aetheris_voice_interaction" />
+        </service>
+        <service
+            android:name=".assistant.AssistSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <!-- Required by the role; forwards to the phone's real recognizer so other apps keep dictation -->
+        <service
+            android:name=".assistant.RecognitionForwarder"
+            android:exported="true"
+            android:label="Aetheris">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+        <!-- The conversation without the overlay: launcher shortcut, assist intents, Settings → Try it -->
+        <activity
+            android:name=".assistant.AssistActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=".assistant"
+            android:label="Talk to Aetheris"
+            android:theme="@style/Theme.Aetheris.Assist">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".assistant.UnlockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=".assistant.unlock"
+            android:theme="@style/Theme.Aetheris.Assist" />
 
         <!-- UnifiedPush (docs/push.md): the distributor wakes this with endpoints and messages -->
         <service
@@ -141,6 +200,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity-alias>
         <activity-alias
             android:name=".LauncherLine"
@@ -154,6 +214,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity-alias>
     </application>
 </manifest>

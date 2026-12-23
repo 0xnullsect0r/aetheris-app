@@ -26,6 +26,7 @@ class Endpointer(
     var state = State.WAITING
         private set
     private var elapsedMs = 0
+    private var waitFrom = 0
     private var quietMs = 0
     private var loudRun = 0
     private var noiseDb = -60.0
@@ -46,7 +47,7 @@ class Endpointer(
             State.WAITING -> {
                 if (loud) loudRun++ else { loudRun = 0; noiseDb = 0.95 * noiseDb + 0.05 * db }
                 if (loudRun >= startFrames) { state = State.SPEAKING; speechStartMs = max(0, elapsedMs - startFrames * ms) }
-                else if (elapsedMs >= noSpeechMs) state = State.DONE_SILENCE
+                else if (elapsedMs - waitFrom >= noSpeechMs) state = State.DONE_SILENCE
             }
             State.SPEAKING -> {
                 quietMs = if (loud) 0 else quietMs + ms
@@ -54,9 +55,18 @@ class Endpointer(
             }
             else -> {}
         }
-        if (!done && elapsedMs >= maxMs) state = if (state == State.SPEAKING) State.DONE_MAX else State.DONE_SILENCE
+        if (state == State.SPEAKING && elapsedMs - speechStartMs >= maxMs) state = State.DONE_MAX
         return state
     }
+
+    /**
+     * Start the no-speech window again from now (still waiting): listening for a barge-in runs while the reply
+     * plays, and the follow-up window only starts when it has finished.
+     */
+    fun rearm() { if (state == State.WAITING) waitFrom = elapsedMs }
+
+    /** Milliseconds of audio fed so far. */
+    val fedMs get() = elapsedMs
 
     fun isSpeech(db: Double) = db > max(noiseDb + marginDb, -50.0)
 

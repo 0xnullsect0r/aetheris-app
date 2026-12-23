@@ -37,9 +37,10 @@ data class EventPage(val events: List<Event>, val more: Boolean)
  */
 /**
  * [surface]: where the owner is writing from, sent with every message (docs/protocol.md, "Surfaces"):
- * the phone app sends "mobile-app"; null sends none (the watch, which has no surface of its own).
+ * the phone app sends "mobile-app", its voice assistant "voice-assistant"; null sends none (the watch, which has no
+ * surface of its own). [locked]: the voice assistant's "phone is locked" flag, sent with every message when set.
  */
-class Api(private val server: String, private val token: String = "", private val surface: String? = null) : Backend {
+class Api(private val server: String, private val token: String = "", private val surface: String? = null, private val locked: Boolean? = null) : Backend {
     private val json = Event.json
     private val jsonType = "application/json".toMediaType()
 
@@ -144,6 +145,7 @@ class Api(private val server: String, private val token: String = "", private va
         req(url("api", "a", "threads", thread, "messages")).post(body(buildJsonObject {
             put("text", text); put("client_id", clientId); if (to != null) put("to", to)
             if (surface != null) put("surface", surface)
+            if (locked != null) put("locked", locked)
             if (attachments.isNotEmpty()) put("attachments", JsonArray(attachments.map { JsonPrimitive(it) }))
         })).build()
 
@@ -187,6 +189,35 @@ class Api(private val server: String, private val token: String = "", private va
             return (res.body?.bytes() ?: ByteArray(0)) to (res.header("content-type") ?: "audio/mpeg")
         }
     }
+
+    /**
+     * POST tts with a voice profile (docs/protocol.md, "Voice assistant"): the assistant's own voice. The answer
+     * says which provider spoke and whether it was the fallback.
+     */
+    fun ttsProfile(text: String, profile: String = "assistant"): SpokenAudio {
+        val r = req(url("api", "a", "tts")).header("accept", "audio/mpeg, audio/ogg").post(body(buildJsonObject { put("text", text); put("profile", profile) })).build()
+        client.newCall(r).execute().use { res ->
+            if (!res.isSuccessful) throw error(res.code, res.body?.string().orEmpty())
+            return SpokenAudio(res.body?.bytes() ?: ByteArray(0), res.header("content-type") ?: "audio/mpeg",
+                res.header("x-aetheris-voice-provider").orEmpty(), res.header("x-aetheris-voice-fallback") == "1" || res.header("x-aetheris-voice-fallback") == "true")
+        }
+    }
+
+    /** POST stt?profile=… with a clip (WAV from the assistant) → the transcript. */
+    fun sttRequest(audio: ByteArray, mime: String = "audio/wav", profile: String? = "assistant"): Request =
+        req(url("api", "a", "stt", query = mapOf("profile" to profile))).post(audio.toRequestBody(mime.toMediaType())).build()
+
+    fun stt(audio: ByteArray, mime: String = "audio/wav", profile: String? = "assistant"): Transcript =
+        json.decodeFromString(text(sttRequest(audio, mime, profile)))
+
+    // ---- the device channel (docs/protocol.md, "Device channel")
+
+    /** GET /api/device/channel?caps=…: SSE, what Aetheris asks of this device. */
+    fun deviceChannelRequest(caps: List<String>): Request = req(url("api", "device", "channel", query = mapOf("caps" to caps.joinToString(","))))
+        .header("accept", "text/event-stream").header("cache-control", "no-cache").get().build()
+
+    /** POST /api/device/results: the answer to one request. */
+    fun deviceResult(result: JsonObject) { text(req(url("api", "device", "results")).post(body(result)).build()) }
 
     override suspend fun stream(since: Long?, onEvent: (Event) -> Unit, onSignal: (StreamSignal) -> Unit) =
         EventStream({ this }, since).run(onEvent, onSignal)

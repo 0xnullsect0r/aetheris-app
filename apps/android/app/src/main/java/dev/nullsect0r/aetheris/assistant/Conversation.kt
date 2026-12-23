@@ -1,0 +1,424 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
+
+package dev.nullsect0r.aetheris.assistant
+
+import android.content.Context
+import android.util.Log
+import android.content.Intent
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.net.Uri
+import dev.nullsect0r.aetheris.assistant.actions.DeviceChannel
+import dev.nullsect0r.aetheris.assistant.actions.DeviceRequest
+import dev.nullsect0r.aetheris.assistant.actions.DeviceResult
+import dev.nullsect0r.aetheris.assistant.actions.PhoneActions
+import dev.nullsect0r.aetheris.core.Event
+import dev.nullsect0r.aetheris.core.assistant.Closing
+import dev.nullsect0r.aetheris.core.assistant.Confirm
+import dev.nullsect0r.aetheris.core.assistant.Endpointer
+import dev.nullsect0r.aetheris.core.assistant.LocalIntents
+import dev.nullsect0r.aetheris.core.assistant.SpeechChunker
+import dev.nullsect0r.aetheris.core.assistant.Wav
+import dev.nullsect0r.aetheris.data.Repo
+import dev.nullsect0r.aetheris.net.Api
+import dev.nullsect0r.aetheris.net.ApiError
+import dev.nullsect0r.aetheris.net.EventStream
+import dev.nullsect0r.aetheris.net.StreamSignal
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+
+/** What the sheet shows. */
+enum class Phase { LISTENING, HEARING, TRANSCRIBING, THINKING, SPEAKING, CONFIRMING, UNLOCKING, CLOSED }
+
+data class AssistState(
+    val phase: Phase = Phase.LISTENING,
+    /** Mic level 0..1 for the orb. */
+    val level: Float = 0f,
+    /** What Ari said (the last transcript). */
+    val heard: String = "",
+    /** What Aetheris is saying (speakable text so far). */
+    val reply: String = "",
+    /** The yes/no question being asked (CONFIRMING). */
+    val question: String? = null,
+    /** A short status line ("Fallback voice", "Can't reach Aetheris", …). */
+    val note: String? = null,
+)
+
+/**
+ * One voice conversation (docs/PLAN-ASSISTANT.md, decisions 3–8): listen → transcribe on the brain → send to `main`
+ * as surface "voice-assistant" → speak the streamed reply sentence by sentence → listen again for a follow-up, until
+ * a closing phrase, the brain's `voice end`, a hand-off or 7 s of silence. The device channel runs alongside, so the
+ * brain's `phone`/`voice` requests reach this conversation (spoken confirmation, unlock, hand-off).
+ */
+class Conversation(private val ctx: Context, private val scope: CoroutineScope, private val host: Host) {
+    interface Host {
+        val locked: Boolean
+        /** Show the bouncer; true once unlocked. */
+        suspend fun unlock(): Boolean
+        /** Start an activity (another app, or ours). */
+        fun launch(intent: Intent): Boolean
+        /** The conversation is over: close the sheet. */
+        fun close()
+    }
+
+    val state = MutableStateFlow(AssistState())
+    private val mic = Mic(ctx)
+    private val out = SpeechOut(ctx, scope) { api() }
+    private val earcons = Earcons()
+    private val micLock = Mutex()
+    private var job: Job? = null
+    @Volatile private var endAfterReply = false
+    @Volatile private var handoffTo: String? = null
+    private val requestsInFlight = AtomicInteger()
+    @Volatile private var tap: CompletableDeferred<Confirm.Answer>? = null
+    private var focus: AudioFocusRequest? = null
+
+    private fun api(): Api? = Repo.voiceApi(host.locked)
+
+    private val actions = PhoneActions(ctx, object : PhoneActions.Host {
+        override val locked get() = host.locked
+        override suspend fun confirm(question: String) = askYesNo(question)
+        override suspend fun unlock(why: String) = unlockSaying(why)
+        override fun launch(intent: Intent) = launchVisible(intent)
+    })
+    private val channel = DeviceChannel({ api() }) { onRequest(it) }
+
+    fun start() {
+        if (job != null) return
+        job = scope.launch(Dispatchers.Main) { run() }
+    }
+
+    /** Close now (tap outside, back, the sheet hidden). */
+    fun stop() {
+        val j = job ?: return
+        job = null
+        j.cancel()
+        out.shutdown()
+        earcons.release()
+        releaseFocus()
+        Repo.presenceInFront(Repo.foreground.value)
+        state.update { it.copy(phase = Phase.CLOSED) }
+    }
+
+    /** The sheet went away mid-unlock: finish this turn headless (no more listening), then stop. */
+    fun detach() { endAfterReply = true; detached = true }
+    @Volatile private var detached = false
+
+    /** The mic button: stop talking and listen (manual barge-in). */
+    fun interrupt() { out.stop() }
+
+    /** The Yes / No buttons on a confirmation. */
+    fun answer(yes: Boolean) { tap?.complete(if (yes) Confirm.Answer.YES else Confirm.Answer.NO) }
+
+    /** "Open in app": the whole thread on the phone. */
+    fun openInApp() { handoffTo = "main"; out.stop(); scope.launch(Dispatchers.Main) { handoff("main") } }
+
+    private suspend fun run() {
+        Repo.presenceInFront(true)
+        takeFocus()
+        try {
+            if (api() == null) {
+                say("Pair this phone with your Aetheris first."); out.drain(); return
+            }
+            coroutineScope {
+                val chan = launch { channel.run() }
+                try { loop() } finally { chan.cancel() }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Mic.NoPermission) {
+            state.update { it.copy(note = "Aetheris needs the microphone: allow it in the app") }
+            say("I need the microphone. Allow it in the Aetheris app."); out.drain()
+        } catch (e: Exception) {
+            Log.w(TAG, "conversation failed", e)
+            state.update { it.copy(note = e.message) }
+        } finally {
+            if (job != null) { earcons.closed(); if (detached) stop() else host.close() }
+        }
+    }
+
+    private suspend fun loop() {
+        var misses = 0
+        var first = true
+        earcons.listening()
+        while (true) {
+            val clip = listen(followUp = !first) ?: return     // nobody spoke: done
+            first = false
+            state.update { it.copy(phase = Phase.TRANSCRIBING) }
+            val text = try {
+                transcribe(clip)
+            } catch (e: IOException) {
+                if (e is ApiError && e.code < 500 && e.code != 404) throw e
+                state.update { it.copy(note = "Can't reach Aetheris") }
+                say("I can't reach Aetheris right now."); out.drain(); return
+            }
+            if (text.isBlank()) {
+                if (++misses >= 2) return
+                say("Sorry, I didn't catch that."); out.drain(); continue
+            }
+            misses = 0
+            earcons.heard()
+            state.update { it.copy(heard = text, reply = "", phase = Phase.THINKING) }
+            if (Closing.isClosing(text)) return
+            val turn = brainTurn(text)
+            Log.i(TAG, "turn $turn handoff=$handoffTo end=$endAfterReply")
+            when (turn) {
+                Turn.DONE -> {}
+                Turn.OFFLINE -> { offline(text); return }
+                Turn.SLOW -> { say("This is taking a while. I'll notify you."); out.drain(); return }
+            }
+            if (!BARGE_IN) out.drain()
+            handoffTo?.let { out.drain(); handoff(it); return }
+            if (endAfterReply) { out.drain(); return }
+        }
+    }
+
+    // ---- listening
+
+    private suspend fun listen(followUp: Boolean, noSpeechMs: Int = FOLLOW_UP_MS): ShortArray? = micLock.withLock {
+        val ep = Endpointer(noSpeechMs = noSpeechMs)
+        val playing = followUp && BARGE_IN && out.pending.value > 0
+        if (!playing) state.update { it.copy(phase = Phase.LISTENING, level = 0f) }
+        coroutineScope {
+            val rearm = if (playing) launch { out.drain(); ep.rearm(); state.update { it.copy(phase = Phase.LISTENING) } } else null
+            try {
+                mic.record(ep, echoCancel = BARGE_IN,
+                    onLevel = { db -> state.update { it.copy(level = ((db + 60) / 50).toFloat().coerceIn(0f, 1f)) } },
+                    onSpeechStart = { if (playing) out.stop(); state.update { it.copy(phase = Phase.HEARING) } })
+            } finally { rearm?.cancel() }
+        }
+    }
+
+    private suspend fun transcribe(pcm: ShortArray): String {
+        val a = api() ?: throw IOException("Not paired")
+        return withContext(Dispatchers.IO) { a.stt(Wav.encode(pcm)) }.text.trim()
+    }
+
+    // ---- the brain turn
+
+    private enum class Turn { DONE, OFFLINE, SLOW }
+
+    /** Send [text] to main and speak the reply as it streams; returns when the turn ends. */
+    private suspend fun brainTurn(text: String): Turn = coroutineScope {
+        val voice = api() ?: return@coroutineScope Turn.OFFLINE
+        val events = Channel<Event>(Channel.UNLIMITED)
+        val connected = CompletableDeferred<Unit>()
+        val es = EventStream({ voice }, null)
+        val stream = launch(Dispatchers.IO) {
+            es.run({ events.trySend(it) }, { if (it is StreamSignal.Connected) connected.complete(Unit) })
+        }
+        try {
+            if (withTimeoutOrNull(CONNECT_MS) { connected.await() } == null) return@coroutineScope Turn.OFFLINE
+            withTimeoutOrNull(1500) { channel.ready.await() }   // let the device channel say hello first (phone actions)
+            val cid = "c-voice-" + UUID.randomUUID().toString().take(12)
+            try {
+                withContext(Dispatchers.IO) { voice.send("main", text, cid, null, emptyList()) }
+            } catch (e: IOException) {
+                return@coroutineScope Turn.OFFLINE
+            }
+            follow(events, cid)
+        } finally {
+            es.cancel()      // the blocking read only notices a cancelled coroutine at the next ping (15 s)
+            stream.cancel()
+        }
+    }
+
+    private suspend fun follow(events: Channel<Event>, cid: String): Turn {
+        val chunker = SpeechChunker()
+        val started = System.currentTimeMillis()
+        var echoed = false
+        var turn: String? = null
+        var fed = false
+        var deltasSinceMessage = false
+        var block: String? = null
+        var filler = false
+        val reply = StringBuilder()
+        fun speak(parts: List<String>) {
+            parts.forEach { out.say(it); reply.append(if (reply.isEmpty()) "" else " ").append(it) }
+            if (parts.isNotEmpty()) state.update { it.copy(phase = Phase.SPEAKING, reply = reply.toString(), note = if (out.fallbackVoice.value) "Fallback voice" else it.note) }
+        }
+        while (true) {
+            val e = withTimeoutOrNull(500) { events.receive() }
+            val waited = System.currentTimeMillis() - started
+            if (e == null) {
+                val busy = requestsInFlight.get() > 0
+                if (!fed && !busy && !filler && waited > FILLER_MS) { filler = true; out.say("On it.") }
+                if (!fed && !busy && waited > SLOW_MS) return Turn.SLOW
+                if (waited > MAX_TURN_MS) { speak(chunker.finish()); return Turn.DONE }
+                continue
+            }
+            if (e.thread != "main") continue
+            if (e.kind != "text_delta" && e.kind != "thinking_delta") Log.d(TAG, "event ${e.kind} turn=${e.turn} after ${waited}ms")
+            when (e.kind) {
+                "message" -> when (e.str("role")) {
+                    "user" -> if (e.str("client_id") == cid) echoed = true
+                    // A message whose text didn't stream as deltas (some turns say a line before their tools).
+                    "assistant" -> if (turn != null && e.turn == turn && e.str("urgency") == null) {
+                        if (!deltasSinceMessage) { fed = true; speak(chunker.feed(e.str("text").orEmpty() + "\n")) }
+                        deltasSinceMessage = false
+                    }
+                }
+                "turn_start" -> if (echoed && turn == null && e.str("actor") == "aetheris") turn = e.turn
+                "text_delta" -> if (turn != null && e.turn == turn) {
+                    val b = e.str("block")
+                    if (block != null && b != block) speak(chunker.feed("\n"))   // a new text block is a new sentence
+                    block = b
+                    fed = true; deltasSinceMessage = true
+                    speak(chunker.feed(e.str("text").orEmpty()))
+                }
+                "turn_end" -> if (turn != null && e.turn == turn) {
+                    speak(chunker.finish())
+                    if (!fed && e.str("status") != "done") { say("Something went wrong on my side.") }
+                    return Turn.DONE
+                }
+            }
+        }
+    }
+
+    /** The brain can't be reached: the on-phone grammar for the simple things, else say so. */
+    private suspend fun offline(text: String) {
+        state.update { it.copy(note = "Can't reach Aetheris") }
+        val local = LocalIntents.parse(text)
+        if (local == null) { say("I can't reach Aetheris right now."); out.drain(); return }
+        val args = JsonObject(local.args.mapValues { (_, v) -> when (v) { is Number -> JsonPrimitive(v); is Boolean -> JsonPrimitive(v); else -> JsonPrimitive(v?.toString()) } })
+        val r = actions.run(local.action, args)
+        say(if (r.status == "approved") (r.output ?: "Done.") else if (r.status == "denied") "Okay, I won't." else "I couldn't do that: ${r.error}")
+        out.drain()
+    }
+
+    // ---- the device channel
+
+    private suspend fun onRequest(req: DeviceRequest): DeviceResult {
+        Log.i(TAG, "request ${req.action} ${req.args}")
+        requestsInFlight.incrementAndGet()
+        try {
+            val action = req.args.str("action").orEmpty()
+            return when (req.action) {
+                "phone" -> actions.run(action, JsonObject(req.args - "action"))
+                "voice" -> when (action) {
+                    "end" -> { endAfterReply = true; DeviceResult.done("The conversation ends after this reply") }
+                    "open_thread" -> {
+                        val t = req.args.str("thread")?.takeIf { it.isNotBlank() } ?: "main"
+                        handoffTo = t; DeviceResult.done("The app opens $t after this reply")
+                    }
+                    "ask_unlock" -> if (!host.locked) DeviceResult.done("Already unlocked")
+                        else if (unlockSaying(null)) DeviceResult.done("Unlocked") else DeviceResult.denied("Not unlocked")
+                    else -> DeviceResult.failed("Unknown voice command: $action")
+                }
+                "open_url" -> openUrl(req.args)
+                else -> DeviceResult.failed("The phone can't do ${req.action}")
+            }
+        } finally {
+            requestsInFlight.decrementAndGet()
+        }
+    }
+
+    private suspend fun openUrl(args: JsonObject): DeviceResult {
+        val url = args.str("url")
+        if (url != null) {
+            if (!url.startsWith("https://") && !url.startsWith("http://")) return DeviceResult.failed("Only web links")
+            if (askYesNo("Open ${Uri.parse(url).host}? Say yes to open it.") != Confirm.Answer.YES) return DeviceResult.denied()
+            return if (launchVisible(Intent(Intent.ACTION_VIEW, Uri.parse(url)))) DeviceResult.done("Opened") else DeviceResult.failed("No browser")
+        }
+        val app = args.str("app") ?: return DeviceResult.failed("open_url needs url or app")
+        return actions.run("open_app", JsonObject(mapOf("name" to JsonPrimitive(app))))
+    }
+
+    /** Ask aloud (and on the sheet, with Yes/No buttons); the first answer wins. Unclear or silence is no. */
+    private suspend fun askYesNo(question: String): Confirm.Answer = coroutineScope {
+        out.drain()
+        state.update { it.copy(phase = Phase.CONFIRMING, question = question) }
+        out.say(question); out.drain()
+        val t = CompletableDeferred<Confirm.Answer>().also { tap = it }
+        val voice = async {
+            val clip = listen(followUp = false, noSpeechMs = 6000) ?: return@async Confirm.Answer.UNCLEAR
+            state.update { it.copy(phase = Phase.TRANSCRIBING) }
+            val heard = runCatching { transcribe(clip) }.getOrDefault("")
+            state.update { it.copy(heard = heard) }
+            Confirm.answer(heard)
+        }
+        val r = select { t.onAwait { it }; voice.onAwait { it } }
+        voice.cancel(); tap = null
+        state.update { it.copy(question = null, phase = Phase.THINKING) }
+        if (r != Confirm.Answer.YES) say("Okay, I won't.")
+        r
+    }
+
+    private suspend fun unlockSaying(why: String?): Boolean {
+        if (!host.locked) return true
+        why?.let { say(it); out.drain() }
+        state.update { it.copy(phase = Phase.UNLOCKING) }
+        val ok = host.unlock()
+        state.update { it.copy(phase = Phase.THINKING) }
+        return ok
+    }
+
+    /** Another app's screen: it needs an unlocked phone to be seen (timers and alarms set without one). */
+    private fun launchVisible(intent: Intent): Boolean {
+        // Another app's screen takes over: the sheet closes once the reply has been said.
+        if (!intent.getBooleanExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)) endAfterReply = true
+        if (host.locked && !intent.getBooleanExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)) {
+            scope.launch(Dispatchers.Main) { if (unlockSaying(null)) host.launch(intent) }
+            return true
+        }
+        return host.launch(intent)
+    }
+
+    private suspend fun handoff(thread: String) {
+        Log.i(TAG, "handoff to $thread locked=${host.locked}")
+        if (host.locked && !unlockSaying(null)) return
+        host.launch(Intent(Intent.ACTION_VIEW, Uri.parse("aetheris://thread/" + Uri.encode(thread))).setPackage(ctx.packageName))
+    }
+
+    private fun say(text: String) {
+        out.say(text)
+        state.update { it.copy(phase = Phase.SPEAKING, reply = text) }
+    }
+
+    private fun takeFocus() {
+        val am = ctx.getSystemService(AudioManager::class.java)
+        val f = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(SpeechOut.ATTRS).build()
+        focus = f
+        runCatching { am.requestAudioFocus(f) }
+    }
+
+    private fun releaseFocus() {
+        val f = focus ?: return
+        focus = null
+        runCatching { ctx.getSystemService(AudioManager::class.java).abandonAudioFocusRequest(f) }
+    }
+
+    companion object {
+        /** Listen while the reply plays and stop it when Ari talks. Off until the M0 spike shows echo cancellation works. */
+        @Volatile var BARGE_IN = false
+        const val FOLLOW_UP_MS = 7_000
+        private const val TAG = "AetherisAssist"
+        const val CONNECT_MS = 8_000L
+        const val FILLER_MS = 4_000L
+        const val SLOW_MS = 25_000L
+        const val MAX_TURN_MS = 180_000L
+
+        private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
+    }
+}

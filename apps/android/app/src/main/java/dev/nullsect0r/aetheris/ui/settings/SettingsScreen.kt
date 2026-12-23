@@ -153,6 +153,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 s.voiceReplies, { Repo.updateSettings(s.copy(voiceReplies = it)) },
             )
             SwitchRow("Dictation", "A mic button in the composer, using this phone's speech recognition.", s.dictation, { Repo.updateSettings(s.copy(dictation = it)) })
+            AssistantSettings(demo)
 
             Spacer(Modifier.height(24.dp))
             LabelRule("Chat")

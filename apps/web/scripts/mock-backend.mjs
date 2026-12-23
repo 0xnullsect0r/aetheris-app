@@ -85,7 +85,11 @@ const sampleImage = () => {
 
 /** Open device channels (id → send) and the results devices posted (for checks). */
 const deviceConns = new Map();
+/** What each connected device may be asked (the hello's actions), for the voice turns' phone requests. */
+const deviceActions = new Map();
 const deviceResults = [];
+/** Transcripts the next `stt` calls answer with (POST /app/v1/mock/say), so a voice test can script what was "said". */
+const sttQueue = [];
 
 function emit(thread, kind, data, turn, persist = true) {
   const e = { ts: now(), thread, kind, ...(turn ? { turn } : {}), data };
@@ -166,6 +170,58 @@ async function scriptedBody(thread, text, actor, turn, t0) {
   emit(thread, "turn_end", { seconds: Math.round(secs * 10) / 10, thinking_seconds: Math.max(1, Math.round((now() - ts) / 3)), tool_calls: tools, bash_calls: bash, status: "done" }, turn);
   if (w && actor !== "aetheris") setWorker(thread, { state: "background", activity: "", background: { jobs: 0, waiting_on: [] }, last_activity: now() });
   emit(thread, "threads_changed", {}, undefined, false);
+}
+
+/** A WAV of a quiet tone, [secs] long (the mock's "voice"). */
+function toneWav(secs) {
+  const rate = 16000, n = Math.round(rate * secs), buf = Buffer.alloc(44 + n * 2);
+  buf.write("RIFF", 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write("WAVE", 8); buf.write("fmt ", 12);
+  buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22); buf.writeUInt32LE(rate, 24);
+  buf.writeUInt32LE(rate * 2, 28); buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34); buf.write("data", 36); buf.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round(3000 * Math.sin((2 * Math.PI * 440 * i) / rate)), 44 + i * 2);
+  return buf;
+}
+
+/** Ask the phone something over its device channel and wait for its answer (docs/protocol.md, "Device channel"). */
+async function askPhone(action, args, reason) {
+  const entry = [...deviceActions.entries()].find(([, acts]) => acts.includes(action));
+  if (!entry) return { status: "error", error: `no device with ${action}` };
+  const r = rid("dr_");
+  deviceConns.get(entry[0])("request", { rid: r, action, args, reason, timeout: 90, ts: now() });
+  for (let i = 0; i < 900; i++) {
+    const hit = deviceResults.find((x) => x.rid === r);
+    if (hit) return hit;
+    await sleep(100);
+  }
+  return { status: "error", error: "timeout" };
+}
+
+/**
+ * A voice-assistant turn in main (docs/PLAN-ASSISTANT.md): short spoken-style replies; "timer" sets a phone timer,
+ * "call" asks the phone to call (it confirms by voice), "open" hands off to the app, "bye" ends the conversation.
+ */
+async function voiceTurn(text) {
+  const turn = rid("t");
+  const t0 = now();
+  emit("main", "turn_start", { actor: "aetheris", label: "" }, turn);
+  let reply = "It's mild and dry today, about twelve degrees. Anything else?";
+  if (/timer/i.test(text)) {
+    const r = await askPhone("phone", { action: "timer", seconds: 600, label: "tea" }, "Set the tea timer");
+    reply = r.status === "approved" ? "Done. Your tea timer is set for ten minutes." : `I couldn't set it: ${r.error || r.status}.`;
+  } else if (/\bcall\b/i.test(text)) {
+    const r = await askPhone("phone", { action: "call", number: "+15551234567", contact: "Sam" }, "Call Sam");
+    reply = r.status === "approved" ? "Calling Sam now." : r.status === "denied" ? "Okay, I won't call." : `I couldn't call: ${r.error}.`;
+  } else if (/\bopen\b/i.test(text)) {
+    await askPhone("voice", { action: "open_thread", thread: "main" }, "Show the details");
+    reply = "I'll open it in the app.";
+  } else if (/\bbye\b|\bend\b/i.test(text)) {
+    await askPhone("voice", { action: "end" }, "Done talking");
+    reply = "Bye for now.";
+  }
+  await sleep(400);
+  await streamText("main", turn, "text_delta", reply, 0);
+  emit("main", "message", { role: "assistant", text: reply, source: "aetheris" }, turn);
+  emit("main", "turn_end", { seconds: Math.round((now() - t0) * 10) / 10, thinking_seconds: 0, tool_calls: 0, bash_calls: 0, status: "done" }, turn);
 }
 
 /** "#long": a slow turn with every kind of step, the way Claude Code works through a task. */
@@ -363,7 +419,8 @@ http
       const actor = t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris";
       if (/#silent/.test(b.text || "")) return;
       if (/#stall|#noreply|#lost/.test(b.text || "")) return void quietTurn(seg[1], actor, /#noreply|#lost/.test(b.text), /#lost/.test(b.text));
-      void scriptedTurn(seg[1], (b.text || "") + (atts.length ? " image" : ""), t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris", /#long/.test(b.text || ""));
+      if (b.surface === "voice-assistant" && seg[1] === "main") void voiceTurn(b.text || "");
+      else void scriptedTurn(seg[1], (b.text || "") + (atts.length ? " image" : ""), t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris", /#long/.test(b.text || ""));
       return;
     }
     if (seg[0] === "threads" && seg[2] === "control" && req.method === "POST") {
@@ -410,8 +467,15 @@ http
     }
     if (p === "stt" && req.method === "POST") {
       for await (const _ of req) void _;
-      return json(res, 200, { text: "this is what you said", seconds: 2.1, provider: "mock" });
+      const text = sttQueue.length ? sttQueue.shift() : "this is what you said";
+      return json(res, 200, { text, seconds: 2.1, provider: "mock", ...(u.searchParams.get("profile") ? { fallback: false } : {}) });
     }
+    if (p === "mock/say" && req.method === "POST") {
+      const b = await body(req);
+      sttQueue.push(...(Array.isArray(b.texts) ? b.texts : [String(b.text || "")]));
+      return json(res, 200, { queued: sttQueue.length });
+    }
+    if (p === "mock/device-results") return json(res, 200, { results: deviceResults });
     if (p === "usage" && req.method === "GET") return json(res, 200, { ...usage, candidates: Object.keys(threads).filter((t) => t !== "main").map((t) => t.slice(8)) });
     if (p === "usage/priority" && req.method === "PUT") {
       const b = await body(req);
@@ -433,6 +497,7 @@ http
       const send = (kind, data) => res.write(`event: ${kind}\ndata: ${JSON.stringify({ ts: now(), thread: "device", kind, data })}\n\n`);
       send("hello", { device: { id, name: decodeURIComponent(String(req.headers["x-aetheris-device-name"] || "")), kind: req.headers["x-aetheris-device-kind"], caps, scopes, actions, since: now() }, ping_s: 15 });
       deviceConns.set(id, send);
+      deviceActions.set(id, actions);
       const ping = setInterval(() => res.write(": ping\n\n"), 15000);
       req.on("close", () => {
         clearInterval(ping);
@@ -454,7 +519,13 @@ http
       res.writeHead(200, { "content-type": a.meta.mime, "cache-control": "private, max-age=31536000, immutable" });
       return res.end(a.buf);
     }
-    if (p === "tts") return json(res, 404, { error: "voice is off" });
+    if (p === "tts") {
+      const b = await body(req);
+      // The assistant's voice profile answers with a short tone (a WAV), and says who spoke; plain tts stays off.
+      if (b?.profile !== "assistant") return json(res, 404, { error: "voice is off" });
+      res.writeHead(200, { "content-type": "audio/wav", "x-aetheris-voice-provider": "mock", "x-aetheris-voice-fallback": "0" });
+      return res.end(toneWav(Math.min(2, 0.15 + String(b.text || "").length / 60)));
+    }
     if (p === "stream") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       res.write(": connected\n\n"); // flush the headers now, not at the first ping

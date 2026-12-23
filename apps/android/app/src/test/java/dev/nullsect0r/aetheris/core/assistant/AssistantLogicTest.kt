@@ -175,3 +175,27 @@ class LocalIntentsTest {
         listOf("what's the weather", "tell me a joke", "how long is a minute", "").forEach { assertNull(it, p(it)) }
     }
 }
+
+class WavTest {
+    @Test fun header() {
+        val w = Wav.encode(shortArrayOf(1, -1, 256))
+        assertEquals(50, w.size)
+        assertEquals("RIFF", String(w, 0, 4)); assertEquals("WAVE", String(w, 8, 4)); assertEquals("data", String(w, 36, 4))
+        assertEquals(6, w[40].toInt())
+        assertEquals(16_000, (w[24].toInt() and 0xff) or ((w[25].toInt() and 0xff) shl 8))
+        assertEquals(listOf<Byte>(1, 0, -1, -1, 0, 1), w.drop(44))
+    }
+}
+
+class EndpointerRearmTest {
+    @Test fun rearmRestartsTheFollowUpWindow() {
+        val e = Endpointer(noSpeechMs = 1000)
+        val quiet = ShortArray(320)
+        repeat(40) { e.frame(quiet) }           // 800 ms
+        e.rearm()
+        repeat(40) { e.frame(quiet) }           // 800 ms more: still inside the new window
+        assertEquals(Endpointer.State.WAITING, e.state)
+        repeat(15) { e.frame(quiet) }
+        assertEquals(Endpointer.State.DONE_SILENCE, e.state)
+    }
+}

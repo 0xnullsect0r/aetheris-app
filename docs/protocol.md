@@ -168,7 +168,9 @@ the same `client_id`; the answer streams in as events. In a project thread, `to`
 resumed by a message. If the worker has a pending question, a `worker`-bound message answers it (a bare
 option number picks that option). A project without a worker sends the message to Aetheris. In `main`,
 `to` is ignored. The turn runs in the background: an unknown thread is `404`, a missing/empty `text` or
-a bad `to`/`client_id`/`surface` is `422`.
+a bad `to`/`client_id`/`surface`/`locked` is `422`. The voice assistant also sends `"locked": true | false`
+(is the phone locked?): stored on the event and shown in the brain's `where:` line with the device's name, so a
+locked phone doesn't hear private content read aloud.
 
 **Surfaces.** `surface` says where the owner is writing from; the orchestrator stores it on the `message`
 event and puts it in the brain's per-turn `where:` line, which also sets the reply style:
@@ -182,6 +184,7 @@ event and puts it in the brain's per-turn `where:` line, which also sets the rep
 | `desktop-app` | the full desktop app | normal |
 | `launcher-search` | the eDEX Launcher search bar ("Ask Aetheris") | 1–3 sentences, plain text, no markdown (shown in a search result) |
 | `launcher-chat` | the eDEX Launcher chat sheet | normal |
+| `voice-assistant` | the phone's voice assistant (spoken aloud) | 1–3 short spoken sentences: no markdown, lists, code, URLs or emoji |
 
 Optional; old clients keep working. Without it the orchestrator infers one and marks the event
 `"surface_inferred": true`: from `X-Aetheris-Surface` if the web server sets it, else
@@ -296,6 +299,11 @@ Agents attaching images:
 (ElevenLabs or local). `404` when voice is off on the backend. Clients only call it when the
 owner turned voice replies on in the app's settings (off by default).
 
+With `"profile": "assistant"` (the voice assistant) the backend speaks in the assistant's own voice
+(`voice.assistant.*` runtime settings: ElevenLabs, by default George, `eleven_flash_v2_5`; Kokoro `bm_george`
+as the fallback) and says who spoke in `X-Aetheris-Voice-Provider` (`elevenlabs`, `kokoro`, …) and
+`X-Aetheris-Voice-Fallback` (`1` when it wasn't the configured provider). Without a profile, nothing changes.
+
 `POST stt` with the raw audio as the body (`Content-Type` one of `audio/ogg`, `audio/webm`, `audio/wav`,
 `audio/mpeg`, `audio/mp4`, `audio/aac`, `audio/flac` or `application/octet-stream`; at most 10 MB;
 `?cleanup=1` for the dictation cleanup pass) → `{"text": "…", "seconds": 4.2, "provider":
@@ -304,7 +312,33 @@ speech-to-text (`aetheris/voice.py`: faster-whisper locally by default, or Deepg
 falling back to local on an API error). Under 0.1 s of audio gives `{"text": ""}`. `413` too large,
 `415` undecodable audio, `422` empty body, `503` recognition failed. Push-to-talk clients (the desktop)
 record, upload and put the text in the message box for the owner to send; like the phone's dictation,
-off until the owner turns it on.
+off until the owner turns it on. `?profile=assistant` transcribes with the assistant's provider
+(`voice.assistant.stt_provider`, ElevenLabs Scribe by default, local whisper as the fallback) and adds
+`"fallback": true | false` to the answer.
+
+### Voice assistant
+
+The Android app can be the phone's digital assistant (hold power, the assist gesture, the launcher shortcut,
+over the lock screen too; docs/PLAN-ASSISTANT.md). One conversation:
+
+1. The phone records until the owner stops talking and sends the clip (16 kHz WAV) to `POST stt?profile=assistant`.
+2. A closing phrase ("that's all", "thanks", "never mind", "stop", "goodbye") ends it on the phone. Anything else
+   goes to `main`: `POST threads/main/messages {"text", "client_id", "surface": "voice-assistant", "locked"}`.
+3. The phone follows `GET stream` (no `since`) for that turn: the `turn_start` after its own message's echo, its
+   `text_delta`s split into sentences, each spoken through `POST tts {"profile": "assistant"}` while the next is
+   fetched, until `turn_end`. A `message` of the turn that didn't stream as deltas is spoken too.
+4. Meanwhile it holds the device channel with `caps=phone,voice,open_url`: the brain's `device` tool reaches the
+   phone (`phone` actions, `voice` control). Confirmation happens on the phone, by voice (and Yes/No on the
+   sheet): calls and texts are read back, need a spoken "yes" and an unlocked phone; deleting alarms asks yes;
+   reading notifications needs an unlocked phone; timers, alarms, media, apps, navigation, the flashlight,
+   volume, Do Not Disturb and settings panels just happen. An unclear answer or silence is no.
+5. It then listens 7 s for a follow-up; silence, a closing phrase, `voice end`, or `voice open_thread` (the app
+   opens that thread) ends it.
+
+If the brain can't speak, the phone does (Android text-to-speech). If the message can't be sent, it says "I
+can't reach Aetheris right now" and still does timers, alarms, calls, opening apps, the flashlight, media keys
+and navigation from a small on-phone grammar (offline recognition, for when `stt` itself is unreachable, is
+still to come).
 
 ## Errors
 
@@ -377,9 +411,10 @@ token is not owner power: it carries **scopes**, checked by the web server on ev
 | `exec` | `exec` and `open_url` requests on the device channel | **no**: granted per device |
 | `context` | `screenshot` and `clipboard` requests on the device channel | **no**: granted per device |
 | `ui` | `ui` requests on the device channel (drive the desktop's own interface) | **no**: granted per device |
+| `phone` | `phone` requests on the device channel (the voice assistant's phone actions: timers, calls, texts, apps, …) | **no**: granted per device |
 
 Every kind pairs with `chat status notify`. The owner grants `exec`, `context` and `ui` per device in Settings →
-Devices (desktops only in the UI), and turning any of them on needs a fresh **passkey** assertion (purpose
+Devices (desktops only in the UI; `phone` on phones), and turning any of them on needs a fresh **passkey** assertion (purpose
 `reauth`; on an instance without a passkey, the password and TOTP code). Removing a scope needs nothing.
 A missing scope answers `403 {"error": "this device lacks the chat scope", "scope": "chat"}`. The owner's
 browser session has every scope. Devices paired before scopes existed keep `chat status notify` (what
@@ -424,8 +459,9 @@ One SSE stream per running desktop session, for what Aetheris asks **of** the de
 notifications still come from `GET /api/a/stream`.
 
 `GET /api/device/channel?caps=exec,screenshot,clipboard,notify,open_url,ui` (device token; `caps` = what
-this device can do, any of `exec`, `screenshot`, `clipboard`, `notify`, `open_url`, `ui`; unknown ones
-are dropped). Opening it records
+this device can do, any of `exec`, `screenshot`, `clipboard`, `notify`, `open_url`, `ui`, `phone`, `voice`;
+unknown ones are dropped; the phone's voice assistant opens it with `caps=phone,voice,open_url` while a
+conversation runs). Opening it records
 the caps and marks the device **online** (Settings → Devices shows it) until it closes. The web server
 forwards it to the backend's `GET /app/v1/device/channel` with `X-Aetheris-Device-Id`, `-Name`, `-Kind`,
 `-Scopes` and `-Caps` headers (only the web server can set them: it holds the app token). Events (SSE,
@@ -433,7 +469,8 @@ forwards it to the backend's `GET /app/v1/device/channel` with `X-Aetheris-Devic
 
 - `hello` `{"device": {"id", "name", "kind", "caps", "scopes", "actions", "since"}, "ping_s": 15}`, first.
   `actions` = what may actually be asked: a cap the device reported **and** a scope it holds (`exec`,
-  `open_url` → `exec`; `screenshot`, `clipboard` → `context`; `notify` → `notify`; `ui` → `ui`).
+  `open_url` → `exec`; `screenshot`, `clipboard` → `context`; `notify` → `notify`; `ui` → `ui`; `phone` →
+  `phone`; `voice` → `chat`).
 - `request` `{"rid": "dr_<hex>", "action", "args", "reason", "timeout", "ts"}`:
 
   | `action` | `args` | The device |
@@ -443,6 +480,8 @@ forwards it to the backend's `GET /app/v1/device/channel` with `X-Aetheris-Devic
   | `screenshot` | `{"target"?: "screen" \| "window" \| "region"}` | asks, captures, uploads it (`POST /api/a/attachments`), returns the attachment id |
   | `clipboard` | `{}` | asks, returns the clipboard text |
   | `notify` | `{"title", "body", "urgency"?: "low" \| "normal" \| "high"}` | shows a notice (no approval needed) |
+  | `phone` | `{"action": "timer" \| "alarm" \| "call" \| "text" \| "open_app" \| "media" \| "navigate" \| "flashlight" \| "volume" \| "dnd" \| "settings_panel" \| "read_notifications" \| "contacts", …its arguments}`, e.g. `{"action": "timer", "seconds": 600, "label": "tea"}`, `{"action": "call", "contact": "Sam"}`, `{"action": "text", "contact": "Sam", "body": "…"}`, `{"action": "media", "do": "pause"}`, `{"action": "navigate", "to": "home"}` | does it under the assistant's confirmation rules (see "Voice assistant"); returns what was done as `output` (`"Timer set for 10 minutes (tea)"`), `denied` when the owner said no or didn't unlock, `error` with why (`"Several contacts match \"Sam\": …. Ask which one."`) |
+  | `voice` | `{"action": "end"}`, `{"action": "open_thread", "thread": "main" \| "project:<name>"}`, `{"action": "ask_unlock"}` | the running voice conversation: end it after this reply, hand off to the app on that thread after this reply (unlocking first), or ask the owner to unlock now |
   | `ui` | `{"command": "<edex-de ipc command>"}`, e.g. `"toggle settings"`, `"show sidebar-left"`, `"preset modern"`, `"state"`, `"screenshot-scene"` | runs the command on its own interface (eDEX-DE's IPC) and returns its JSON reply as `output`; refuses program, power and quit commands with `status: "error"` |
 
   `reason` is Aetheris's one-line why, for the approval card. `timeout` (seconds, 5–1800, default 300) is
