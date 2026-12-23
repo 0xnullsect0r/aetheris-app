@@ -11,3 +11,6 @@ interface WakeEngine {
     /** Extra benchmark detail. */
     fun detail(): String = ""
 }
+
+/** An engine that reports its last score (for the detection log). */
+interface Scored { val score: Float }

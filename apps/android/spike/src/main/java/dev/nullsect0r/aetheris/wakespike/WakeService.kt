@@ -57,25 +57,45 @@ class WakeService : Service() {
         var hits = 0
         var lastStat = SystemClock.elapsedRealtime()
         var lastHit = 0L
+        var sumDb = 0.0
+        var maxDb = -120.0
+        var frames = 0
+        var silencedNoted = false
+        var maxScore = 0f
+        var lastNear = 0L
         rec.startRecording()
         try {
             while (running) {
                 val n = rec.read(buf, 0, buf.size)
                 if (n <= 0) { Thread.sleep(20); continue }
                 for (i in 0 until n) f[i] = buf[i] / 32768f
+                val db = dev.nullsect0r.aetheris.core.assistant.Endpointer.levelDb(buf, n)
+                sumDb += db; frames++; if (db > maxDb) maxDb = db
                 val k = engine.accept(if (n == f.size) f else f.copyOf(n))
                 audioMs += n / 16
                 val t = SystemClock.elapsedRealtime()
+                val sc = (engine as? Scored)?.score ?: 0f
+                if (sc > maxScore) maxScore = sc
+                // A near miss (the model half-heard it): logged, so a missed "Aetheris" shows how close it came.
+                if (k == null && sc >= 0.05f && t - lastNear > 1500) { lastNear = t; log(det, "${now()},near miss,score ${"%.2f".format(sc)},level ${"%.0f".format(db)} dB") }
                 if (k != null && t - lastHit > 1500) {
                     lastHit = t; hits++
-                    log(det, "${now()},$k")
+                    log(det, "${now()},$k,score ${(engine as? Scored)?.score ?: -1f},level ${"%.0f".format(db)} dB")
                     buzz()
                     getSystemService(NotificationManager::class.java).notify(1, note("Heard it $hits times"))
                 }
                 if (t - lastStat >= 60_000) {
                     lastStat = t
                     val level = battery()
-                    log(stats, "${now()},$level,${cpuMs()},${audioMs / 1000},$hits")
+                    // Android hands a background-started microphone service silence: say so, don't pretend to listen.
+                    val silenced = runCatching { rec.activeRecordingConfiguration?.isClientSilenced }.getOrNull() == true
+                    log(stats, "${now()},$level,${cpuMs()},${audioMs / 1000},$hits,mean ${"%.0f".format(sumDb / frames.coerceAtLeast(1))} dB,max ${"%.0f".format(maxDb)} dB,best score ${"%.2f".format(maxScore)}${if (silenced) ",SILENCED" else ""}")
+                    if (silenced != silencedNoted) {
+                        silencedNoted = silenced
+                        getSystemService(NotificationManager::class.java).notify(1, note(
+                            if (silenced) "Mic blocked by Android: open Wake spike and tap Start listening" else "Listening (heard it $hits times)"))
+                    }
+                    sumDb = 0.0; maxDb = -120.0; frames = 0; maxScore = 0f
                     // Never run the owner's phone flat: below 20% and not charging, the spike stops itself.
                     if (level in 0..19 && !getSystemService(BatteryManager::class.java).isCharging) {
                         log(stats, "${now()},stopped: battery $level%")

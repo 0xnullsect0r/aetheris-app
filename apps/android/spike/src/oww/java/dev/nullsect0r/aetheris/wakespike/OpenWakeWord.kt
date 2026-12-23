@@ -26,7 +26,7 @@ object EngineFactory {
  * openwakeword/utils.py AudioFeatures (int16-scaled input, mel/10 + 2, buffers pre-filled with ones).
  */
 class OpenWakeWord(melModel: ByteArray, embModel: ByteArray, wakeModel: ByteArray, modelName: String, private val threshold: Float,
-                   xnnpack: Boolean = false) : WakeEngine {
+                   xnnpack: Boolean = false) : WakeEngine, Scored {
     constructor(ctx: Context, modelAsset: String, threshold: Float) : this(
         ctx.assets.open("oww/melspectrogram.onnx").readBytes(), ctx.assets.open("oww/embedding_model.onnx").readBytes(),
         ctx.assets.open(modelAsset).readBytes(), modelAsset.substringAfterLast('/'), threshold,
@@ -51,7 +51,7 @@ class OpenWakeWord(melModel: ByteArray, embModel: ByteArray, wakeModel: ByteArra
     private var warmup = 5                                   // openWakeWord ignores its first predictions
 
     /** The last score (for the log). */
-    var score = 0f
+    override var score = 0f
         private set
 
     override fun accept(samples: FloatArray): String? {
