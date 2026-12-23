@@ -24,6 +24,10 @@ const SENSITIVE: { scope: string; label: string; hint: string }[] = [
   { scope: "context", label: "Screenshot and clipboard", hint: "Aetheris may ask for a screenshot or the clipboard; each request is approved on the desktop." },
   { scope: "ui", label: "Drive the interface", hint: "Aetheris may operate eDEX-DE itself (open panels and settings, switch presets, read its state). Programs, power and quit are refused by the desktop. The desktop must allow it too (\u201cAetheris may drive the eDEX interface\u201d)." },
 ];
+/** A phone's grant: the voice assistant acting on it (docs/protocol.md, "Voice assistant"). */
+const PHONE_GRANTS: { scope: string; label: string; hint: string }[] = [
+  { scope: "phone", label: "Phone actions for the voice assistant", hint: "Aetheris may set timers and alarms, open apps, control media and navigation on this phone; calls and texts are read back and need your spoken yes and an unlocked phone." },
+];
 const date = (ts: number | null) => (ts ? new Date(ts * 1000).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" }) : "never");
 
 /**
@@ -60,7 +64,7 @@ export function Devices({ initial, url, auth, say }: { initial: DeviceRow[]; url
     setBusy(null);
     if ("error" in r) say(false, r.error);
     else {
-      say(true, on ? `${d.name} may now be asked to ${scope === "exec" ? "run commands" : scope === "ui" ? "drive its interface" : "share its screen or clipboard"}.` : "Removed.");
+      say(true, on ? `${d.name} may now be asked to ${scope === "exec" ? "run commands" : scope === "ui" ? "drive its interface" : scope === "phone" ? "act on the phone" : "share its screen or clipboard"}.` : "Removed.");
       void refresh();
     }
   }
@@ -116,9 +120,9 @@ export function Devices({ initial, url, auth, say }: { initial: DeviceRow[]; url
               if (r.ok) void refresh();
             }}>Unpair</button>
           </div>
-          {d.kind === "desktop" ? (
+          {d.kind === "desktop" || d.kind === "android" ? (
             <div className="device__grants">
-              {SENSITIVE.map((s) => {
+              {(d.kind === "desktop" ? SENSITIVE : PHONE_GRANTS).map((s) => {
                 const on = d.scopes.includes(s.scope);
                 const id = `grant-${d.id}-${s.scope}`;
                 return (

@@ -355,9 +355,10 @@ http
       const t = threads[seg[1]];
       if (!t) return json(res, 404, { error: "unknown thread" });
       // surface (docs/protocol.md, "Surfaces"): optional; one of the known values, kept with the message.
-      const SURFACES = ["desktop-web", "mobile-web", "mobile-app", "desktop-sidebar", "desktop-app", "launcher-search", "launcher-chat"];
+      const SURFACES = ["desktop-web", "mobile-web", "mobile-app", "desktop-sidebar", "desktop-app", "launcher-search", "launcher-chat", "voice-assistant"];
+      if (b.locked != null && typeof b.locked !== "boolean") return json(res, 422, { error: "locked must be true or false" });
       if (b.surface != null && !SURFACES.includes(b.surface)) return json(res, 422, { error: `surface must be one of ${SURFACES.join(", ")}` });
-      const e = emit(seg[1], "message", { role: "user", text: b.text || "", source: "app", client_id: b.client_id, ...(b.surface ? { surface: b.surface } : {}), ...(atts.length ? { attachments: atts } : {}) });
+      const e = emit(seg[1], "message", { role: "user", text: b.text || "", source: "app", client_id: b.client_id, ...(b.surface ? { surface: b.surface } : {}), ...(typeof b.locked === "boolean" ? { locked: b.locked } : {}), ...(atts.length ? { attachments: atts } : {}) });
       json(res, 202, { ok: true, event_id: e.id });
       const actor = t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris";
       if (/#silent/.test(b.text || "")) return;
@@ -426,8 +427,8 @@ http
       if (!id) return json(res, 400, { error: "no device" });
       const caps = String(req.headers["x-aetheris-device-caps"] || "").split(" ").filter(Boolean);
       const scopes = String(req.headers["x-aetheris-device-scopes"] || "").split(" ").filter(Boolean);
-      const scopeOf = { exec: "exec", open_url: "exec", screenshot: "context", clipboard: "context", notify: "notify", ui: "ui" };
-      const actions = ["exec", "open_url", "screenshot", "clipboard", "notify", "ui"].filter((a) => caps.includes(a) && scopes.includes(scopeOf[a]));
+      const scopeOf = { exec: "exec", open_url: "exec", screenshot: "context", clipboard: "context", notify: "notify", ui: "ui", phone: "phone", voice: "chat" };
+      const actions = ["exec", "open_url", "screenshot", "clipboard", "notify", "ui", "phone", "voice"].filter((a) => caps.includes(a) && scopes.includes(scopeOf[a]));
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       const send = (kind, data) => res.write(`event: ${kind}\ndata: ${JSON.stringify({ ts: now(), thread: "device", kind, data })}\n\n`);
       send("hello", { device: { id, name: decodeURIComponent(String(req.headers["x-aetheris-device-name"] || "")), kind: req.headers["x-aetheris-device-kind"], caps, scopes, actions, since: now() }, ping_s: 15 });

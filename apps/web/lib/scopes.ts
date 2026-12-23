@@ -3,13 +3,13 @@
 
 /**
  * Device kinds and scopes (docs/protocol.md, "Devices"). A device token carries scopes; the owner in a
- * browser has all of them. `exec`, `context` and `ui` are never defaults: the owner grants them per device in
+ * browser has all of them. `exec`, `context`, `ui` and `phone` are never defaults: the owner grants them per device in
  * Settings → Devices, after a passkey.
  */
 export const KINDS = ["android", "wear", "desktop"] as const;
 export type DeviceKind = (typeof KINDS)[number];
 
-export const SCOPES = ["chat", "status", "notify", "exec", "context", "ui"] as const;
+export const SCOPES = ["chat", "status", "notify", "exec", "context", "ui", "phone"] as const;
 export type Scope = (typeof SCOPES)[number];
 
 /** What each scope allows. */
@@ -20,18 +20,19 @@ export const SCOPE_TEXT: Record<Scope, string> = {
   exec: "Aetheris may ask this device to run commands and open apps or links (each one approved on the device)",
   context: "Aetheris may ask this device for a screenshot or the clipboard (each one approved on the device)",
   ui: "Aetheris may drive the desktop's interface (eDEX-DE: panels, presets, its state); no programs, power or quit",
+  phone: "The voice assistant may act on this phone: timers, alarms, apps, media, navigation, and calls and texts after a spoken yes",
 };
 
 export const DEFAULT_SCOPES: readonly Scope[] = ["chat", "status", "notify"];
 /** Scopes that need a passkey (or the password, without one) to grant. */
-export const SENSITIVE: readonly Scope[] = ["exec", "context", "ui"];
+export const SENSITIVE: readonly Scope[] = ["exec", "context", "ui", "phone"];
 
 /** What a device reports it can do on its channel (docs/protocol.md, "Device channel"). */
-export const CAPS = ["exec", "screenshot", "clipboard", "notify", "open_url", "ui"] as const;
+export const CAPS = ["exec", "screenshot", "clipboard", "notify", "open_url", "ui", "phone", "voice"] as const;
 export type Cap = (typeof CAPS)[number];
 
 /** The scope a channel action needs on top of the device reporting the cap. */
-export const ACTION_SCOPE: Record<Cap, Scope> = { exec: "exec", open_url: "exec", screenshot: "context", clipboard: "context", notify: "notify", ui: "ui" };
+export const ACTION_SCOPE: Record<Cap, Scope> = { exec: "exec", open_url: "exec", screenshot: "context", clipboard: "context", notify: "notify", ui: "ui", phone: "phone", voice: "chat" };
 
 export const isKind = (k: unknown): k is DeviceKind => typeof k === "string" && (KINDS as readonly string[]).includes(k);
 

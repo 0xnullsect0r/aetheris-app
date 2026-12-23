@@ -5,7 +5,7 @@
  * Where the owner is writing from, sent with every message (docs/protocol.md, "Surfaces"). The orchestrator shows
  * it in its "where:" line and stores it with the message.
  */
-export const SURFACES = ["desktop-web", "mobile-web", "mobile-app", "desktop-sidebar", "desktop-app", "launcher-search", "launcher-chat"] as const;
+export const SURFACES = ["desktop-web", "mobile-web", "mobile-app", "desktop-sidebar", "desktop-app", "launcher-search", "launcher-chat", "voice-assistant"] as const;
 export type Surface = (typeof SURFACES)[number];
 
 /** Narrower than this is a phone-sized window, whatever the device says. */

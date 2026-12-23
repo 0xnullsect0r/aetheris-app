@@ -19,7 +19,7 @@ describe("the web app's surface", () => {
     expect(surfaceFor({ userAgent: DESKTOP_UA, width: 390 })).toBe("mobile-web");
   });
   it("every value is one the orchestrator accepts", () => {
-    expect(SURFACES).toEqual(["desktop-web", "mobile-web", "mobile-app", "desktop-sidebar", "desktop-app", "launcher-search", "launcher-chat"]);
+    expect(SURFACES).toEqual(["desktop-web", "mobile-web", "mobile-app", "desktop-sidebar", "desktop-app", "launcher-search", "launcher-chat", "voice-assistant"]);
   });
 });
 
