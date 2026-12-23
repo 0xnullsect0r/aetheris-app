@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 class AetherisApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        CrashGuard.install(this)   // first: records any crash, and recovers from stored state that crashes the start
         Notifier.createChannels(this)
         val repo = Repo.init(this)
         // The live stream runs while the app is in front; in the background the periodic check
