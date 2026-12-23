@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aetheris — Copyright (C) 2026 Ari Cummings
+     SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
+     GitHub build only: the voice assistant may send a text the owner confirmed by voice directly (Google Play
+     limits SMS to default SMS apps, so the Play build opens Messages pre-filled instead). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.SEND_SMS" />
+</manifest>

@@ -3,14 +3,23 @@
 
 package dev.nullsect0r.aetheris.ui.settings
 
+import android.Manifest
+import android.app.NotificationManager
 import android.app.role.RoleManager
+import android.content.pm.PackageManager
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import dev.nullsect0r.aetheris.BuildConfig
+import dev.nullsect0r.aetheris.ui.theme.TextAction
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
@@ -62,6 +71,43 @@ fun AssistantSettings(demo: Boolean) {
         }, Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
         SecondaryButton("Talk to Aetheris", { ctx.startActivity(Intent(ctx, AssistActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }, Modifier.fillMaxWidth())
+        PhonePermissions()
+    }
+}
+
+/**
+ * What the assistant may do on the phone (docs/PLAN-ASSISTANT.md, "Phone actions"): each permission is asked
+ * only from here. Timers, alarms, media, apps and navigation need none.
+ */
+@Composable
+private fun PhonePermissions() {
+    val ctx = LocalContext.current
+    var tick by remember { mutableStateOf(0) }
+    LifecycleResumeEffect(Unit) { tick++; onPauseOrDispose {} }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
+    fun has(p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+    @Suppress("UNUSED_EXPRESSION") tick
+    Spacer(Modifier.height(16.dp))
+    Text("Phone permissions", style = AeType.bodyStrong, color = Ae.c.bone)
+    Text("Aetheris also needs the \"Phone actions\" switch for this phone on the website, under Settings → Devices.", style = AeType.small, color = Ae.c.paper)
+    PermissionRow("Contacts", "Call and text people by name.", has(Manifest.permission.READ_CONTACTS)) { ask.launch(Manifest.permission.READ_CONTACTS) }
+    PermissionRow("Calls", "Place a call you confirmed, instead of opening the dialer.", has(Manifest.permission.CALL_PHONE)) { ask.launch(Manifest.permission.CALL_PHONE) }
+    if (BuildConfig.STORE == "github") PermissionRow("Texts", "Send a text you confirmed, instead of opening Messages.", has(Manifest.permission.SEND_SMS)) { ask.launch(Manifest.permission.SEND_SMS) }
+    val nm = ctx.getSystemService(NotificationManager::class.java)
+    PermissionRow("Do Not Disturb", "Turn Do Not Disturb on and off.", nm.isNotificationPolicyAccessGranted) {
+        runCatching { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+}
+
+@Composable
+private fun PermissionRow(title: String, detail: String, granted: Boolean, onAllow: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = AeType.body, color = Ae.c.bone)
+            Text(detail, style = AeType.small, color = Ae.c.label)
+        }
+        if (granted) Text("Allowed", style = AeType.monoSmall, color = Ae.c.ok)
+        else TextAction("Allow", onAllow)
     }
 }
 
