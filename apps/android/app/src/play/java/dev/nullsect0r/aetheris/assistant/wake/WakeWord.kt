@@ -12,4 +12,6 @@ object WakeWord {
     @Suppress("UNUSED_PARAMETER") fun stop(ctx: Context) {}
     @Suppress("UNUSED_PARAMETER") fun sessionStarted(ctx: Context) {}
     @Suppress("UNUSED_PARAMETER") fun sessionEnded(ctx: Context) {}
+    @Suppress("UNUSED_PARAMETER") fun askForTap(ctx: Context) {}
+    @Suppress("UNUSED_PARAMETER") fun clearTap(ctx: Context) {}
 }

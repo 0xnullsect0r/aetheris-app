@@ -12,5 +12,12 @@
             android:name=".assistant.wake.WakeService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+        <activity
+            android:name=".assistant.wake.WakeStartActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=".wakestart"
+            android:theme="@style/Theme.Aetheris.Assist" />
     </application>
 </manifest>

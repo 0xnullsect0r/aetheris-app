@@ -37,7 +37,7 @@ import kotlin.concurrent.thread
  */
 class WakeService : Service() {
     @Volatile private var running = false
-    @Volatile private var paused = false        // during a voice session, a call, or "Pause 1 h"
+    @Volatile private var paused = sessionOpen  // during a voice session, a call, or "Pause 1 h"
     private var worker: Thread? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -51,8 +51,14 @@ class WakeService : Service() {
             SESSION_START -> paused = true
             SESSION_END -> main.postDelayed({ paused = false }, 600)
         }
-        runCatching { startForeground(NOTE_ID, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) }
-            .onFailure { AssistLog.w("wake word: can't start the microphone service now", it); stopSelf(); return START_NOT_STICKY }
+        runCatching { startForeground(NOTE_ID, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) }.onFailure {
+            // Android only lets a microphone service start while the app is visible (not at boot, after an update,
+            // or from the assistant binding): ask for a tap, which starts it from the foreground.
+            AssistLog.w("wake word: Android won't start the microphone service from the background; asking for a tap", it)
+            WakeWord.askForTap(this)
+            stopSelf(); return START_NOT_STICKY
+        }
+        WakeWord.clearTap(this)
         if (!running) { running = true; worker = thread(name = "wake") { loop() } }
         return START_STICKY
     }
@@ -162,10 +168,28 @@ object WakeWord {
         if (!Repo.prefs.wakeWord || !Repo.prefs.paired) return
         AssistLog.init(ctx); AssistLog.i("wake word start ($why)")
         runCatching { ctx.startForegroundService(Intent(ctx, WakeService::class.java)) }
-            .onFailure { AssistLog.w("wake word: Android refused to start it ($why)", it) }
+            .onFailure { AssistLog.w("wake word: Android refused to start it ($why)", it); askForTap(ctx) }
     }
 
-    fun stop(ctx: Context) { runCatching { ctx.stopService(Intent(ctx, WakeService::class.java)) } }
+    fun stop(ctx: Context) { runCatching { ctx.stopService(Intent(ctx, WakeService::class.java)) }; clearTap(ctx) }
+
+    private const val TAP_ID = 7303
+
+    /** "Hands-free is off until you tap here": the tap starts it from the foreground (WakeStartActivity). */
+    fun askForTap(ctx: Context) {
+        if (!dev.nullsect0r.aetheris.notify.Notifier.canPost(ctx)) return
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("wake_tap", "Hands-free “Aetheris” off", NotificationManager.IMPORTANCE_DEFAULT))
+        val pi = PendingIntent.getActivity(ctx, TAP_ID, Intent(ctx, WakeStartActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(ctx, "wake_tap").setSmallIcon(R.drawable.ic_stat_aetheris)
+            .setContentTitle("Tap to turn hands-free back on")
+            .setContentText("After a restart or an update Android lets Aetheris listen for its name only once you tap here.")
+            .setStyle(Notification.BigTextStyle().bigText("After a restart or an update Android lets Aetheris listen for its name only once you tap here (or open the app, or hold power to talk)."))
+            .setContentIntent(pi).setAutoCancel(true).build()
+        runCatching { nm.notify(TAP_ID, n) }
+    }
+
+    fun clearTap(ctx: Context) { runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(TAP_ID) } }
 
     fun sessionStarted(ctx: Context) { WakeService.sessionOpen = true; send(ctx, WakeService.SESSION_START) }
     fun sessionEnded(ctx: Context) { WakeService.sessionOpen = false; send(ctx, WakeService.SESSION_END) }
@@ -174,5 +198,14 @@ object WakeWord {
         Repo.init(ctx.applicationContext)
         if (!Repo.prefs.wakeWord) return
         runCatching { ctx.startService(Intent(ctx, WakeService::class.java).setAction(action)) }
+    }
+}
+
+/** The tap target of "Tap to turn hands-free back on": starts the wake word from the foreground, shows nothing. */
+class WakeStartActivity : android.app.Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WakeWord.start(this, "tapped the notification")
+        finish()
     }
 }

@@ -69,6 +69,8 @@ class AssistSession(ctx: Context) : VoiceInteractionSession(ctx), LifecycleOwner
         AssistLog.init(context)
         AssistLog.i("overlay shown${if (args?.getBoolean("wake") == true) " (wake word)" else ""}")
         dev.nullsect0r.aetheris.assistant.wake.WakeWord.sessionStarted(context)
+        // The overlay is a visible window: Android allows starting the microphone service now (it starts paused).
+        dev.nullsect0r.aetheris.assistant.wake.WakeWord.start(context, "overlay shown")
         registry.currentState = Lifecycle.State.RESUMED
         conversation?.stop()
         val c = Conversation(context, Repo.scope, host)
