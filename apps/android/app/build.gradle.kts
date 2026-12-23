@@ -38,6 +38,9 @@ android {
         create("github") {
             dimension = "store"
             buildConfigField("String", "STORE", "\"github\"")
+            // The APK carries native code only for phones (arm64) and emulators (x86_64): the wake word's onnxruntime
+            // made it 84 MB with every ABI. (The Play bundle is split per device anyway.)
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         }
         create("play") {
             dimension = "store"

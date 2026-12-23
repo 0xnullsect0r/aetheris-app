@@ -14,4 +14,5 @@ object WakeWord {
     @Suppress("UNUSED_PARAMETER") fun sessionEnded(ctx: Context) {}
     @Suppress("UNUSED_PARAMETER") fun askForTap(ctx: Context) {}
     @Suppress("UNUSED_PARAMETER") fun clearTap(ctx: Context) {}
+    @Suppress("UNUSED_PARAMETER") fun zipClips(ctx: Context): java.io.File? = null
 }

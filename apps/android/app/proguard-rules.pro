@@ -28,3 +28,10 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# ONNX Runtime (the hands-free wake word): its native code looks up these Java classes, fields and methods by name
+# through JNI. R8 renamed or removed them, and every inference aborted the process ("JNI DETECTED ERROR ...
+# java_class == null in call to GetMethodID", v0.5.12-v0.5.14 release builds, 2026-12-23).
+-keep class ai.onnxruntime.** { *; }
+-keepclassmembers class ai.onnxruntime.** { *; }
+-keepnames class ai.onnxruntime.** { *; }

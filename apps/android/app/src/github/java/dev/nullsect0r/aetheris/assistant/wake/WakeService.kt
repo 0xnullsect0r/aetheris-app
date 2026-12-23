@@ -27,6 +27,7 @@ import dev.nullsect0r.aetheris.assistant.AetherisVoiceService
 import dev.nullsect0r.aetheris.assistant.AssistLog
 import dev.nullsect0r.aetheris.assistant.AssistantHealth
 import dev.nullsect0r.aetheris.data.Repo
+import java.io.File
 import kotlin.concurrent.thread
 
 /**
@@ -75,15 +76,35 @@ class WakeService : Service() {
     @SuppressLint("MissingPermission")
     private fun loop() {
         Repo.init(this)
-        val engine = runCatching { OpenWakeWord(this, Repo.prefs.wakeThreshold) }.getOrElse {
-            AssistLog.w("wake word: the model didn't load", it); stopSelf(); return
+        // A failure in the native inference can kill the whole process, where no catch can reach it (it did, in the
+        // v0.5.12-v0.5.14 release builds). A marker is set until the model has run once: found at the next start, the
+        // last attempt killed the app, so hands-free turns itself off instead of crash-looping.
+        val marker = File(filesDir, "wake-starting")
+        if (marker.exists()) {
+            marker.delete()
+            AssistLog.w("wake word: the last start crashed the app; hands-free is off until it's turned on again")
+            WakeWord.disabledAfterCrash(this)
+            stopSelf(); return
         }
+        marker.writeText(System.currentTimeMillis().toString())
+        val engine = try {
+            OpenWakeWord(this, Repo.prefs.wakeThreshold).also { it.accept(FloatArray(1280 * 3)) }   // one real run
+        } catch (e: Throwable) {
+            marker.delete()
+            AssistLog.w("wake word: the model didn't load or run; hands-free is off", e)
+            WakeWord.disabledAfterCrash(this)
+            stopSelf(); return
+        }
+        marker.delete()
         AssistLog.i("wake word listening (${engine.name})")
         val am = getSystemService(AudioManager::class.java)
         var rec: AudioRecord? = null
         val buf = ShortArray(1280)
         val f = FloatArray(1280)
         var lastHit = 0L
+        var lastNear = 0L
+        var clipAt = 0L
+        var clipTag = ""
         try {
             while (running) {
                 val inCall = am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION
@@ -99,11 +120,21 @@ class WakeService : Service() {
                 val n = rec.read(buf, 0, buf.size)
                 if (n <= 0) { Thread.sleep(20); continue }
                 for (i in 0 until n) f[i] = buf[i] / 32768f
+                keep(buf, n)
                 val hit = engine.accept(if (n == f.size) f else f.copyOf(n))
                 val t = SystemClock.elapsedRealtime()
+                // A near miss (the model half-heard its name): logged with its score and kept as a clip, so missed
+                // attempts become training data (Settings → Voice → Share wake-word clips).
+                if (hit == null && engine.score >= NEAR && t - lastNear > 2000 && t - lastHit > 2500) {
+                    lastNear = t
+                    AssistLog.i("wake word near miss (score ${"%.2f".format(engine.score)})")
+                    if (clipAt == 0L) { clipAt = t + 1000; clipTag = "near-${"%.2f".format(engine.score)}" }
+                }
+                if (clipAt != 0L && t >= clipAt) { saveClip(clipTag); clipAt = 0L }
                 if (hit != null && t - lastHit > 2500) {
                     lastHit = t
                     AssistLog.i("wake word heard (score ${"%.2f".format(engine.score)})")
+                    saveClip("hit-${"%.2f".format(engine.score)}")       // the word just ended: the last 3 s hold it
                     // Let go of the microphone first: the voice session needs it.
                     runCatching { rec.stop() }; rec.release(); rec = null
                     paused = true
@@ -113,6 +144,20 @@ class WakeService : Service() {
         } finally {
             rec?.let { runCatching { it.stop() }; it.release() }
             engine.release()
+        }
+    }
+
+    // The last 3 s of audio, kept for clips of hits and near misses (on the phone only; shared only by the owner).
+    private val ring = ShortArray(16000 * 3)
+    private var ringAt = 0
+    private fun keep(src: ShortArray, n: Int) { for (i in 0 until n) { ring[ringAt] = src[i]; ringAt = (ringAt + 1) % ring.size } }
+    private fun saveClip(tag: String) {
+        runCatching {
+            val dir = WakeWord.clipDir(this)
+            val files = dir.listFiles().orEmpty().sortedBy { it.name }
+            if (files.size >= MAX_CLIPS) files.take(files.size - MAX_CLIPS + 1).forEach { it.delete() }
+            val pcm = ShortArray(ring.size) { ring[(ringAt + it) % ring.size] }
+            File(dir, "${System.currentTimeMillis() / 1000}-$tag.wav").writeBytes(dev.nullsect0r.aetheris.core.assistant.Wav.encode(pcm))
         }
     }
 
@@ -155,6 +200,8 @@ class WakeService : Service() {
         const val SESSION_END = "session_end"
         private const val CHANNEL = "wake"
         private const val NOTE_ID = 7302
+        private const val NEAR = 0.15f
+        private const val MAX_CLIPS = 200
         @Volatile var sessionOpen = false
     }
 }
@@ -169,6 +216,35 @@ object WakeWord {
         AssistLog.init(ctx); AssistLog.i("wake word start ($why)")
         runCatching { ctx.startForegroundService(Intent(ctx, WakeService::class.java)) }
             .onFailure { AssistLog.w("wake word: Android refused to start it ($why)", it); askForTap(ctx) }
+    }
+
+    /** Hands-free failed (or crashed the app): switch it off and say so, with a way back in Settings. */
+    fun disabledAfterCrash(ctx: Context) {
+        Repo.init(ctx.applicationContext)
+        Repo.prefs.wakeWord = false
+        if (!dev.nullsect0r.aetheris.notify.Notifier.canPost(ctx)) return
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("wake_tap", "Hands-free “Aetheris” off", NotificationManager.IMPORTANCE_DEFAULT))
+        val pi = PendingIntent.getActivity(ctx, TAP_ID + 1, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        runCatching {
+            nm.notify(TAP_ID + 1, Notification.Builder(ctx, "wake_tap").setSmallIcon(R.drawable.ic_stat_aetheris)
+                .setContentTitle("Hands-free turned itself off")
+                .setContentText("Listening for “Aetheris” failed on this phone. Settings → Voice → Hands-free turns it back on.")
+                .setContentIntent(pi).setAutoCancel(true).build())
+        }
+    }
+
+    fun clipDir(ctx: Context): File = File(ctx.filesDir, "wake-clips").apply { mkdirs() }
+
+    /** The kept clips as one zip in the cache, for the share sheet (null: none). */
+    fun zipClips(ctx: Context): File? {
+        val clips = clipDir(ctx).listFiles().orEmpty().filter { it.name.endsWith(".wav") }
+        if (clips.isEmpty()) return null
+        val out = File(File(ctx.cacheDir, "share").apply { mkdirs() }, "aetheris-wake-clips.zip")   // file_paths: cache/share
+        java.util.zip.ZipOutputStream(out.outputStream()).use { z ->
+            clips.forEach { f -> z.putNextEntry(java.util.zip.ZipEntry(f.name)); f.inputStream().use { it.copyTo(z) }; z.closeEntry() }
+        }
+        return out
     }
 
     fun stop(ctx: Context) { runCatching { ctx.stopService(Intent(ctx, WakeService::class.java)) }; clearTap(ctx) }

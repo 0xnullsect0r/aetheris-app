@@ -93,6 +93,20 @@ fun AssistantSettings(demo: Boolean) {
                 },
             )
         }
+        if (dev.nullsect0r.aetheris.assistant.wake.WakeWord.available) {
+            Spacer(Modifier.height(8.dp))
+            // The near misses and hits it kept (3 s each, on the phone only), for training the next model on this voice.
+            SecondaryButton("Share wake-word clips", {
+                val zip = dev.nullsect0r.aetheris.assistant.wake.WakeWord.zipClips(ctx)
+                if (zip == null) Toast.makeText(ctx, "No clips yet: they're kept when it hears, or nearly hears, “Aetheris”.", Toast.LENGTH_LONG).show()
+                else {
+                    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", zip)
+                    val send = Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    ctx.startActivity(Intent.createChooser(send, "Share wake-word clips").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }, Modifier.fillMaxWidth())
+        }
         PauseChoice()
         PhonePermissions()
         Spacer(Modifier.height(12.dp))
