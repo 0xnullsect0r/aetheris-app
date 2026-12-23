@@ -4,7 +4,6 @@
 package dev.nullsect0r.aetheris.assistant
 
 import android.content.Context
-import android.util.Log
 import android.content.Intent
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -50,7 +49,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 /** What the sheet shows. */
-enum class Phase { LISTENING, HEARING, TRANSCRIBING, THINKING, SPEAKING, CONFIRMING, UNLOCKING, CLOSED }
+enum class Phase { LISTENING, HEARING, TRANSCRIBING, THINKING, SPEAKING, CONFIRMING, UNLOCKING, FAILED, CLOSED }
 
 data class AssistState(
     val phase: Phase = Phase.LISTENING,
@@ -89,6 +88,8 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
     }
 
     val state = MutableStateFlow(AssistState())
+    init { AssistLog.init(ctx) }
+    @Volatile private var retryTap: CompletableDeferred<Boolean>? = null
     private val mic = Mic(ctx)
     private val out = SpeechOut(ctx, scope) { api() }
     private val earcons = Earcons()
@@ -134,6 +135,9 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
     /** The mic button: stop talking and listen (manual barge-in). */
     fun interrupt() { out.stop() }
 
+    /** "Try again" after a failure: listen again instead of closing. */
+    fun retry() { retryTap?.complete(true) }
+
     /** The Yes / No buttons on a confirmation. */
     fun answer(yes: Boolean) { tap?.complete(if (yes) Confirm.Answer.YES else Confirm.Answer.NO) }
 
@@ -141,6 +145,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
     fun openInApp() { handoffTo = "main"; out.stop(); scope.launch(Dispatchers.Main) { handoff("main") } }
 
     private suspend fun run() {
+        AssistLog.i("session start (locked=${host.locked}, pause ${Repo.prefs.assistantPauseMs} ms)")
         Repo.presenceInFront(true)
         takeFocus()
         try {
@@ -157,9 +162,11 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
             state.update { it.copy(note = "Aetheris needs the microphone: allow it in the app") }
             say("I need the microphone. Allow it in the Aetheris app."); out.drain()
         } catch (e: Exception) {
-            Log.w(TAG, "conversation failed", e)
-            state.update { it.copy(note = e.message) }
+            AssistLog.w("conversation failed", e)
+            state.update { it.copy(phase = Phase.FAILED, note = "Something went wrong: ${e.javaClass.simpleName} ${e.message.orEmpty()}".trim(), doing = null) }
+            kotlinx.coroutines.delay(6_000)   // long enough to read it
         } finally {
+            AssistLog.i("session end (${state.value.phase}${state.value.note?.let { ", $it" } ?: ""})")
             if (job != null) { earcons.closed(); if (detached) stop() else host.close() }
         }
     }
@@ -169,18 +176,18 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
         var first = true
         earcons.listening()
         while (true) {
-            val clip = listen(followUp = !first) ?: return     // nobody spoke: done
+            val clip = listen(followUp = !first) ?: run { AssistLog.i("nobody spoke: closing"); return }
             first = false
             state.update { it.copy(phase = Phase.TRANSCRIBING, doing = "Turning your words into text") }
             val t0 = System.currentTimeMillis()
             val text = try {
                 transcribe(clip)
             } catch (e: IOException) {
-                Log.w(TAG, "stt failed after ${System.currentTimeMillis() - t0} ms", e)
-                state.update { it.copy(note = "Speech recognition failed: ${why(e)}", doing = null) }
-                say("I couldn't turn that into text: ${why(e)}."); out.drain(); return
+                AssistLog.w("stt failed after ${System.currentTimeMillis() - t0} ms", e)
+                say("I couldn't turn that into text: ${why(e)}."); out.drain()
+                if (failed("Speech recognition failed: ${why(e)}")) continue else return
             }
-            Log.i(TAG, "stt ${clip.size / 16} ms of audio -> ${System.currentTimeMillis() - t0} ms")
+            AssistLog.i("stt ${clip.size / 16} ms of audio -> ${System.currentTimeMillis() - t0} ms")
             if (text.isBlank()) {
                 state.update { it.copy(doing = null) }
                 if (++misses >= 2) return
@@ -192,10 +199,10 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
             if (Closing.isClosing(text)) return
             val turn = brainTurn(text)
             state.update { it.copy(doing = null) }
-            Log.i(TAG, "turn $turn handoff=$handoffTo end=$endAfterReply")
+            AssistLog.i("turn $turn handoff=$handoffTo end=$endAfterReply")
             when (turn) {
                 Turn.Done -> {}
-                is Turn.Offline -> { offline(text, turn.why); return }
+                is Turn.Offline -> { offline(text, turn.why); if (failed("Couldn't send it: ${turn.why}")) continue else return }
                 Turn.Slow -> { say("This is taking a while. I'll notify you."); out.drain(); return }
             }
             if (!BARGE_IN) out.drain()
@@ -213,9 +220,14 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
         coroutineScope {
             val rearm = if (playing) launch { out.drain(); ep.rearm(); state.update { it.copy(phase = Phase.LISTENING) } } else null
             try {
+                val t0 = System.currentTimeMillis()
                 mic.record(ep, echoCancel = BARGE_IN,
                     onLevel = { db -> state.update { it.copy(level = ((db + 60) / 50).toFloat().coerceIn(0f, 1f)) } },
                     onSpeechStart = { if (playing) out.stop(); state.update { it.copy(phase = Phase.HEARING) } })
+                    .also { clip ->
+                        AssistLog.i("listened ${System.currentTimeMillis() - t0} ms: ${ep.state}, speech from ${ep.speechStartMs} ms, " +
+                            "clip ${(clip?.size ?: 0) / 16} ms, room ${"%.0f".format(ep.floorDb)} dB, peak ${"%.0f".format(ep.peakDb)} dB")
+                    }
             } finally { rearm?.cancel() }
         }
     }
@@ -250,15 +262,15 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
             val t0 = System.currentTimeMillis()
             val open = withTimeoutOrNull(CONNECT_MS) { connected.await() } != null
             withTimeoutOrNull(1500) { channel.ready.await() }   // let the device channel say hello first (phone actions)
-            Log.i(TAG, "stream ${if (open) "open" else "not confirmed"} after ${System.currentTimeMillis() - t0} ms; device channel ${channel.online.value}")
+            AssistLog.i("stream ${if (open) "open" else "not confirmed"} after ${System.currentTimeMillis() - t0} ms; device channel ${channel.online.value}")
             val cid = "c-voice-" + UUID.randomUUID().toString().take(12)
             try {
                 withContext(Dispatchers.IO) { voice.send("main", text, cid, null, emptyList()) }
             } catch (e: IOException) {
-                Log.w(TAG, "send failed", e)
+                AssistLog.w("send failed", e)
                 return@coroutineScope Turn.Offline(why(e))
             }
-            Log.i(TAG, "sent after ${System.currentTimeMillis() - t0} ms")
+            AssistLog.i("sent after ${System.currentTimeMillis() - t0} ms")
             state.update { it.copy(doing = Doing.THINKING) }
             follow(events, cid)
         } finally {
@@ -299,7 +311,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
             }
             if (e.thread != "main") continue
             if (turn == null || e.turn == turn) lastEvent = System.currentTimeMillis()
-            if (e.kind != "text_delta" && e.kind != "thinking_delta") Log.d(TAG, "event ${e.kind} turn=${e.turn} after ${waited}ms")
+            if (e.kind != "text_delta" && e.kind != "thinking_delta") AssistLog.i("event ${e.kind} turn=${e.turn} after ${waited}ms")
             when (e.kind) {
                 "message" -> when (e.str("role")) {
                     "user" -> if (e.str("client_id") == cid) echoed = true
@@ -309,7 +321,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
                         deltasSinceMessage = false
                     }
                 }
-                "turn_start" -> if (echoed && turn == null && e.str("actor") == "aetheris") { turn = e.turn; doing(Doing.THINKING); Log.i(TAG, "turn started after ${waited} ms") }
+                "turn_start" -> if (echoed && turn == null && e.str("actor") == "aetheris") { turn = e.turn; doing(Doing.THINKING); AssistLog.i("turn started after ${waited} ms") }
                 "thinking_delta", "thinking" -> if (turn != null && e.turn == turn && open.isEmpty()) doing(Doing.THINKING)
                 "tool_call" -> if (turn != null && e.turn == turn) {
                     val input = (e.data["input"] as? JsonObject)?.mapValues { (_, v) -> (v as? JsonPrimitive)?.contentOrNull } ?: emptyMap()
@@ -323,7 +335,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
                     doing(open.values.lastOrNull() ?: Doing.THINKING)
                 }
                 "text_delta" -> if (turn != null && e.turn == turn) {
-                    if (!fed) Log.i(TAG, "first words after ${waited} ms")
+                    if (!fed) AssistLog.i("first words after ${waited} ms")
                     val b = e.str("block")
                     if (block != null && b != block) speak(chunker.feed("\n"))   // a new text block is a new sentence
                     block = b
@@ -353,7 +365,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
     // ---- the device channel
 
     private suspend fun onRequest(req: DeviceRequest): DeviceResult {
-        Log.i(TAG, "request ${req.action} ${req.args}")
+        AssistLog.i("request ${req.action} ${req.args}")
         requestsInFlight.incrementAndGet()
         try {
             val action = req.args.str("action").orEmpty()
@@ -429,9 +441,23 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
     }
 
     private suspend fun handoff(thread: String) {
-        Log.i(TAG, "handoff to $thread locked=${host.locked}")
+        AssistLog.i("handoff to $thread locked=${host.locked}")
         if (host.locked && !unlockSaying(null)) return
         host.launch(Intent(Intent.ACTION_VIEW, Uri.parse("aetheris://thread/" + Uri.encode(thread))).setPackage(ctx.packageName))
+    }
+
+    /**
+     * Something failed: it stays on the sheet with the reason and a "Try again" button (it used to close at once, and
+     * the reason went with it). -> true when the owner tapped Try again within 20 s.
+     */
+    private suspend fun failed(why: String): Boolean {
+        AssistLog.w("failed: $why")
+        state.update { it.copy(phase = Phase.FAILED, note = why, doing = null) }
+        val d = CompletableDeferred<Boolean>().also { retryTap = it }
+        val again = withTimeoutOrNull(20_000) { d.await() } ?: false
+        retryTap = null
+        if (again) state.update { it.copy(note = null, reply = "") }
+        return again
     }
 
     /** What failed, said the way it can be heard ("the server took too long", "no connection to your server"). */

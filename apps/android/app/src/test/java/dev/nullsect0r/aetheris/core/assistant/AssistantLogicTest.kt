@@ -131,6 +131,18 @@ class EndpointerTest {
         assertEquals(Endpointer.State.DONE_SPEECH, feed(e, noise(1500, 0.01, 7)))
     }
 
+    @Test fun aRoomThatWobblesEndsOnTimeAfterSpeech() {
+        // Ordinary room noise varies a few dB; it must not count as still speaking (it held the mic about 5 s more).
+        fun room(ms: Int, seed: Int): ShortArray {
+            val parts = (0 until ms / 100).map { i -> noise(100, if (i % 2 == 0) 0.008 else 0.014, seed + i) }
+            return ShortArray(parts.sumOf { it.size }).also { out -> var o = 0; parts.forEach { p -> p.copyInto(out, o); o += p.size } }
+        }
+        val e = Endpointer()
+        feed(e, room(600, 1))
+        assertEquals(Endpointer.State.SPEAKING, feed(e, tone(1500, 0.3)))
+        assertEquals(Endpointer.State.DONE_SPEECH, feed(e, room(1800, 50)))   // 1.3 s pause + a little, not 5 s
+    }
+
     @Test fun aSteadySoftSoundDoesntHoldTheMicOpenForever() {
         val e = Endpointer()
         feed(e, noise(500, 0.01))

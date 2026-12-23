@@ -22,7 +22,7 @@ class Endpointer(
     private val maxMs: Int = 30_000,
     private val startFrames: Int = 3,
     private val marginDb: Double = 9.0,
-    private val keepMarginDb: Double = 4.0,
+    private val keepMarginDb: Double = 6.0,
 ) {
     enum class State { WAITING, SPEAKING, DONE_SPEECH, DONE_SILENCE, DONE_MAX }
 
@@ -33,6 +33,12 @@ class Endpointer(
     private var quietMs = 0
     private var loudRun = 0
     private var sinceLoudMs = 0
+    private val calib = ArrayList<Double>()
+    /** The loudest frame so far (dBFS), for the log. */
+    var peakDb = -90.0
+        private set
+    /** The room level it settled on (dBFS), for the log. */
+    val floorDb get() = noiseDb
     private var noiseDb = -60.0
     /** Milliseconds of audio before the speech started (to trim the clip). */
     var speechStartMs = -1
@@ -46,13 +52,17 @@ class Endpointer(
         val ms = len * 1000 / 16_000
         elapsedMs += ms
         val db = levelDb(pcm, len)
+        if (db > peakDb) peakDb = db
         val loud = isSpeech(db)
         when (state) {
             State.WAITING -> {
                 // The room level: the first 250 ms only measure it (speech can't start on the room's own noise
                 // before the floor is known); after that it follows the quiet frames slowly, so a word doesn't raise it.
                 if (elapsedMs <= CALIBRATE_MS) {
-                    noiseDb = if (elapsedMs <= ms) db else minOf(noiseDb, db)   // the quietest frame: speech has gaps
+                    // The room's typical level: the lower quarter of these frames (speech has gaps). Not the very
+                    // quietest frame: ordinary noise sits 3-5 dB above that, and then counted as "still speaking".
+                    calib += db
+                    noiseDb = calib.sorted()[calib.size / 4]
                     return state
                 }
                 if (loud) loudRun++ else { loudRun = 0; noiseDb = 0.95 * noiseDb + 0.05 * db }

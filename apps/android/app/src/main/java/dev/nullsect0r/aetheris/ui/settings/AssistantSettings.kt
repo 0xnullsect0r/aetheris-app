@@ -73,6 +73,15 @@ fun AssistantSettings(demo: Boolean) {
         SecondaryButton("Talk to Aetheris", { ctx.startActivity(Intent(ctx, AssistActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }, Modifier.fillMaxWidth())
         PauseChoice()
         PhonePermissions()
+        Spacer(Modifier.height(12.dp))
+        // What the assistant did and why a conversation ended, to send to Aetheris when something goes wrong.
+        SecondaryButton("Share assistant log", {
+            dev.nullsect0r.aetheris.assistant.AssistLog.init(ctx)
+            val log = dev.nullsect0r.aetheris.assistant.AssistLog.text().takeLast(60_000).ifBlank { "(the assistant hasn't run yet)" }
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, "Aetheris assistant log").putExtra(Intent.EXTRA_TEXT, log)
+            ctx.startActivity(Intent.createChooser(send, "Share assistant log").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }, Modifier.fillMaxWidth())
     }
 }
 

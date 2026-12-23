@@ -71,7 +71,7 @@ fun AssistSheet(c: Conversation, onDismiss: () -> Unit) {
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(label(s.phase), style = AeType.label, color = Ae.c.label, modifier = Modifier.weight(1f))
-                s.note?.let { Text(it, style = AeType.monoSmall, color = Ae.c.warn) }
+                if (s.phase != Phase.FAILED) s.note?.let { Text(it, style = AeType.monoSmall, color = Ae.c.warn) }
             }
             Spacer(Modifier.height(16.dp))
             Orb(s.phase, s.level, Modifier.size(88.dp).clickable { c.interrupt() })
@@ -81,6 +81,12 @@ fun AssistSheet(c: Conversation, onDismiss: () -> Unit) {
                 if (s.reply.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
                     Text(s.reply, style = AeType.body, color = Ae.c.bone, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+                if (s.phase == Phase.FAILED) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(s.note ?: "Something went wrong.", style = AeType.bodyStrong, color = Ae.c.danger)
+                    Spacer(Modifier.height(12.dp))
+                    PrimaryButton("Try again", { c.retry() }, Modifier.fillMaxWidth())
                 }
                 s.question?.let {
                     Spacer(Modifier.height(12.dp))
@@ -118,6 +124,7 @@ private fun label(p: Phase) = when (p) {
     Phase.SPEAKING -> "AETHERIS"
     Phase.CONFIRMING -> "CONFIRM"
     Phase.UNLOCKING -> "UNLOCK YOUR PHONE"
+    Phase.FAILED -> "SOMETHING WENT WRONG"
     Phase.CLOSED -> ""
 }
 
@@ -137,7 +144,7 @@ private fun Orb(phase: Phase, level: Float, modifier: Modifier) {
             Phase.LISTENING, Phase.HEARING -> 0.55f + 0.45f * lvl
             Phase.TRANSCRIBING, Phase.THINKING, Phase.UNLOCKING -> if (still) 0.8f else 0.7f * breath
             Phase.SPEAKING, Phase.CONFIRMING -> if (still) 0.85f else 0.8f + 0.05f * breath
-            Phase.CLOSED -> 0.5f
+            Phase.CLOSED, Phase.FAILED -> 0.5f
         }
         drawCircle(line, r, style = Stroke(1.dp.toPx()))
         drawCircle(if (phase == Phase.SPEAKING) bright else accent, r * scale, alpha = 0.25f)
