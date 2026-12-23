@@ -116,6 +116,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Watch setup (Settings → Set up watch): the Wearable Data Layer; Play flavour only.
     "playImplementation"("com.google.android.gms:play-services-wearable:20.0.1")
+    // Hands-free "Aetheris" (openWakeWord models on the phone): GitHub build only
+    "githubImplementation"("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
     "playImplementation"("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
     // Push without Google (docs/push.md): UnifiedPush; the connector does WebPush keys and decryption.
     implementation("org.unifiedpush.android:connector:3.3.6")

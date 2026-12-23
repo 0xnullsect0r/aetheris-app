@@ -86,6 +86,15 @@ class Prefs(context: Context) {
         get() = p.getBoolean("liveConnection", false)
         set(v) = p.edit().putBoolean("liveConnection", v).apply()
 
+    /** Settings → Voice → Hands-free: listen for "Aetheris" (GitHub build; on by default). */
+    var wakeWord: Boolean
+        get() = p.getBoolean("wakeWord", true)
+        set(v) = p.edit().putBoolean("wakeWord", v).apply()
+    /** The wake word's score threshold (openWakeWord, 0..1). */
+    var wakeThreshold: Float
+        get() = p.getFloat("wakeThreshold", 0.3f)
+        set(v) = p.edit().putFloat("wakeThreshold", v).apply()
+
     /** Settings → Voice → Pause before it answers: the trailing silence (ms) that ends a spoken request. */
     var assistantPauseMs: Int
         get() = p.getInt("assistantPauseMs", dev.nullsect0r.aetheris.core.assistant.Endpointer.DEFAULT_PAUSE_MS)

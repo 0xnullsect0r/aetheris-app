@@ -81,6 +81,18 @@ fun AssistantSettings(demo: Boolean) {
         }, Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
         SecondaryButton("Talk to Aetheris", { ctx.startActivity(Intent(ctx, AssistActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }, Modifier.fillMaxWidth())
+        if (dev.nullsect0r.aetheris.assistant.wake.WakeWord.available) {
+            var wake by remember { mutableStateOf(dev.nullsect0r.aetheris.data.Repo.prefs.wakeWord) }
+            dev.nullsect0r.aetheris.ui.theme.SwitchRow(
+                "Hands-free: say “Aetheris”",
+                "Listens on the phone for its name, even when locked, and opens the assistant. Nothing leaves the phone until it hears it. Uses some battery; shows a quiet notification.",
+                wake, { on ->
+                    wake = on; dev.nullsect0r.aetheris.data.Repo.prefs.wakeWord = on
+                    if (on) dev.nullsect0r.aetheris.assistant.wake.WakeWord.start(ctx, "turned on in Settings")
+                    else dev.nullsect0r.aetheris.assistant.wake.WakeWord.stop(ctx)
+                },
+            )
+        }
         PauseChoice()
         PhonePermissions()
         Spacer(Modifier.height(12.dp))

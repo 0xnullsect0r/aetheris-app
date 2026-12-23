@@ -1,0 +1,178 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
+
+package dev.nullsect0r.aetheris.assistant.wake
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
+import dev.nullsect0r.aetheris.MainActivity
+import dev.nullsect0r.aetheris.R
+import dev.nullsect0r.aetheris.assistant.AetherisVoiceService
+import dev.nullsect0r.aetheris.assistant.AssistLog
+import dev.nullsect0r.aetheris.assistant.AssistantHealth
+import dev.nullsect0r.aetheris.data.Repo
+import kotlin.concurrent.thread
+
+/**
+ * Hands-free "Aetheris" (docs/PLAN-ASSISTANT.md, M2): a microphone foreground service running the openWakeWord model on
+ * the phone; nothing leaves the phone before the word is heard. On a hit it lets go of the microphone and asks the
+ * assistant service to open the voice session (over the lock screen too); it listens again when the session closes.
+ * It pauses during calls and for an hour from its notification.
+ */
+class WakeService : Service() {
+    @Volatile private var running = false
+    @Volatile private var paused = false        // during a voice session, a call, or "Pause 1 h"
+    private var worker: Thread? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        AssistLog.init(this)
+        when (intent?.action) {
+            STOP -> { Repo.init(this); Repo.prefs.wakeWord = false; AssistLog.i("wake word turned off from its notification"); stopSelf(); return START_NOT_STICKY }
+            PAUSE_HOUR -> { pauseFor(3_600_000L) }
+            SESSION_START -> paused = true
+            SESSION_END -> main.postDelayed({ paused = false }, 600)
+        }
+        runCatching { startForeground(NOTE_ID, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) }
+            .onFailure { AssistLog.w("wake word: can't start the microphone service now", it); stopSelf(); return START_NOT_STICKY }
+        if (!running) { running = true; worker = thread(name = "wake") { loop() } }
+        return START_STICKY
+    }
+
+    override fun onDestroy() { running = false; AssistLog.i("wake word service stopped"); super.onDestroy() }
+
+    private fun pauseFor(ms: Long) {
+        paused = true
+        AssistLog.i("wake word paused for ${ms / 60000} min")
+        main.postDelayed({ paused = false; refresh() }, ms)
+        refresh()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun loop() {
+        Repo.init(this)
+        val engine = runCatching { OpenWakeWord(this, Repo.prefs.wakeThreshold) }.getOrElse {
+            AssistLog.w("wake word: the model didn't load", it); stopSelf(); return
+        }
+        AssistLog.i("wake word listening (${engine.name})")
+        val am = getSystemService(AudioManager::class.java)
+        var rec: AudioRecord? = null
+        val buf = ShortArray(1280)
+        val f = FloatArray(1280)
+        var lastHit = 0L
+        try {
+            while (running) {
+                val inCall = am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION
+                if (paused || inCall) {
+                    rec?.let { runCatching { it.stop() }; it.release() }; rec = null
+                    Thread.sleep(300); continue
+                }
+                if (rec == null) {
+                    rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, 16000 * 2)
+                    if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); rec = null; Thread.sleep(2000); continue }
+                    rec.startRecording()
+                }
+                val n = rec.read(buf, 0, buf.size)
+                if (n <= 0) { Thread.sleep(20); continue }
+                for (i in 0 until n) f[i] = buf[i] / 32768f
+                val hit = engine.accept(if (n == f.size) f else f.copyOf(n))
+                val t = SystemClock.elapsedRealtime()
+                if (hit != null && t - lastHit > 2500) {
+                    lastHit = t
+                    AssistLog.i("wake word heard (score ${"%.2f".format(engine.score)})")
+                    // Let go of the microphone first: the voice session needs it.
+                    runCatching { rec.stop() }; rec.release(); rec = null
+                    paused = true
+                    main.post { wake() }
+                }
+            }
+        } finally {
+            rec?.let { runCatching { it.stop() }; it.release() }
+            engine.release()
+        }
+    }
+
+    /** Open the assistant through the assistant service (it may show over the lock screen). */
+    private fun wake() {
+        val s = AetherisVoiceService.instance
+        if (s == null) {
+            AssistLog.w("wake word: the assistant service isn't running; can't open the assistant")
+            AssistantHealth.check(this)
+            paused = false
+            return
+        }
+        s.showSession(Bundle().apply { putBoolean("wake", true) }, 0)
+        // If no session follows (a failure), listen again after a while.
+        main.postDelayed({ if (paused && !sessionOpen) paused = false }, 8_000)
+    }
+
+    private fun refresh() = runCatching { getSystemService(NotificationManager::class.java).notify(NOTE_ID, note()) }
+
+    private fun note(): Notification {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Hands-free “Aetheris”", NotificationManager.IMPORTANCE_MIN).apply {
+            description = "Shown while Aetheris listens for its name"; setShowBadge(false)
+        })
+        fun action(a: String, req: Int) = PendingIntent.getService(this, req, Intent(this, WakeService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat_aetheris)
+            .setContentTitle(if (paused && !sessionOpen) "Hands-free paused" else "Listening for “Aetheris”")
+            .setContentText("Say “Aetheris” to talk. Nothing leaves the phone until it hears its name.")
+            .setContentIntent(open).setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Pause 1 h", action(PAUSE_HOUR, 1)).build())
+            .addAction(Notification.Action.Builder(null, "Turn off", action(STOP, 2)).build())
+            .build()
+    }
+
+    companion object {
+        const val STOP = "stop"
+        const val PAUSE_HOUR = "pause"
+        const val SESSION_START = "session_start"
+        const val SESSION_END = "session_end"
+        private const val CHANNEL = "wake"
+        private const val NOTE_ID = 7302
+        @Volatile var sessionOpen = false
+    }
+}
+
+/** The GitHub build has hands-free "Aetheris". */
+object WakeWord {
+    const val available = true
+
+    fun start(ctx: Context, why: String) {
+        Repo.init(ctx.applicationContext)
+        if (!Repo.prefs.wakeWord || !Repo.prefs.paired) return
+        AssistLog.init(ctx); AssistLog.i("wake word start ($why)")
+        runCatching { ctx.startForegroundService(Intent(ctx, WakeService::class.java)) }
+            .onFailure { AssistLog.w("wake word: Android refused to start it ($why)", it) }
+    }
+
+    fun stop(ctx: Context) { runCatching { ctx.stopService(Intent(ctx, WakeService::class.java)) } }
+
+    fun sessionStarted(ctx: Context) { WakeService.sessionOpen = true; send(ctx, WakeService.SESSION_START) }
+    fun sessionEnded(ctx: Context) { WakeService.sessionOpen = false; send(ctx, WakeService.SESSION_END) }
+
+    private fun send(ctx: Context, action: String) {
+        Repo.init(ctx.applicationContext)
+        if (!Repo.prefs.wakeWord) return
+        runCatching { ctx.startService(Intent(ctx, WakeService::class.java).setAction(action)) }
+    }
+}

@@ -139,6 +139,7 @@ object Repo {
         paired.value = true
         CheckWorker.schedule(app)
         if (foreground.value) startStream()
+        dev.nullsect0r.aetheris.assistant.wake.WakeWord.start(app, "paired")
         scope.launch { refreshThreads(); refreshSettings() }
         scope.launch { dev.nullsect0r.aetheris.WatchSetup.announce(app) }
     }

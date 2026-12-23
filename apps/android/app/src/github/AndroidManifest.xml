@@ -5,4 +5,12 @@
      limits SMS to default SMS apps, so the Play build opens Messages pre-filled instead). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Hands-free "Aetheris": the wake word listens in a microphone foreground service (GitHub build only) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <application>
+        <service
+            android:name=".assistant.wake.WakeService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+    </application>
 </manifest>

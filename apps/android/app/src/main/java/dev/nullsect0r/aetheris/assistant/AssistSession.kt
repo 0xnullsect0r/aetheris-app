@@ -66,6 +66,9 @@ class AssistSession(ctx: Context) : VoiceInteractionSession(ctx), LifecycleOwner
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        AssistLog.init(context)
+        AssistLog.i("overlay shown${if (args?.getBoolean("wake") == true) " (wake word)" else ""}")
+        dev.nullsect0r.aetheris.assistant.wake.WakeWord.sessionStarted(context)
         registry.currentState = Lifecycle.State.RESUMED
         conversation?.stop()
         val c = Conversation(context, Repo.scope, host)
@@ -75,6 +78,7 @@ class AssistSession(ctx: Context) : VoiceInteractionSession(ctx), LifecycleOwner
     }
 
     override fun onHide() {
+        dev.nullsect0r.aetheris.assistant.wake.WakeWord.sessionEnded(context)
         // The bouncer hides the session. A conversation waiting for the unlock carries on without the sheet: after
         // the unlock it does what it was asked (the dialer opens) and says so, then ends.
         val c = conversation

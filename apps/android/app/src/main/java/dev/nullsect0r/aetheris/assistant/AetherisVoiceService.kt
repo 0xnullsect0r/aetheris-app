@@ -22,6 +22,8 @@ class AetherisVoiceService : VoiceInteractionService() {
         AssistLog.init(this)
         AssistLog.i("assistant service bound by Android (ready)")
         AssistantHealth.state.value = AssistantHealth.State.OK
+        // Android binds the assistant at boot, after an update and when it's chosen: start listening for "Aetheris".
+        dev.nullsect0r.aetheris.assistant.wake.WakeWord.start(this, "assistant service ready")
     }
 
     override fun onShutdown() {

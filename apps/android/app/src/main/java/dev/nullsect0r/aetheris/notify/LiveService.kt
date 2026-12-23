@@ -82,6 +82,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             LiveService.sync(context)
+            dev.nullsect0r.aetheris.assistant.wake.WakeWord.start(context, intent.action ?: "boot")
             // After an update or a reboot Android should bind the assistant again; check that it did (it once didn't).
             val pending = goAsync()
             dev.nullsect0r.aetheris.assistant.AssistantHealth.checkSoon(context,

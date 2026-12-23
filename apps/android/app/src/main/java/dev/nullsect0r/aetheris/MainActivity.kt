@@ -30,6 +30,8 @@ class MainActivity : ComponentActivity() {
         setContent { AetherisTheme { AppRoot() } }
         // Is Android still running Aetheris as the assistant? (Logged; a notification and a Settings notice if not.)
         if (savedInstanceState == null) dev.nullsect0r.aetheris.assistant.AssistantHealth.checkSoon(this, "app opened", afterMs = 10_000)
+        // From the foreground Android always lets the microphone service start (it may refuse from the background).
+        dev.nullsect0r.aetheris.assistant.wake.WakeWord.start(this, "app opened")
     }
 
     override fun onNewIntent(intent: Intent) {
