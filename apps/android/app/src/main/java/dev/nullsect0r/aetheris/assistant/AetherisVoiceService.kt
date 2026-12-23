@@ -19,10 +19,14 @@ class AetherisVoiceService : VoiceInteractionService() {
     override fun onReady() {
         super.onReady()
         instance = this
+        AssistLog.init(this)
+        AssistLog.i("assistant service bound by Android (ready)")
+        AssistantHealth.state.value = AssistantHealth.State.OK
     }
 
     override fun onShutdown() {
         if (instance === this) instance = null
+        AssistLog.i("assistant service unbound by Android (shutdown)")
         super.onShutdown()
     }
 

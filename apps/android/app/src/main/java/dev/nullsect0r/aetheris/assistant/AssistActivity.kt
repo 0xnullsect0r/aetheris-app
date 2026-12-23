@@ -30,7 +30,11 @@ class AssistActivity : ComponentActivity() {
         Repo.init(applicationContext)
         // Prefer the real overlay (it works the same everywhere, over the lock screen too) when Aetheris holds the
         // assistant role.
-        if (AetherisVoiceService.isActive(this) && AetherisVoiceService.show()) { finish(); return }
+        AssistLog.init(this)
+        val active = AetherisVoiceService.isActive(this)
+        if (active && AetherisVoiceService.show()) { AssistLog.i("assist activity: handed to the assistant overlay"); finish(); return }
+        AssistLog.i("assist activity: own sheet (selected $active, service bound ${AetherisVoiceService.instance != null})")
+        if (active) AssistantHealth.check(this)   // selected but not bound: the stale state, logged
         if (locked) setShowWhenLocked(true)
         enableEdgeToEdge()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) begin()

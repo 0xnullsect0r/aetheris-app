@@ -28,6 +28,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handle(intent)
         setContent { AetherisTheme { AppRoot() } }
+        // Is Android still running Aetheris as the assistant? (Logged; a notification and a Settings notice if not.)
+        if (savedInstanceState == null) dev.nullsect0r.aetheris.assistant.AssistantHealth.checkSoon(this, "app opened", afterMs = 10_000)
     }
 
     override fun onNewIntent(intent: Intent) {

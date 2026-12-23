@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,8 +52,17 @@ fun AssistantSettings(demo: Boolean) {
         active = AetherisVoiceService.isActive(ctx)
         if (!active) openAssistantSettings(ctx)
     }
+    val health by dev.nullsect0r.aetheris.assistant.AssistantHealth.state.collectAsState()
+    LifecycleResumeEffect(Unit) { dev.nullsect0r.aetheris.assistant.AssistantHealth.check(ctx); onPauseOrDispose {} }
     Spacer(Modifier.height(16.dp))
     Text("Voice assistant", style = AeType.bodyStrong, color = Ae.c.bone)
+    if (!demo && health == dev.nullsect0r.aetheris.assistant.AssistantHealth.State.STALE) {
+        Spacer(Modifier.height(8.dp))
+        dev.nullsect0r.aetheris.ui.theme.Notice(
+            "Android lost track of Aetheris as your assistant (this can happen after an update), so holding power does nothing. Choose another digital assistant app, then Aetheris again.",
+            error = true, action = "Fix it", onAction = { runCatching { ctx.startActivity(dev.nullsect0r.aetheris.assistant.AssistantHealth.pickerIntent()) } },
+        )
+    }
     Text(
         when {
             demo -> "Not available in the demo: it talks to your instance."

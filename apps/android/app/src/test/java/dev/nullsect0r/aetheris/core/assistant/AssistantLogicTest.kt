@@ -3,6 +3,7 @@
 
 package dev.nullsect0r.aetheris.core.assistant
 
+import dev.nullsect0r.aetheris.assistant.AssistantHealth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -277,5 +278,15 @@ class DoingTest {
         assertNull(Doing.of("mcp__aetheris__device", "tool", mapOf("action" to "voice")))
         assertEquals("Asking a helper agent", Doing.of("Task", "agent"))
         assertEquals("Working on it", Doing.of("something_new"))
+    }
+}
+
+class AssistantHealthTest {
+    @Test fun staleWhenChosenButNotBound() {
+        assertEquals(AssistantHealth.State.OK, AssistantHealth.classify(held = true, selected = true, bound = true))
+        assertEquals(AssistantHealth.State.STALE, AssistantHealth.classify(held = true, selected = true, bound = false))   // 2026-12-23: power did nothing
+        assertEquals(AssistantHealth.State.STALE, AssistantHealth.classify(held = true, selected = false, bound = false))
+        assertEquals(AssistantHealth.State.STALE, AssistantHealth.classify(held = false, selected = true, bound = false))
+        assertEquals(AssistantHealth.State.NOT_CHOSEN, AssistantHealth.classify(held = false, selected = false, bound = false))
     }
 }
