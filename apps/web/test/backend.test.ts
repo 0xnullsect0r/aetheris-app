@@ -1,7 +1,7 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
-import { describe, expect, it } from "vitest";
-import { forwardPath } from "@/lib/backend";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { forward, forwardPath, withOpening } from "@/lib/backend";
 
 describe("only the app protocol is forwarded", () => {
   it("allows the documented routes with their methods", () => {
@@ -27,5 +27,35 @@ describe("only the app protocol is forwarded", () => {
     expect(forwardPath(["attachments"], "GET")).toBeNull();
     expect(forwardPath(["attachments", "../threads"], "GET")).toBeNull();
     expect(forwardPath(["attachments", "att_0123456789abcdef"], "POST")).toBeNull();
+  });
+});
+
+describe("the voice assistant's requests reach the backend whole", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("forwards stt's profile and cleanup", async () => {
+    process.env.AETHERIS_APP_TOKEN = "t";
+    let seen = "";
+    vi.stubGlobal("fetch", async (u: URL) => { seen = String(u); return Response.json({ text: "hi" }); });
+    await forward(new Request("http://x/api/a/stt?profile=assistant&cleanup=1&evil=1", { method: "POST", headers: { "content-type": "audio/wav" }, body: new Uint8Array(8) }), "stt");
+    const q = new URL(seen).searchParams;
+    expect(q.get("profile")).toBe("assistant");
+    expect(q.get("cleanup")).toBe("1");
+    expect(q.has("evil")).toBe(false);
+  });
+
+  it("opens an event stream at once, before the backend's first ping", async () => {
+    process.env.AETHERIS_APP_TOKEN = "t";
+    const quiet = new ReadableStream<Uint8Array>({ start() {} });   // the backend: headers, then nothing for 15 s
+    vi.stubGlobal("fetch", async () => new Response(quiet, { headers: { "content-type": "text/event-stream" } }));
+    const res = await forward(new Request("http://x/api/a/stream"), "stream");
+    const first = await res.body!.getReader().read();
+    expect(new TextDecoder().decode(first.value)).toBe(": connected\n\n");
+  });
+
+  it("then passes the backend's bytes through unchanged", async () => {
+    const enc = new TextEncoder();
+    const src = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(enc.encode("event: x\ndata: {}\n\n")); c.close(); } });
+    expect(await new Response(withOpening(src)).text()).toBe(": connected\n\nevent: x\ndata: {}\n\n");
   });
 });

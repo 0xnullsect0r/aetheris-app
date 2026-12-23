@@ -166,13 +166,15 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
             val clip = listen(followUp = !first) ?: return     // nobody spoke: done
             first = false
             state.update { it.copy(phase = Phase.TRANSCRIBING) }
+            val t0 = System.currentTimeMillis()
             val text = try {
                 transcribe(clip)
             } catch (e: IOException) {
-                if (e is ApiError && e.code < 500 && e.code != 404) throw e
-                state.update { it.copy(note = "Can't reach Aetheris") }
-                say("I can't reach Aetheris right now."); out.drain(); return
+                Log.w(TAG, "stt failed after ${System.currentTimeMillis() - t0} ms", e)
+                state.update { it.copy(note = "Speech recognition failed: ${why(e)}") }
+                say("I couldn't turn that into text: ${why(e)}."); out.drain(); return
             }
+            Log.i(TAG, "stt ${clip.size / 16} ms of audio -> ${System.currentTimeMillis() - t0} ms")
             if (text.isBlank()) {
                 if (++misses >= 2) return
                 say("Sorry, I didn't catch that."); out.drain(); continue
@@ -184,9 +186,9 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
             val turn = brainTurn(text)
             Log.i(TAG, "turn $turn handoff=$handoffTo end=$endAfterReply")
             when (turn) {
-                Turn.DONE -> {}
-                Turn.OFFLINE -> { offline(text); return }
-                Turn.SLOW -> { say("This is taking a while. I'll notify you."); out.drain(); return }
+                Turn.Done -> {}
+                is Turn.Offline -> { offline(text, turn.why); return }
+                Turn.Slow -> { say("This is taking a while. I'll notify you."); out.drain(); return }
             }
             if (!BARGE_IN) out.drain()
             handoffTo?.let { out.drain(); handoff(it); return }
@@ -217,11 +219,16 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
 
     // ---- the brain turn
 
-    private enum class Turn { DONE, OFFLINE, SLOW }
+    private sealed interface Turn {
+        data object Done : Turn
+        data object Slow : Turn
+        /** The message couldn't be sent; [why] is said aloud. */
+        data class Offline(val why: String) : Turn
+    }
 
     /** Send [text] to main and speak the reply as it streams; returns when the turn ends. */
     private suspend fun brainTurn(text: String): Turn = coroutineScope {
-        val voice = api() ?: return@coroutineScope Turn.OFFLINE
+        val voice = api() ?: return@coroutineScope Turn.Offline("this phone isn't paired")
         val events = Channel<Event>(Channel.UNLIMITED)
         val connected = CompletableDeferred<Unit>()
         val es = EventStream({ voice }, null)
@@ -229,14 +236,21 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
             es.run({ events.trySend(it) }, { if (it is StreamSignal.Connected) connected.complete(Unit) })
         }
         try {
-            if (withTimeoutOrNull(CONNECT_MS) { connected.await() } == null) return@coroutineScope Turn.OFFLINE
+            // The backend subscribes a stream before it answers, so the reply can't be missed once the request is
+            // there: wait briefly for it to open, then send regardless (an older web server sends no bytes until the
+            // first ping, 15 s, and waiting for those made every turn fail).
+            val t0 = System.currentTimeMillis()
+            val open = withTimeoutOrNull(CONNECT_MS) { connected.await() } != null
             withTimeoutOrNull(1500) { channel.ready.await() }   // let the device channel say hello first (phone actions)
+            Log.i(TAG, "stream ${if (open) "open" else "not confirmed"} after ${System.currentTimeMillis() - t0} ms; device channel ${channel.online.value}")
             val cid = "c-voice-" + UUID.randomUUID().toString().take(12)
             try {
                 withContext(Dispatchers.IO) { voice.send("main", text, cid, null, emptyList()) }
             } catch (e: IOException) {
-                return@coroutineScope Turn.OFFLINE
+                Log.w(TAG, "send failed", e)
+                return@coroutineScope Turn.Offline(why(e))
             }
+            Log.i(TAG, "sent after ${System.currentTimeMillis() - t0} ms")
             follow(events, cid)
         } finally {
             es.cancel()      // the blocking read only notices a cancelled coroutine at the next ping (15 s)
@@ -264,8 +278,8 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
             if (e == null) {
                 val busy = requestsInFlight.get() > 0
                 if (!fed && !busy && !filler && waited > FILLER_MS) { filler = true; out.say("On it.") }
-                if (!fed && !busy && waited > SLOW_MS) return Turn.SLOW
-                if (waited > MAX_TURN_MS) { speak(chunker.finish()); return Turn.DONE }
+                if (!fed && !busy && waited > SLOW_MS) return Turn.Slow
+                if (waited > MAX_TURN_MS) { speak(chunker.finish()); return Turn.Done }
                 continue
             }
             if (e.thread != "main") continue
@@ -279,8 +293,9 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
                         deltasSinceMessage = false
                     }
                 }
-                "turn_start" -> if (echoed && turn == null && e.str("actor") == "aetheris") turn = e.turn
+                "turn_start" -> if (echoed && turn == null && e.str("actor") == "aetheris") { turn = e.turn; Log.i(TAG, "turn started after ${waited} ms") }
                 "text_delta" -> if (turn != null && e.turn == turn) {
+                    if (!fed) Log.i(TAG, "first words after ${waited} ms")
                     val b = e.str("block")
                     if (block != null && b != block) speak(chunker.feed("\n"))   // a new text block is a new sentence
                     block = b
@@ -290,17 +305,17 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
                 "turn_end" -> if (turn != null && e.turn == turn) {
                     speak(chunker.finish())
                     if (!fed && e.str("status") != "done") { say("Something went wrong on my side.") }
-                    return Turn.DONE
+                    return Turn.Done
                 }
             }
         }
     }
 
     /** The brain can't be reached: the on-phone grammar for the simple things, else say so. */
-    private suspend fun offline(text: String) {
-        state.update { it.copy(note = "Can't reach Aetheris") }
+    private suspend fun offline(text: String, why: String) {
+        state.update { it.copy(note = "Couldn't send: $why") }
         val local = LocalIntents.parse(text)
-        if (local == null) { say("I can't reach Aetheris right now."); out.drain(); return }
+        if (local == null) { say("I couldn't send that to Aetheris: $why."); out.drain(); return }
         val args = JsonObject(local.args.mapValues { (_, v) -> when (v) { is Number -> JsonPrimitive(v); is Boolean -> JsonPrimitive(v); else -> JsonPrimitive(v?.toString()) } })
         val r = actions.run(local.action, args)
         say(if (r.status == "approved") (r.output ?: "Done.") else if (r.status == "denied") "Okay, I won't." else "I couldn't do that: ${r.error}")
@@ -391,6 +406,23 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
         host.launch(Intent(Intent.ACTION_VIEW, Uri.parse("aetheris://thread/" + Uri.encode(thread))).setPackage(ctx.packageName))
     }
 
+    /** What failed, said the way it can be heard ("the server took too long", "no connection to your server"). */
+    private fun why(e: Throwable): String = when (e) {
+        is ApiError -> when (e.code) {
+            401 -> "this phone isn't paired any more"
+            403 -> "this phone isn't allowed to (${e.message})"
+            404 -> "your server doesn't have that"
+            413 -> "the recording was too long"
+            502 -> "your website can't reach the Aetheris server"
+            503 -> "the server isn't ready (${e.message})"
+            else -> "the server answered with an error ${e.code}"
+        }
+        is java.net.SocketTimeoutException -> "the server took too long"
+        is java.net.UnknownHostException, is java.net.ConnectException -> "there's no connection to your server"
+        is javax.net.ssl.SSLException -> "a secure connection failed"
+        else -> e.message ?: "something failed"
+    }
+
     private fun say(text: String) {
         out.say(text)
         state.update { it.copy(phase = Phase.SPEAKING, reply = text) }
@@ -414,7 +446,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
         @Volatile var BARGE_IN = false
         const val FOLLOW_UP_MS = 7_000
         private const val TAG = "AetherisAssist"
-        const val CONNECT_MS = 8_000L
+        const val CONNECT_MS = 3_000L
         const val FILLER_MS = 4_000L
         const val SLOW_MS = 25_000L
         const val MAX_TURN_MS = 180_000L

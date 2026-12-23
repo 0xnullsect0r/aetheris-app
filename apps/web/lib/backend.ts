@@ -73,13 +73,34 @@ export function forwardRoute(segments: string[], method: string): { path: string
 }
 
 /** Query keys passed through, each with its longest value (a search text may be a sentence). */
-const QUERY_KEYS = new Map([["before", 40], ["limit", 40], ["since", 40], ["q", 200], ["thread", 300]]);
+// `profile` (stt: the voice assistant's provider) and `cleanup` (stt: the dictation polish) were once dropped here,
+// so the assistant's speech went to the default, slower recogniser.
+const QUERY_KEYS = new Map([["before", 40], ["limit", 40], ["since", 40], ["q", 200], ["thread", 300], ["profile", 40], ["cleanup", 4]]);
 
 /**
  * Forwards one request. `stream` keeps the body streaming (SSE). `device`: the paired device calling,
  * sent to the backend as X-Aetheris-Device-* headers (its id, kind, scopes and reported caps); the
  * backend trusts them because only this server holds the app token.
  */
+/**
+ * An SSE body that starts with a comment at once. Without `since` the backend writes nothing until its first ping
+ * (15 s), and until the first bytes nothing between here and the client has to pass the response on: the voice
+ * assistant waited 8 s for its stream to open and said it couldn't reach Aetheris.
+ */
+export function withOpening(body: ReadableStream<Uint8Array> | null): ReadableStream<Uint8Array> {
+  const reader = body?.getReader();
+  return new ReadableStream<Uint8Array>({
+    start(c) { c.enqueue(new TextEncoder().encode(": connected\n\n")); },
+    async pull(c) {
+      if (!reader) return c.close();
+      const { done, value } = await reader.read();
+      if (done) c.close();
+      else c.enqueue(value);
+    },
+    cancel(reason) { return reader?.cancel(reason); },
+  });
+}
+
 export async function forward(req: Request, path: string, device?: Device | null): Promise<Response> {
   const token = backendToken();
   if (!token) return Response.json({ error: "AETHERIS_APP_TOKEN is not set on the web server" }, { status: 503 });
@@ -133,7 +154,7 @@ export async function forward(req: Request, path: string, device?: Device | null
   }
   const type = res.headers.get("content-type") ?? "application/json";
   if (isStream && res.ok) {
-    return new Response(res.body, {
+    return new Response(withOpening(res.body), {
       status: 200,
       headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" },
     });

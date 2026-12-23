@@ -71,6 +71,11 @@ replacing Google Assistant/Gemini:
   - A typical turn (≈6 s of speech, ≈250 spoken characters) costs about **$0.01**. The brain's turn on `main` costs
     more than the voice does (see Costs).
 
+### Ari's phone, read over adb (2026-12-22)
+
+Pixel 11 Pro XL (`kodiak`), **Android 17, API 37** (`ro.build.version.sdk_full` 37.2), build CP4A.261205.008.B2,
+security patch 2026-12-05 ("Android 27" in the brief was a mishearing). Wireless debugging over the tailnet.
+
 ## Decisions (proposed; Ari can veto)
 
 1. **One app, new `assistant/` package.** Implements `VoiceInteractionService` + `VoiceInteractionSessionService`

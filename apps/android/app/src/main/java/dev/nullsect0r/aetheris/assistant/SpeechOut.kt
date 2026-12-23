@@ -139,6 +139,7 @@ class SpeechOut(private val ctx: Context, private val scope: CoroutineScope, pri
         if (engine == null || ttsReady != true) return
         engine.setAudioAttributes(ATTRS)
         val id = "a${seq.incrementAndGet()}"
+        val text = Pronounce.spoken(text)
         suspendCancellableCoroutine { cont ->
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
@@ -157,5 +158,17 @@ class SpeechOut(private val ctx: Context, private val scope: CoroutineScope, pri
             .setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
+    }
+}
+
+/**
+ * How the phone's own voice says words it gets wrong (the brain's voices have their own settings:
+ * voice.assistant.pronounce). The owner says the name "uh-THEER-iss"; the text on the sheet stays as written.
+ */
+object Pronounce {
+    val WORDS = mapOf("Aetheris" to "uh-THEER-iss")
+
+    fun spoken(text: String): String = WORDS.entries.fold(text) { t, (word, said) ->
+        t.replace(Regex("\\b${Regex.escape(word)}\\b", RegexOption.IGNORE_CASE), said)
     }
 }

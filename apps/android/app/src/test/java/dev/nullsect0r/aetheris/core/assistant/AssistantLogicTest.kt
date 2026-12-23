@@ -199,3 +199,10 @@ class EndpointerRearmTest {
         assertEquals(Endpointer.State.DONE_SILENCE, e.state)
     }
 }
+
+class SpokenNameTest {
+    @Test fun theNameIsSaidHisWay() {
+        assertEquals("Hi, I'm uh-THEER-iss. uh-THEER-iss here.", dev.nullsect0r.aetheris.assistant.Pronounce.spoken("Hi, I'm Aetheris. AETHERIS here."))
+        assertEquals("Aetherises", dev.nullsect0r.aetheris.assistant.Pronounce.spoken("Aetherises"))
+    }
+}

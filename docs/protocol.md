@@ -303,6 +303,10 @@ With `"profile": "assistant"` (the voice assistant) the backend speaks in the as
 (`voice.assistant.*` runtime settings: ElevenLabs, by default George, `eleven_flash_v2_5`; Kokoro `bm_george`
 as the fallback) and says who spoke in `X-Aetheris-Voice-Provider` (`elevenlabs`, `kokoro`, …) and
 `X-Aetheris-Voice-Fallback` (`1` when it wasn't the configured provider). Without a profile, nothing changes.
+The assistant profile applies `voice.assistant.pronounce` (ElevenLabs) or `voice.assistant.kokoro_pronounce`
+(Kokoro), "Word=spoken form" pairs, before speaking: by default "Aetheris" is said "uh-THEER-iss" (Kokoro:
+"Utheeris"). A provider that refuses (bad key, quota, disabled account) is skipped for 10 minutes. Event streams
+start with a `: connected` comment at once, so a client knows the stream is open before the first ping.
 
 `POST stt` with the raw audio as the body (`Content-Type` one of `audio/ogg`, `audio/webm`, `audio/wav`,
 `audio/mpeg`, `audio/mp4`, `audio/aac`, `audio/flac` or `application/octet-stream`; at most 10 MB;
