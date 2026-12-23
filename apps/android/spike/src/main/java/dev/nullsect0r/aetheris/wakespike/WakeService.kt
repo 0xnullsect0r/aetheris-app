@@ -45,7 +45,7 @@ class WakeService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun loop() {
-        val engine: WakeEngine = SherpaKws(this)
+        val engine: WakeEngine = EngineFactory.create(this)
         val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, 16000 * 2)
         val det = File(filesDir, "detections.csv")
         val stats = File(filesDir, "stats.csv")

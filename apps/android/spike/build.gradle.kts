@@ -22,10 +22,21 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlin { jvmToolchain(17) }
     androidResources { noCompress += listOf("onnx") }
+    // kws: sherpa-onnx keyword spotting (no training). oww: openWakeWord (the trained "Aetheris" model). Separate
+    // builds: each library brings its own libonnxruntime.so.
+    flavorDimensions += "engine"
+    productFlavors {
+        create("kws") { dimension = "engine" }
+        create("oww") { dimension = "engine"; applicationIdSuffix = ".oww" }
+    }
 }
 
 dependencies {
     implementation(project(":shared"))
-    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+    "kwsImplementation"(files("libs/sherpa-onnx-2.0.4.aar"))
+    "owwImplementation"("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
+    // The port checked on the JVM against openWakeWord's own Python scores (src/testOww).
+    "testOwwImplementation"("com.microsoft.onnxruntime:onnxruntime:1.22.0")
+    "testOwwImplementation"("junit:junit:4.13.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }
