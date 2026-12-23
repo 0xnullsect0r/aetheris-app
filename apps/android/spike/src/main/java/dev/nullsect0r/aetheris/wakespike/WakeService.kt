@@ -63,12 +63,15 @@ class WakeService : Service() {
         var silencedNoted = false
         var maxScore = 0f
         var lastNear = 0L
+        var clipAt = 0L          // save the pending clip at this time (1 s after the event, to include its end)
+        var clipTag = ""
         rec.startRecording()
         try {
             while (running) {
                 val n = rec.read(buf, 0, buf.size)
                 if (n <= 0) { Thread.sleep(20); continue }
                 for (i in 0 until n) f[i] = buf[i] / 32768f
+                keep(buf, n)
                 val db = dev.nullsect0r.aetheris.core.assistant.Endpointer.levelDb(buf, n)
                 sumDb += db; frames++; if (db > maxDb) maxDb = db
                 val k = engine.accept(if (n == f.size) f else f.copyOf(n))
@@ -77,10 +80,15 @@ class WakeService : Service() {
                 val sc = (engine as? Scored)?.score ?: 0f
                 if (sc > maxScore) maxScore = sc
                 // A near miss (the model half-heard it): logged, so a missed "Aetheris" shows how close it came.
-                if (k == null && sc >= 0.05f && t - lastNear > 1500) { lastNear = t; log(det, "${now()},near miss,score ${"%.2f".format(sc)},level ${"%.0f".format(db)} dB") }
+                if (k == null && sc >= 0.05f && t - lastNear > 1500 && t - lastHit > 1500) {
+                    lastNear = t; log(det, "${now()},near miss,score ${"%.2f".format(sc)},level ${"%.0f".format(db)} dB,${screen()}")
+                    if (clipAt == 0L) { clipAt = t + 1000; clipTag = "near-${"%.2f".format(sc)}" }
+                }
+                if (clipAt != 0L && t >= clipAt) { saveClip(clipTag); clipAt = 0L }
                 if (k != null && t - lastHit > 1500) {
                     lastHit = t; hits++
-                    log(det, "${now()},$k,score ${(engine as? Scored)?.score ?: -1f},level ${"%.0f".format(db)} dB")
+                    log(det, "${now()},$k,score ${"%.2f".format((engine as? Scored)?.score ?: -1f)},level ${"%.0f".format(db)} dB,${screen()}")
+                    clipAt = t + 1000; clipTag = "hit-${"%.2f".format(sc)}"
                     buzz()
                     getSystemService(NotificationManager::class.java).notify(1, note("Heard it $hits times"))
                 }
@@ -89,7 +97,7 @@ class WakeService : Service() {
                     val level = battery()
                     // Android hands a background-started microphone service silence: say so, don't pretend to listen.
                     val silenced = runCatching { rec.activeRecordingConfiguration?.isClientSilenced }.getOrNull() == true
-                    log(stats, "${now()},$level,${cpuMs()},${audioMs / 1000},$hits,mean ${"%.0f".format(sumDb / frames.coerceAtLeast(1))} dB,max ${"%.0f".format(maxDb)} dB,best score ${"%.2f".format(maxScore)}${if (silenced) ",SILENCED" else ""}")
+                    log(stats, "${now()},$level,${cpuMs()},${audioMs / 1000},$hits,mean ${"%.0f".format(sumDb / frames.coerceAtLeast(1))} dB,max ${"%.0f".format(maxDb)} dB,best score ${"%.2f".format(maxScore)},${screen()}${if (silenced) ",SILENCED" else ""}")
                     if (silenced != silencedNoted) {
                         silencedNoted = silenced
                         getSystemService(NotificationManager::class.java).notify(1, note(
@@ -117,7 +125,37 @@ class WakeService : Service() {
         (p[11].toLong() + p[12].toLong()) * 10
     }.getOrDefault(-1)
 
-    private fun buzz() { runCatching { getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createOneShot(120, 200)) } }
+    /**
+     * Marked as an alarm: since Android 13 a vibration from an app not on screen is dropped unless it says what it is,
+     * which is why the spike was silent with the phone locked even when it heard the word.
+     */
+    private fun buzz() {
+        runCatching {
+            val v = getSystemService(Vibrator::class.java)
+            val e = VibrationEffect.createOneShot(150, 255)
+            if (android.os.Build.VERSION.SDK_INT >= 33) v.vibrate(e, android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_ALARM))
+            else @Suppress("DEPRECATION") v.vibrate(e, android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).build())
+        }
+    }
+
+    /** Screen on / locked, for the log: the locked case is what matters for a wake word. */
+    private fun screen(): String {
+        val on = getSystemService(android.os.PowerManager::class.java).isInteractive
+        val locked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+        return "${if (on) "screen on" else "screen off"}${if (locked) " locked" else ""}"
+    }
+
+    // The last 3 s of audio, so each hit and near miss can be kept as a clip (training data from his own voice).
+    private val ring = ShortArray(16000 * 3)
+    private var ringAt = 0
+    private fun keep(src: ShortArray, n: Int) { for (i in 0 until n) { ring[ringAt] = src[i]; ringAt = (ringAt + 1) % ring.size } }
+    private fun saveClip(tag: String) {
+        val dir = File(filesDir, "clips").apply { mkdirs() }
+        val files = dir.listFiles().orEmpty()
+        if (files.size >= 400) return
+        val pcm = ShortArray(ring.size) { ring[(ringAt + it) % ring.size] }
+        File(dir, "${now()}-$tag.wav").writeBytes(dev.nullsect0r.aetheris.core.assistant.Wav.encode(pcm))
+    }
 
     private fun note(text: String): Notification {
         val nm = getSystemService(NotificationManager::class.java)
