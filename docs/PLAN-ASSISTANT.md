@@ -1,8 +1,8 @@
 # Aetheris as Android's voice assistant (PLAN-ASSISTANT)
 
 > Ari asked for this plan as `docs/PLAN-ASSISTANT.md` (moved here from `PLAN.md` by the builder's first commit).
-> Status: **APPROVED, BUILDING** (Ari's go 2026-12-22 19:14). M0 (the spike) runs as soon as Ari's phone is on adb;
-> M1 work that doesn't need the phone has started. Ari answered the questions (see "Ari's answers" at the end).
+> Status: **APPROVED, BUILDING** (Ari's go 2026-12-22 19:14). M0 done (results below); M1 shipped in v0.5.8-v0.5.11;
+> M2 hands-free "Aetheris" in v0.5.12-v0.5.13 (GitHub build); the wake model is being retrained on Ari's voice. Ari answered the questions (see "Ari's answers" at the end).
 > The build starts on Ari's go with **M0 (the spike on his real phone)**. M1 onward goes ahead as planned
 > unless the spike report changes a decision. Wake-word results can only change M2, never the others.
 
@@ -264,6 +264,28 @@ scripts/wakeword/                training recipe for "Aetheris" (Piper synthetic
 Flavours: **github** gets everything. **play** gets everything except direct SMS send. The play build keeps the
 wake FGS only once the Play declaration is approved; until then, the wake word is GitHub-build only (same pattern as
 LiveService).
+
+## M0 spike results (2026-12-23, Ari's Pixel 11 Pro XL, Android 17 / API 37)
+
+- **Assistant role:** holding power opens Aetheris; being the assistant puts the app on the Doze allowlist. Once
+  (after an update) Android kept the role but stopped binding the service: the app now detects that
+  (AssistantHealth) and asks to re-select.
+- **Wake engine:** sherpa-onnx open-vocabulary keyword spotting misses a made-up word (best spelling 9/16 synthetic,
+  with false hits on "the theory is"). **openWakeWord with a custom "Aetheris" head** (Piper positives voiced
+  uh-THEER-iss, ACAV100M negatives; ~/ae-wakeword, RESULT.md): 0 false accepts/hour on 11 h of validation audio at
+  threshold 0.5 (0.18/h at 0.3). On the Pixel with Ari's voice: about 75% of attempts (screen on and locked), misses
+  score 0.05-0.27; he reports no false alarms. Retraining with his saved clips (hits and near misses as positives,
+  speed/volume/noise augmentation) and hard negatives is the next model.
+- **Cost:** openWakeWord 3.1 ms CPU per 80 ms chunk on a fast core (embedding 85%); the always-on service runs on the
+  efficiency cores (~18 ms per chunk at 614 MHz). Battery per hour unplugged not measured yet (the night run was cut
+  short by charging).
+- **Locked / Doze:** the microphone service keeps hearing with the screen off and locked. Android 13+ drops a
+  background app's plain vibration (mark it as an alarm). **Android 17 refuses to start a microphone foreground
+  service from the background** (boot, update, assistant binding): it starts when the app or the overlay is visible,
+  and otherwise a "Tap to turn hands-free back on" notification starts it (v0.5.13).
+- **Barge-in (AEC):** plain mic hears the reply 30 dB over the room; voice-communication + AEC is louder (AGC); only
+  call-style audio mode cancels the reply fully (−1 dB). Barge-in needs that mode and a better VAD than the energy
+  endpointer (Silero): later.
 
 ## Milestones
 
