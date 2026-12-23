@@ -73,7 +73,14 @@ class WakeService : Service() {
                 }
                 if (t - lastStat >= 60_000) {
                     lastStat = t
-                    log(stats, "${now()},${battery()},${cpuMs()},${audioMs / 1000},$hits")
+                    val level = battery()
+                    log(stats, "${now()},$level,${cpuMs()},${audioMs / 1000},$hits")
+                    // Never run the owner's phone flat: below 20% and not charging, the spike stops itself.
+                    if (level in 0..19 && !getSystemService(BatteryManager::class.java).isCharging) {
+                        log(stats, "${now()},stopped: battery $level%")
+                        running = false
+                        stopSelf()
+                    }
                 }
             }
         } finally {
