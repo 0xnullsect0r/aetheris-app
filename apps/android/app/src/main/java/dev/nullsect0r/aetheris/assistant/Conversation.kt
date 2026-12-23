@@ -16,6 +16,7 @@ import dev.nullsect0r.aetheris.assistant.actions.PhoneActions
 import dev.nullsect0r.aetheris.core.Event
 import dev.nullsect0r.aetheris.core.assistant.Closing
 import dev.nullsect0r.aetheris.core.assistant.Confirm
+import dev.nullsect0r.aetheris.core.assistant.Doing
 import dev.nullsect0r.aetheris.core.assistant.Endpointer
 import dev.nullsect0r.aetheris.core.assistant.LocalIntents
 import dev.nullsect0r.aetheris.core.assistant.SpeechChunker
@@ -63,6 +64,11 @@ data class AssistState(
     val question: String? = null,
     /** A short status line ("Fallback voice", "Can't reach Aetheris", …). */
     val note: String? = null,
+    /**
+     * What Aetheris is doing right now, from the moment the words are sent until the reply is spoken ("Thinking",
+     * "Running a command", "Still working…"); null when there is nothing in progress (core/assistant/Doing.kt).
+     */
+    val doing: String? = null,
 )
 
 /**
@@ -165,25 +171,27 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
         while (true) {
             val clip = listen(followUp = !first) ?: return     // nobody spoke: done
             first = false
-            state.update { it.copy(phase = Phase.TRANSCRIBING) }
+            state.update { it.copy(phase = Phase.TRANSCRIBING, doing = "Turning your words into text") }
             val t0 = System.currentTimeMillis()
             val text = try {
                 transcribe(clip)
             } catch (e: IOException) {
                 Log.w(TAG, "stt failed after ${System.currentTimeMillis() - t0} ms", e)
-                state.update { it.copy(note = "Speech recognition failed: ${why(e)}") }
+                state.update { it.copy(note = "Speech recognition failed: ${why(e)}", doing = null) }
                 say("I couldn't turn that into text: ${why(e)}."); out.drain(); return
             }
             Log.i(TAG, "stt ${clip.size / 16} ms of audio -> ${System.currentTimeMillis() - t0} ms")
             if (text.isBlank()) {
+                state.update { it.copy(doing = null) }
                 if (++misses >= 2) return
                 say("Sorry, I didn't catch that."); out.drain(); continue
             }
             misses = 0
             earcons.heard()
-            state.update { it.copy(heard = text, reply = "", phase = Phase.THINKING) }
+            state.update { it.copy(heard = text, reply = "", phase = Phase.THINKING, doing = "Sending it to Aetheris") }
             if (Closing.isClosing(text)) return
             val turn = brainTurn(text)
+            state.update { it.copy(doing = null) }
             Log.i(TAG, "turn $turn handoff=$handoffTo end=$endAfterReply")
             when (turn) {
                 Turn.Done -> {}
@@ -199,7 +207,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
     // ---- listening
 
     private suspend fun listen(followUp: Boolean, noSpeechMs: Int = FOLLOW_UP_MS): ShortArray? = micLock.withLock {
-        val ep = Endpointer(noSpeechMs = noSpeechMs)
+        val ep = Endpointer(hangoverMs = Repo.prefs.assistantPauseMs, noSpeechMs = noSpeechMs)
         val playing = followUp && BARGE_IN && out.pending.value > 0
         if (!playing) state.update { it.copy(phase = Phase.LISTENING, level = 0f) }
         coroutineScope {
@@ -251,6 +259,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
                 return@coroutineScope Turn.Offline(why(e))
             }
             Log.i(TAG, "sent after ${System.currentTimeMillis() - t0} ms")
+            state.update { it.copy(doing = Doing.THINKING) }
             follow(events, cid)
         } finally {
             es.cancel()      // the blocking read only notices a cancelled coroutine at the next ping (15 s)
@@ -267,15 +276,21 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
         var deltasSinceMessage = false
         var block: String? = null
         var filler = false
+        var lastEvent = System.currentTimeMillis()
+        val open = LinkedHashMap<String, String>()   // call id -> phrase, for the status line
         val reply = StringBuilder()
+        fun doing(d: String?) { if (state.value.doing != d) state.update { it.copy(doing = d) } }
         fun speak(parts: List<String>) {
             parts.forEach { out.say(it); reply.append(if (reply.isEmpty()) "" else " ").append(it) }
-            if (parts.isNotEmpty()) state.update { it.copy(phase = Phase.SPEAKING, reply = reply.toString(), note = if (out.fallbackVoice.value) "Fallback voice" else it.note) }
+            if (parts.isNotEmpty()) state.update { it.copy(phase = Phase.SPEAKING, reply = reply.toString(), doing = null, note = if (out.fallbackVoice.value) "Fallback voice" else it.note) }
         }
         while (true) {
             val e = withTimeoutOrNull(500) { events.receive() }
             val waited = System.currentTimeMillis() - started
             if (e == null) {
+                // Honest when nothing has come for a while: the brain or the connection is slow, not stuck silently.
+                val quiet = System.currentTimeMillis() - lastEvent
+                if (!fed && quiet > 8_000) doing(if (quiet > 25_000) "Still working… this one is slow" else "Still working…")
                 val busy = requestsInFlight.get() > 0
                 if (!fed && !busy && !filler && waited > FILLER_MS) { filler = true; out.say("On it.") }
                 if (!fed && !busy && waited > SLOW_MS) return Turn.Slow
@@ -283,6 +298,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
                 continue
             }
             if (e.thread != "main") continue
+            if (turn == null || e.turn == turn) lastEvent = System.currentTimeMillis()
             if (e.kind != "text_delta" && e.kind != "thinking_delta") Log.d(TAG, "event ${e.kind} turn=${e.turn} after ${waited}ms")
             when (e.kind) {
                 "message" -> when (e.str("role")) {
@@ -293,7 +309,19 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
                         deltasSinceMessage = false
                     }
                 }
-                "turn_start" -> if (echoed && turn == null && e.str("actor") == "aetheris") { turn = e.turn; Log.i(TAG, "turn started after ${waited} ms") }
+                "turn_start" -> if (echoed && turn == null && e.str("actor") == "aetheris") { turn = e.turn; doing(Doing.THINKING); Log.i(TAG, "turn started after ${waited} ms") }
+                "thinking_delta", "thinking" -> if (turn != null && e.turn == turn && open.isEmpty()) doing(Doing.THINKING)
+                "tool_call" -> if (turn != null && e.turn == turn) {
+                    val input = (e.data["input"] as? JsonObject)?.mapValues { (_, v) -> (v as? JsonPrimitive)?.contentOrNull } ?: emptyMap()
+                    val phrase = Doing.of(e.str("name").orEmpty(), e.str("kind"), input)
+                    if (phrase != null) { open[e.str("call_id") ?: "c${open.size}"] = phrase; doing(phrase) }
+                }
+                "tool_result" -> if (turn != null && e.turn == turn) {
+                    // The subscription path's results don't carry the call's id: then the oldest open call ended.
+                    val id = e.str("call_id")
+                    if (id != null && open.containsKey(id)) open.remove(id) else open.keys.firstOrNull()?.let { open.remove(it) }
+                    doing(open.values.lastOrNull() ?: Doing.THINKING)
+                }
                 "text_delta" -> if (turn != null && e.turn == turn) {
                     if (!fed) Log.i(TAG, "first words after ${waited} ms")
                     val b = e.str("block")
@@ -363,7 +391,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
     /** Ask aloud (and on the sheet, with Yes/No buttons); the first answer wins. Unclear or silence is no. */
     private suspend fun askYesNo(question: String): Confirm.Answer = coroutineScope {
         out.drain()
-        state.update { it.copy(phase = Phase.CONFIRMING, question = question) }
+        state.update { it.copy(phase = Phase.CONFIRMING, question = question, doing = null) }
         out.say(question); out.drain()
         val t = CompletableDeferred<Confirm.Answer>().also { tap = it }
         val voice = async {

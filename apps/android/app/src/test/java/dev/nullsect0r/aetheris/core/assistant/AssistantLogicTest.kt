@@ -106,8 +106,46 @@ class EndpointerTest {
         val e = Endpointer()
         feed(e, noise(500, 0.002))
         assertEquals(Endpointer.State.SPEAKING, feed(e, tone(1000, 0.3)))
-        assertEquals(Endpointer.State.DONE_SPEECH, feed(e, noise(1000, 0.002, 2)))
+        assertEquals(Endpointer.State.SPEAKING, feed(e, noise(1000, 0.002, 2)))     // 1 s: still a pause
+        assertEquals(Endpointer.State.DONE_SPEECH, feed(e, noise(500, 0.002, 5)))  // past 1.3 s: done
         assertTrue(e.done)
+    }
+
+    @Test fun slowSpeechWithMidSentencePausesIsNotCutOff() {
+        // "Set a timer … for … ten minutes": words with pauses up to 1.1 s between them (Ari was cut off at 0.7 s)
+        val e = Endpointer()
+        feed(e, noise(400, 0.002))
+        listOf(500 to 900, 400 to 1100, 600 to 800, 700 to 1000).forEachIndexed { i, (word, pause) ->
+            feed(e, tone(word, 0.25))
+            assertEquals("pause $i", Endpointer.State.SPEAKING, feed(e, noise(pause, 0.002, 10 + i)))
+        }
+        assertEquals(Endpointer.State.DONE_SPEECH, feed(e, noise(1400, 0.002, 30)))
+    }
+
+    @Test fun aQuieterTrailOffKeepsTheMicOpen() {
+        // Hysteresis: the end of a phrase spoken more softly (6 dB over the room, under the 9 dB start bar) is speech.
+        val e = Endpointer()
+        feed(e, noise(500, 0.01))
+        feed(e, tone(600, 0.3))
+        assertEquals(Endpointer.State.SPEAKING, feed(e, tone(2500, 0.03)))   // soft, but going on: no 1.3 s pause
+        assertEquals(Endpointer.State.DONE_SPEECH, feed(e, noise(1500, 0.01, 7)))
+    }
+
+    @Test fun aSteadySoftSoundDoesntHoldTheMicOpenForever() {
+        val e = Endpointer()
+        feed(e, noise(500, 0.01))
+        feed(e, tone(600, 0.3))
+        assertEquals(Endpointer.State.DONE_SPEECH, feed(e, tone(8000, 0.03)))   // a fan, a TV in the next room
+    }
+
+    @Test fun thePauseIsASetting() {
+        val short = Endpointer(hangoverMs = 900)
+        feed(short, noise(300, 0.002)); feed(short, tone(600, 0.3))
+        assertEquals(Endpointer.State.DONE_SPEECH, feed(short, noise(1000, 0.002, 3)))
+        val long = Endpointer(hangoverMs = 2_000)
+        feed(long, noise(300, 0.002)); feed(long, tone(600, 0.3))
+        assertEquals(Endpointer.State.SPEAKING, feed(long, noise(1800, 0.002, 3)))
+        assertEquals(listOf(900, 1300, 2000), Endpointer.PAUSES.map { it.first })
     }
 
     @Test fun shortPausesDontEnd() {
@@ -125,9 +163,12 @@ class EndpointerTest {
     }
 
     @Test fun neverStopsTalkingHitsMax() {
-        val e = Endpointer()
+        val e = Endpointer(maxMs = 15_000)
         feed(e, noise(200, 0.002))
         assertEquals(Endpointer.State.DONE_MAX, feed(e, tone(16000, 0.3)))
+        val d = Endpointer()                              // the default allows a 30 s request
+        feed(d, noise(200, 0.002))
+        assertEquals(Endpointer.State.SPEAKING, feed(d, tone(20000, 0.3)))
     }
 
     @Test fun aClickIsNotSpeech() {
@@ -204,5 +245,25 @@ class SpokenNameTest {
     @Test fun theNameIsSaidHisWay() {
         assertEquals("Hi, I'm uh-THEER-iss. uh-THEER-iss here.", dev.nullsect0r.aetheris.assistant.Pronounce.spoken("Hi, I'm Aetheris. AETHERIS here."))
         assertEquals("Aetherises", dev.nullsect0r.aetheris.assistant.Pronounce.spoken("Aetherises"))
+    }
+}
+
+class DoingTest {
+    @Test fun plainPhrases() {
+        assertEquals("Running a command", Doing.of("run_shell", "bash", mapOf("command" to "uptime")))
+        assertEquals("Running a bash script", Doing.of("mcp__aetheris__run_shell", "bash", mapOf("command" to "cd x && make && make test")))
+        assertEquals("Running a bash script", Doing.of("Bash", null, mapOf("command" to "cat <<EOF\nhi\nEOF")))
+        assertEquals("Checking the server", Doing.of("mcp__aetheris__ssh", "bash"))   // ssh runs a shell, but says where
+        assertEquals("Reading a file", Doing.of("Read", "tool"))
+        assertEquals("Running a command", Doing.of("something_shelly", "bash", mapOf("command" to "ls")))
+        assertEquals("Checking the server", Doing.of("mcp__aetheris__ssh", "tool"))
+        assertEquals("Checking with the agent", Doing.of("mcp__aetheris__workers", "tool", mapOf("action" to "message")))
+        assertEquals("Checking on the agents", Doing.of("workers", "tool", mapOf("action" to "list")))
+        assertEquals("Searching the web", Doing.of("WebSearch", "tool"))
+        assertEquals("Searching the web", Doing.of("web_search"))
+        assertEquals("Using your phone", Doing.of("mcp__aetheris__device", "tool", mapOf("action" to "phone")))
+        assertNull(Doing.of("mcp__aetheris__device", "tool", mapOf("action" to "voice")))
+        assertEquals("Asking a helper agent", Doing.of("Task", "agent"))
+        assertEquals("Working on it", Doing.of("something_new"))
     }
 }

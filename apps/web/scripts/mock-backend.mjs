@@ -205,7 +205,23 @@ async function voiceTurn(text) {
   const t0 = now();
   emit("main", "turn_start", { actor: "aetheris", label: "" }, turn);
   let reply = "It's mild and dry today, about twelve degrees. Anything else?";
-  if (/timer/i.test(text)) {
+  // Tool rounds, as the real brain's turns stream them (the sheet's "what Aetheris is doing" line follows these).
+  const tool = async (name, kind, input, ms, out) => {
+    const id = rid("toolu_");
+    emit("main", "tool_call", { call_id: id, name, input, kind, summary: name, parent: null }, turn);
+    await sleep(ms);
+    emit("main", "tool_result", { call_id: id, output: out, is_error: false, truncated: false }, turn);
+  };
+  if (/server|uptime|check/i.test(text)) {
+    await streamText("main", turn, "thinking_delta", "Let me check the server.", 0);
+    await tool("mcp__aetheris__run_shell", "bash", { command: "uptime" }, 1500, "up 3 days");
+    await tool("mcp__aetheris__ssh", "bash", { host: "web", command: "docker ps" }, 2500, "web up");
+    await tool("WebSearch", "tool", { query: "status" }, 1500, "ok");
+    reply = "Everything is up. The web server has been running for three days.";
+  } else if (/slow|stall/i.test(text)) {
+    await sleep(12000);        // nothing at all for 12 s: the sheet says it's still working
+    reply = "Sorry, that took a while. Here I am.";
+  } else if (/timer/i.test(text)) {
     const r = await askPhone("phone", { action: "timer", seconds: 600, label: "tea" }, "Set the tea timer");
     reply = r.status === "approved" ? "Done. Your tea timer is set for ten minutes." : `I couldn't set it: ${r.error || r.status}.`;
   } else if (/\bcall\b/i.test(text)) {

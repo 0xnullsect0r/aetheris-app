@@ -71,6 +71,7 @@ fun AssistantSettings(demo: Boolean) {
         }, Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
         SecondaryButton("Talk to Aetheris", { ctx.startActivity(Intent(ctx, AssistActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }, Modifier.fillMaxWidth())
+        PauseChoice()
         PhonePermissions()
     }
 }
@@ -96,6 +97,23 @@ private fun PhonePermissions() {
     val nm = ctx.getSystemService(NotificationManager::class.java)
     PermissionRow("Do Not Disturb", "Turn Do Not Disturb on and off.", nm.isNotificationPolicyAccessGranted) {
         runCatching { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+}
+
+/** How long a pause ends what you're saying (Endpointer): longer lets slow speech and mid-sentence pauses through. */
+@Composable
+private fun PauseChoice() {
+    var pause by remember { mutableStateOf(dev.nullsect0r.aetheris.data.Repo.prefs.assistantPauseMs) }
+    Spacer(Modifier.height(16.dp))
+    Text("Pause before it answers", style = AeType.bodyStrong, color = Ae.c.bone)
+    Text("How long you can pause mid-sentence before Aetheris takes it that you've finished.", style = AeType.small, color = Ae.c.paper)
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        dev.nullsect0r.aetheris.core.assistant.Endpointer.PAUSES.forEach { (ms, label) ->
+            val on = pause == ms
+            TextAction("${if (on) "● " else ""}$label (${"%.1f".format(ms / 1000.0)} s)", {
+                pause = ms; dev.nullsect0r.aetheris.data.Repo.prefs.assistantPauseMs = ms
+            }, Modifier.weight(1f), color = if (on) Ae.c.accentBright else Ae.c.label)
+        }
     }
 }
 

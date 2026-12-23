@@ -86,6 +86,11 @@ class Prefs(context: Context) {
         get() = p.getBoolean("liveConnection", false)
         set(v) = p.edit().putBoolean("liveConnection", v).apply()
 
+    /** Settings → Voice → Pause before it answers: the trailing silence (ms) that ends a spoken request. */
+    var assistantPauseMs: Int
+        get() = p.getInt("assistantPauseMs", dev.nullsect0r.aetheris.core.assistant.Endpointer.DEFAULT_PAUSE_MS)
+        set(v) = p.edit().putInt("assistantPauseMs", v).apply()
+
     /** The first-run "Which projects matter most?" card: hidden until this time (ms) after "Not now". */
     var priorityNudgeHiddenUntil: Long
         get() = p.getLong("priorityNudgeHiddenUntil", 0)

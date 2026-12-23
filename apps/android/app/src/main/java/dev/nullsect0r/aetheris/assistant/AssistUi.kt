@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import dev.nullsect0r.aetheris.ui.theme.Ae
 import dev.nullsect0r.aetheris.ui.theme.AeType
 import dev.nullsect0r.aetheris.ui.theme.PrimaryButton
+import dev.nullsect0r.aetheris.ui.theme.PulseDot
 import dev.nullsect0r.aetheris.ui.theme.SecondaryButton
 import dev.nullsect0r.aetheris.ui.theme.TextAction
 import dev.nullsect0r.aetheris.ui.theme.reducedMotion
@@ -96,6 +97,15 @@ fun AssistSheet(c: Conversation, onDismiss: () -> Unit) {
                 TextAction("Open in app", { c.openInApp() })
                 Spacer(Modifier.weight(1f))
                 TextAction("Close", onDismiss, color = Ae.c.label)
+            }
+            // What Aetheris is doing right now, until the reply is spoken (one small line at the bottom).
+            s.doing?.let { d ->
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    PulseDot(Ae.c.accentBright, pulse = true, size = 6.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(d, style = AeType.monoSmall, color = Ae.c.label)
+                }
             }
         }
     }
