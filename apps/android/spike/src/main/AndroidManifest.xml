@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aetheris — Copyright (C) 2026 Ari Cummings
+     SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
+     M0 wake-word spike: an always-on microphone service running a wake engine, and an echo test. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+    </queries>
+    <application android:label="Wake spike" android:allowBackup="false">
+        <activity android:name=".SpikeActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- exported to adb only (DUMP is held by the shell and the system), so the spike can be started and stopped remotely -->
+        <service android:name=".WakeService" android:exported="true" android:permission="android.permission.DUMP" android:foregroundServiceType="microphone" />
+    </application>
+</manifest>

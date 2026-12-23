@@ -1,0 +1,109 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
+
+package dev.nullsect0r.aetheris.wakespike
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.BatteryManager
+import android.os.IBinder
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import java.io.File
+import kotlin.concurrent.thread
+
+/**
+ * The always-on microphone (docs/PLAN-ASSISTANT.md, M0): 16 kHz audio through a wake engine, every detection logged to
+ * files/detections.csv (and a buzz), and a line a minute in files/stats.csv: battery, this process's CPU time, audio
+ * seconds processed, detections. The minute lines show whether audio kept flowing through Doze.
+ */
+class WakeService : Service() {
+    @Volatile private var running = false
+    private var worker: Thread? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == STOP) { stopSelf(); return START_NOT_STICKY }
+        startForeground(1, note("Listening"), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        if (!running) { running = true; worker = thread(name = "wake") { loop() } }
+        return START_STICKY
+    }
+
+    override fun onDestroy() { running = false; worker?.join(2000); log(File(filesDir, "stats.csv"), "${now()},stopped"); super.onDestroy() }
+
+    @SuppressLint("MissingPermission")
+    private fun loop() {
+        val engine: WakeEngine = SherpaKws(this)
+        val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, 16000 * 2)
+        val det = File(filesDir, "detections.csv")
+        val stats = File(filesDir, "stats.csv")
+        log(stats, "${now()},start,${engine.name}")
+        val buf = ShortArray(1600)   // 100 ms
+        val f = FloatArray(1600)
+        var audioMs = 0L
+        var hits = 0
+        var lastStat = SystemClock.elapsedRealtime()
+        var lastHit = 0L
+        rec.startRecording()
+        try {
+            while (running) {
+                val n = rec.read(buf, 0, buf.size)
+                if (n <= 0) { Thread.sleep(20); continue }
+                for (i in 0 until n) f[i] = buf[i] / 32768f
+                val k = engine.accept(if (n == f.size) f else f.copyOf(n))
+                audioMs += n / 16
+                val t = SystemClock.elapsedRealtime()
+                if (k != null && t - lastHit > 1500) {
+                    lastHit = t; hits++
+                    log(det, "${now()},$k")
+                    buzz()
+                    getSystemService(NotificationManager::class.java).notify(1, note("Heard it $hits times"))
+                }
+                if (t - lastStat >= 60_000) {
+                    lastStat = t
+                    log(stats, "${now()},${battery()},${cpuMs()},${audioMs / 1000},$hits")
+                }
+            }
+        } finally {
+            rec.stop(); rec.release(); engine.release()
+        }
+    }
+
+    private fun battery() = getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+
+    /** This process's user + system CPU time, ms (/proc/self/stat fields 14 and 15, in clock ticks of 10 ms). */
+    private fun cpuMs(): Long = runCatching {
+        val p = File("/proc/self/stat").readText().substringAfterLast(") ").split(" ")
+        (p[11].toLong() + p[12].toLong()) * 10
+    }.getOrDefault(-1)
+
+    private fun buzz() { runCatching { getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createOneShot(120, 200)) } }
+
+    private fun note(text: String): Notification {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("wake", "Wake spike", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, SpikeActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, "wake").setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("Wake spike").setContentText(text).setContentIntent(open).setOngoing(true).build()
+    }
+
+    companion object {
+        const val STOP = "stop"
+        fun now() = System.currentTimeMillis() / 1000
+        @Synchronized fun log(f: File, line: String) = f.appendText(line + "\n")
+        fun start(ctx: Context) = ctx.startForegroundService(Intent(ctx, WakeService::class.java))
+        fun stop(ctx: Context) = ctx.startService(Intent(ctx, WakeService::class.java).setAction(STOP))
+    }
+}

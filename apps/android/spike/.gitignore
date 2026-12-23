@@ -1,0 +1,5 @@
+/build
+/libs
+/src/main/assets/kws/*.onnx
+/src/main/assets/kws/tokens.txt
+/src/main/assets/oww

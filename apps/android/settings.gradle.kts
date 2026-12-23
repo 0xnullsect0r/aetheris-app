@@ -16,4 +16,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Aetheris"
-include(":app", ":shared", ":wear")
+include(":app", ":shared", ":wear", ":spike")
