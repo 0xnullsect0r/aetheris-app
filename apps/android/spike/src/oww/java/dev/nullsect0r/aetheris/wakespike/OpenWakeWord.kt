@@ -25,14 +25,22 @@ object EngineFactory {
  * mel frames gives one 96-value embedding, and the wake-word head scores the last 16 embeddings. Mirrors
  * openwakeword/utils.py AudioFeatures (int16-scaled input, mel/10 + 2, buffers pre-filled with ones).
  */
-class OpenWakeWord(melModel: ByteArray, embModel: ByteArray, wakeModel: ByteArray, modelName: String, private val threshold: Float) : WakeEngine {
+class OpenWakeWord(melModel: ByteArray, embModel: ByteArray, wakeModel: ByteArray, modelName: String, private val threshold: Float,
+                   xnnpack: Boolean = false) : WakeEngine {
     constructor(ctx: Context, modelAsset: String, threshold: Float) : this(
         ctx.assets.open("oww/melspectrogram.onnx").readBytes(), ctx.assets.open("oww/embedding_model.onnx").readBytes(),
-        ctx.assets.open(modelAsset).readBytes(), modelAsset.substringAfterLast('/'), threshold)
+        ctx.assets.open(modelAsset).readBytes(), modelAsset.substringAfterLast('/'), threshold,
+        java.io.File(ctx.filesDir, "xnnpack").exists())
 
-    override val name = "openwakeword $modelName th=$threshold"
+    override val name = "openwakeword $modelName th=$threshold${if (xnnpack) " xnnpack" else ""}"
     private val env = OrtEnvironment.getEnvironment()
-    private val opts = OrtSession.SessionOptions().apply { setIntraOpNumThreads(1); setInterOpNumThreads(1) }
+    private val opts = OrtSession.SessionOptions().apply {
+        setIntraOpNumThreads(1); setInterOpNumThreads(1)
+        setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        if (xnnpack) runCatching { addXnnpack(mapOf("intra_op_num_threads" to "1")) }
+    }
+    /** Time per stage, ns (for the benchmark). */
+    val stageNs = LongArray(3)
     private val mel = env.createSession(melModel, opts)
     private val emb = env.createSession(embModel, opts)
     private val ww = env.createSession(wakeModel, opts)
@@ -60,6 +68,7 @@ class OpenWakeWord(melModel: ByteArray, embModel: ByteArray, wakeModel: ByteArra
     }
 
     private fun step(): Boolean {
+        var t = System.nanoTime()
         // melspectrogram: [1, samples] -> [1, 1, frames, 32]
         OnnxTensor.createTensor(env, FloatBuffer.wrap(raw), longArrayOf(1, raw.size.toLong())).use { x ->
             mel.run(mapOf(mel.inputNames.first() to x)).use { r ->
@@ -68,6 +77,7 @@ class OpenWakeWord(melModel: ByteArray, embModel: ByteArray, wakeModel: ByteArra
                 for (f in out) { melFrames.addLast(FloatArray(32) { f[it] / 10f + 2f }); if (melFrames.size > 97) melFrames.removeFirst() }
             }
         }
+        stageNs[0] += System.nanoTime() - t; t = System.nanoTime()
         // embedding of the newest 76 frames: [1, 76, 32, 1] -> [1, 1, 1, 96]
         val win = FloatArray(76 * 32)
         val frames = melFrames.toList().takeLast(76)
@@ -79,6 +89,7 @@ class OpenWakeWord(melModel: ByteArray, embModel: ByteArray, wakeModel: ByteArra
                 embeddings.addLast(e.copyOf()); if (embeddings.size > 16) embeddings.removeFirst()
             }
         }
+        stageNs[1] += System.nanoTime() - t; t = System.nanoTime()
         if (embeddings.size < 16) return false
         val feats = FloatArray(16 * 96)
         embeddings.forEachIndexed { i, e -> System.arraycopy(e, 0, feats, i * 96, 96) }
@@ -88,11 +99,17 @@ class OpenWakeWord(melModel: ByteArray, embModel: ByteArray, wakeModel: ByteArra
                 score = (r[0].value as Array<FloatArray>)[0][0]
             }
         }
+        stageNs[2] += System.nanoTime() - t
         if (warmup > 0) { warmup--; return false }
         return score >= threshold
     }
 
     override fun release() { ww.close(); emb.close(); mel.close() }
+
+    override fun detail(): String {
+        val total = stageNs.sum().coerceAtLeast(1)
+        return "(mel ${stageNs[0] * 100 / total}%, embedding ${stageNs[1] * 100 / total}%, head ${stageNs[2] * 100 / total}%)"
+    }
 
     companion object {
         const val CHUNK = 1280

@@ -36,7 +36,8 @@ class WakeService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) { stopSelf(); return START_NOT_STICKY }
-        startForeground(1, note("Listening"), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        startForeground(1, note(if (intent?.action == BENCH) "Benchmark" else "Listening"), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        if (intent?.action == BENCH) { thread(name = "bench") { bench(); if (!running) stopSelf() }; return START_NOT_STICKY }
         if (!running) { running = true; worker = thread(name = "wake") { loop() } }
         return START_STICKY
     }
@@ -106,8 +107,24 @@ class WakeService : Service() {
             .setContentTitle("Wake spike").setContentText(text).setContentIntent(open).setOngoing(true).build()
     }
 
+    /** 300 chunks of quiet noise through the engine, timed (files/bench.txt); the engine decides what it reports. */
+    private fun bench() {
+        val e = EngineFactory.create(this)
+        val r = java.util.Random(1)
+        val chunk = FloatArray(1280)
+        repeat(20) { for (i in chunk.indices) chunk[i] = (r.nextGaussian() * 0.003).toFloat(); e.accept(chunk) }
+        val t0 = System.nanoTime()
+        val c0 = android.os.Process.getElapsedCpuTime()
+        repeat(300) { for (i in chunk.indices) chunk[i] = (r.nextGaussian() * 0.003).toFloat(); e.accept(chunk) }
+        val wall = (System.nanoTime() - t0) / 1e6 / 300
+        val cpu = (android.os.Process.getElapsedCpuTime() - c0).toDouble() / 300
+        log(File(filesDir, "bench.txt"), "${now()} ${e.name}: ${"%.2f".format(wall)} ms wall, ${"%.2f".format(cpu)} ms cpu per 80 ms chunk ${e.detail()}")
+        e.release()
+    }
+
     companion object {
         const val STOP = "stop"
+        const val BENCH = "bench"
         fun now() = System.currentTimeMillis() / 1000
         @Synchronized fun log(f: File, line: String) = f.appendText(line + "\n")
         fun start(ctx: Context) = ctx.startForegroundService(Intent(ctx, WakeService::class.java))

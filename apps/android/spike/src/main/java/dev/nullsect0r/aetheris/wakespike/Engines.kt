@@ -8,4 +8,6 @@ interface WakeEngine {
     val name: String
     fun accept(samples: FloatArray): String?
     fun release()
+    /** Extra benchmark detail. */
+    fun detail(): String = ""
 }
