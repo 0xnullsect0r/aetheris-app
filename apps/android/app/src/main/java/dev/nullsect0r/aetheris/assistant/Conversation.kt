@@ -90,6 +90,10 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
     val state = MutableStateFlow(AssistState())
     init { AssistLog.init(ctx) }
     @Volatile private var retryTap: CompletableDeferred<Boolean>? = null
+    /** The room level from the last listen: a follow-up right after the reply can't measure it (the voice's tail). */
+    @Volatile private var lastFloorDb: Double? = null
+    /** The last reply ended with a question: listen longer for the answer, with a cue. */
+    @Volatile private var replyAsked = false
     private val mic = Mic(ctx)
     private val out = SpeechOut(ctx, scope) { api() }
     private val earcons = Earcons()
@@ -185,7 +189,13 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
         var first = true
         earcons.listening()
         while (true) {
-            val clip = listen(followUp = !first) ?: run { AssistLog.i("nobody spoke: closing"); return }
+            if (!first) {
+                kotlinx.coroutines.delay(250)            // let the reply's echo die before listening
+                if (replyAsked) earcons.listening()      // your turn: it asked something
+            }
+            val clip = listen(followUp = !first, noSpeechMs = if (!first && replyAsked) ASKED_FOLLOW_UP_MS else FOLLOW_UP_MS)
+                ?: run { AssistLog.i("nobody spoke${if (replyAsked) " after its question" else ""}: closing"); return }
+            replyAsked = false
             first = false
             state.update { it.copy(phase = Phase.TRANSCRIBING, doing = "Turning your words into text") }
             val t0 = System.currentTimeMillis()
@@ -227,7 +237,8 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
         // Opened by the wake word: what it heard after the name comes first (and its room level).
         val handover = if (!followUp) dev.nullsect0r.aetheris.assistant.wake.WakeWord.takeHandover() else null
         handover?.let { AssistLog.i("wake hand-over: ${it.first.size / 16} ms of audio after the name, room ${"%.0f".format(it.second)} dB") }
-        val ep = Endpointer(hangoverMs = Repo.prefs.assistantPauseMs, noSpeechMs = noSpeechMs, knownFloorDb = handover?.second)
+        val ep = Endpointer(hangoverMs = Repo.prefs.assistantPauseMs, noSpeechMs = noSpeechMs,
+            knownFloorDb = handover?.second ?: if (followUp) lastFloorDb else null)
         val playing = followUp && BARGE_IN && out.pending.value > 0
         if (!playing) state.update { it.copy(phase = Phase.LISTENING, level = 0f) }
         coroutineScope {
@@ -238,6 +249,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
                     onLevel = { db -> state.update { it.copy(level = ((db + 60) / 50).toFloat().coerceIn(0f, 1f)) } },
                     onSpeechStart = { if (playing) out.stop(); state.update { it.copy(phase = Phase.HEARING) } })
                     .also { clip ->
+                        if (lastFloorDb == null || !followUp) lastFloorDb = ep.floorDb
                         AssistLog.i("listened ${System.currentTimeMillis() - t0} ms: ${ep.state}, speech from ${ep.speechStartMs} ms, " +
                             "clip ${(clip?.size ?: 0) / 16} ms, room ${"%.0f".format(ep.floorDb)} dB, peak ${"%.0f".format(ep.peakDb)} dB")
                     }
@@ -308,6 +320,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
         fun speak(parts: List<String>) {
             // Queued for the voice; the sheet shows each sentence as it is spoken (SpeechOut.shown).
             parts.forEach { out.say(it); reply.append(if (reply.isEmpty()) "" else " ").append(it) }
+            replyAsked = reply.trimEnd().endsWith("?")
         }
         while (true) {
             val e = withTimeoutOrNull(500) { events.receive() }
@@ -512,6 +525,8 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
         /** Listen while the reply plays and stop it when Ari talks. Off until the M0 spike shows echo cancellation works. */
         @Volatile var BARGE_IN = false
         const val FOLLOW_UP_MS = 7_000
+        /** After a reply that asked something ("What do you want it to say?"): a longer wait for the answer. */
+        const val ASKED_FOLLOW_UP_MS = 12_000
         private const val TAG = "AetherisAssist"
         const val CONNECT_MS = 3_000L
         const val FILLER_MS = 4_000L
