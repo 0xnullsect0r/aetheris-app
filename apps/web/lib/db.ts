@@ -83,6 +83,80 @@ export const MIGRATIONS: Migration[] = [
   ALTER TABLE pair_codes ADD COLUMN kind TEXT;
   ALTER TABLE pair_codes ADD COLUMN ttl_days INTEGER;
   `,
+  // Guests and agent groups (docs/groups.md): people the owner invites to talk to the agents of some groups, in one
+  // shared room per group; their own AI agents' tokens; per-group permissions. Audit rows say who and which group.
+  `
+  CREATE TABLE guests (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    email       TEXT,
+    pass_hash   TEXT,
+    status      TEXT NOT NULL DEFAULT 'active',
+    session_gen INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL,
+    last_seen   INTEGER
+  );
+  CREATE TABLE guest_passkeys (
+    id         TEXT PRIMARY KEY,
+    guest_id   INTEGER NOT NULL REFERENCES guests(id) ON DELETE CASCADE,
+    public_key BLOB NOT NULL,
+    counter    INTEGER NOT NULL DEFAULT 0,
+    transports TEXT NOT NULL DEFAULT '',
+    name       TEXT,
+    created_at INTEGER NOT NULL,
+    last_used  INTEGER
+  );
+  CREATE TABLE invites (
+    token_hash TEXT PRIMARY KEY,
+    guest_id   INTEGER NOT NULL REFERENCES guests(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL,
+    used_at    INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE groups (
+    id            TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    rules         TEXT NOT NULL DEFAULT '',
+    default_agent TEXT,
+    created_at    INTEGER NOT NULL
+  );
+  CREATE TABLE group_agents (
+    group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    project  TEXT NOT NULL,
+    PRIMARY KEY (group_id, project)
+  );
+  CREATE TABLE guest_groups (
+    guest_id INTEGER NOT NULL REFERENCES guests(id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (guest_id, group_id)
+  );
+  CREATE TABLE guest_tokens (
+    id         INTEGER PRIMARY KEY,
+    guest_id   INTEGER NOT NULL REFERENCES guests(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    status     TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER,
+    last_used  INTEGER
+  );
+  CREATE TABLE guest_token_groups (
+    token_id INTEGER NOT NULL REFERENCES guest_tokens(id) ON DELETE CASCADE,
+    group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (token_id, group_id)
+  );
+  CREATE TABLE permissions (
+    group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    subject  TEXT NOT NULL,
+    action   TEXT NOT NULL,
+    mode     TEXT NOT NULL,
+    PRIMARY KEY (group_id, subject, action)
+  );
+  ALTER TABLE audit ADD COLUMN actor TEXT;
+  ALTER TABLE audit ADD COLUMN group_id TEXT;
+  CREATE INDEX audit_actor ON audit(actor);
+  CREATE INDEX audit_group ON audit(group_id);
+  `,
 ];
 
 declare global {
@@ -166,8 +240,9 @@ export function tx<T>(fn: () => T): T {
 
 export const now = () => Math.floor(Date.now() / 1000);
 
-export function audit(action: string, detail = "", ip?: string) {
-  run("INSERT INTO audit (ts, action, detail, ip) VALUES (?, ?, ?, ?)", now(), action, detail.slice(0, 1000), ip ?? null);
+export function audit(action: string, detail = "", ip?: string, who?: { actor?: string; group?: string | null }) {
+  run("INSERT INTO audit (ts, action, detail, ip, actor, group_id) VALUES (?, ?, ?, ?, ?, ?)", now(), action, detail.slice(0, 1000), ip ?? null,
+    who?.actor ?? null, who?.group ?? null);
   run("DELETE FROM audit WHERE ts < ?", now() - 365 * 86400);
 }
 

@@ -12,6 +12,8 @@ import { SESSION_COOKIE, verifySession } from "@/lib/jwt";
  * checks it (lib/auth.ts requireCaller). Whether the cookie's epoch is still current is checked
  * in the handlers and pages (that needs the database).
  *
+ * Guests' API (/api/g/*) and pages (/g, /invite/*) check the guest's own session (lib/guests.ts) or agent token.
+ *
  * Every response gets a per-request nonce CSP; cookie-authenticated writes must be same-origin.
  */
 const OPEN_PREFIXES = ["/api/auth/", "/api/device/"];
@@ -77,6 +79,10 @@ export async function proxy(req: NextRequest) {
   if (OPEN_EXACT.has(pathname) || pathname.startsWith("/screens/")) return pass();
   if (pathname === "/api/testers") return isSite() ? (crossSiteWrite(req) ? refused() : pass()) : NextResponse.json({ error: "not found" }, { status: 404 });
   if (OPEN_PREFIXES.some((p) => pathname.startsWith(p))) return pathname.startsWith("/api/auth/") && crossSiteWrite(req) ? refused() : pass();
+  // Guests (docs/groups.md): their API checks the guest cookie or an agent token itself (never the owner's session);
+  // their pages check the guest session. Cookie writes must be same-origin like every other.
+  if (pathname.startsWith("/api/g/")) return !req.headers.get("authorization")?.startsWith("Bearer ") && crossSiteWrite(req) ? refused() : pass();
+  if (pathname === "/g" || pathname.startsWith("/g/") || pathname.startsWith("/invite/")) return pass();
   if (SIGNED_OUT_PAGES.has(pathname)) return pass();
   if (isSite() && SITE_PAGES.has(pathname)) return pass();
   // A phone's Bearer token: the handler checks it, no cookie involved (and no CSRF exposure).

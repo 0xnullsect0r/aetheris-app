@@ -24,7 +24,7 @@ import { subKey } from "@/lib/secret";
  * work once: a spent challenge is remembered in memory until it expires.
  */
 
-export type ChallengePurpose = "register" | "login" | "second" | "reauth";
+export type ChallengePurpose = "register" | "login" | "second" | "reauth" | "guest-register" | "guest-login";
 export const CHALLENGE_COOKIE = "ae_webauthn";
 const CHALLENGE_TTL = 300;
 const AUD = "aetheris-webauthn";
@@ -75,7 +75,7 @@ declare global {
 }
 const spent = () => (globalThis.__aethSpentChallenges ??= new Map());
 
-async function signChallenge(challenge: string, purpose: ChallengePurpose): Promise<string> {
+export async function signChallenge(challenge: string, purpose: ChallengePurpose): Promise<string> {
   return new SignJWT({ chal: challenge, pur: purpose })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuer("aetheris")
@@ -164,7 +164,7 @@ export async function finishRegistration(req: Request, challenge: string, respon
  * a passkey": the browser offers whatever this site has); otherwise only that
  * user's passkeys (the second step after a password, or re-authentication).
  */
-export async function authenticationOptions(req: Request, purpose: Exclude<ChallengePurpose, "register">) {
+export async function authenticationOptions(req: Request, purpose: Exclude<ChallengePurpose, "register" | "guest-register" | "guest-login">) {
   const rp = relyingParty(req);
     const options = await generateAuthenticationOptions({ rpID: rp.rpID, userVerification: "required" });
   return { options, cookie: await signChallenge(options.challenge, purpose) };
