@@ -1,0 +1,13 @@
+/* Aetheris — Copyright (C) 2026 Ari Cummings
+   SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3) */
+/* Guests & groups admin (Settings) and the guest shell (docs/groups.md). Brand variables only. */
+.card { border: var(--border) solid var(--line); background: var(--ink-2); padding: var(--space-4); }
+.btn-danger { border: var(--border) solid var(--danger); color: var(--danger); background: transparent; padding: var(--space-2) var(--space-3); }
+.btn-danger:hover:not(:disabled) { background: var(--danger); color: var(--ink); }
+.chip-check { display: inline-flex; align-items: center; gap: var(--space-2); border: var(--border) solid var(--line); padding: var(--space-1) var(--space-2); font-size: 0.875rem; cursor: pointer; }
+.chip-check:has(input:checked) { border-color: var(--line-strong); color: var(--bone); }
+.matrix { border-collapse: collapse; font-size: 0.875rem; }
+.matrix th, .matrix td { border-bottom: var(--border) solid var(--line); padding: var(--space-2); text-align: left; vertical-align: top; }
+.matrix th[scope="row"] { display: flex; flex-direction: column; min-width: 12rem; }
+.matrix select { min-width: 8rem; }
+.grow-list { display: flex; flex-direction: column; gap: var(--space-2); list-style: none; padding: 0; }
