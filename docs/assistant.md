@@ -79,7 +79,7 @@ your own: [wakeword.md](wakeword.md).
   after the name, so "Aetheris, set a timer for five minutes" in one breath isn't cut. It asks the assistant service
   for the overlay; if Android isn't running that service, it opens Aetheris's own voice screen through a full-screen
   notification (Android opens it straight over the lock screen; "Tap to talk" otherwise).
-- **It pauses** while a voice session runs, during calls, while the Aetheris app itself is open (dictating in the app
+- **It pauses** while a voice session runs, during calls, while the Aetheris app itself is open or another app is recording (dictating
   mustn't wake it), and for an hour from its notification (**Pause 1 h**; **Turn off** switches it off). After a pause
   it forgets what it heard, so the last word can't wake it again.
 - **Starting.** On by default once paired; Android 15+ only allows an always-on microphone to start while the app is

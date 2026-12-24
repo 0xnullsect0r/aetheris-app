@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.21 (2026-12-24)
+
+- Hands-free: steps aside while another app records (dictation such as Wispr Flow, voice notes), so it no longer wakes on them
+
 ## v0.5.20 (2026-12-23)
 
 - Assistant: after a reply that asks something, it waits for the answer

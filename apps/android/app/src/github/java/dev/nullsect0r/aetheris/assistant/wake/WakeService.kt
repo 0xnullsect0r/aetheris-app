@@ -119,6 +119,8 @@ class WakeService : Service() {
         var hoBuf = ShortArray(16000 * 3)
         var hoN = 0
         val roomWin = ArrayDeque<Double>()     // recent 0.5 s levels: the room is the quietest of the last ~10 s
+        var othersAt = 0L
+        var others = false
         try {
             while (running) {
                 if (handingOver && rec != null) {
@@ -136,9 +138,18 @@ class WakeService : Service() {
                 val inCall = am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION
                 // Not while the Aetheris app itself is open: Ari's own dictation there woke it (2026-12-23).
                 val appOpen = Repo.foreground.value
-                if (paused || inCall || appOpen) {
+                // Nor while another app records: dictating with Wispr Flow (or any voice keyboard, a voice note, a
+                // call app) in another app is Ari talking, not to Aetheris. Android lists every active recording
+                // (anonymised); any that isn't this microphone counts.
+                val now = SystemClock.elapsedRealtime()
+                if (now - othersAt >= 400) {
+                    othersAt = now
+                    val mine = rec?.audioSessionId ?: -1
+                    others = runCatching { am.activeRecordingConfigurations.any { it.clientAudioSessionId != mine } }.getOrDefault(false)
+                }
+                if (paused || inCall || appOpen || others) {
                     val reason = if (inCall) "call or communication audio mode (${am.mode})" else if (sessionOpen) "voice session open"
-                        else if (appOpen) "the Aetheris app is open" else "paused"
+                        else if (appOpen) "the Aetheris app is open" else if (others) "another app is using the microphone" else "paused"
                     if (reason != why) { why = reason; Log.i(TAG, "not listening: $reason"); live.value = "Not listening: $reason" }
                     rec?.let { runCatching { it.stop() }; it.release() }; rec = null
                     Thread.sleep(300); continue
