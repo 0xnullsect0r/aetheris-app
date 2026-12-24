@@ -107,7 +107,10 @@ export function Settings(p: Props) {
 
       <Section label="Guests & groups">
         <p className="text-paper text-sm mb-2">Invite people to talk to some of your agents, in shared rooms. Their own AI can join through an agent token.</p>
-        <a className="btn btn-secondary" href="/settings/guests">Guests &amp; groups</a>
+        <div className="flex flex-wrap gap-2">
+          <a className="btn btn-secondary" href="/settings/guests">Guests &amp; groups</a>
+          <a className="btn btn-secondary" href="/settings/audit">Audit log</a>
+        </div>
       </Section>
 
       <Section label="Devices">

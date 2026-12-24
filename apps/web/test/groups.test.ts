@@ -154,3 +154,28 @@ describe("groups admin", () => {
     expect(audit.every((a) => a.actor === "owner")).toBe(true);
   });
 });
+
+describe("the audit log", () => {
+  beforeEach(owner);
+
+  it("filters by guest and group, counts a token's rows as its guest's, and exports safe CSV", async () => {
+    await groupsApi({ action: "create", name: "LGI", id: "lgi" });
+    await groupsApi({ action: "create", name: "Family", id: "family" });
+    const a = await (await guestsApi({ action: "create", name: "Guest A", groups: ["lgi", "family"] })).json();
+    const b = await (await guestsApi({ action: "create", name: "=cmd|evil", groups: ["family"] })).json();
+    const { audit } = await import("@/lib/db");
+    const { createToken } = await import("@/lib/groups");
+    const t = createToken(a.id, "Bot", ["lgi"]);
+    audit("guest.message", "5 chars", "1.2.3.4", { actor: `guest:${a.id}`, group: "lgi" });
+    audit("guest.message", "9 chars", "1.2.3.4", { actor: `token:${t.row.id}`, group: "lgi" });
+    audit("guest.message", "7 chars", "1.2.3.5", { actor: `guest:${b.id}`, group: "family" });
+    const { GET } = await import("@/app/api/audit/route");
+    const rows = async (q: string) => (await (await GET(req(`/api/audit?${q}`))).json()).rows as { action: string; actor: string; group: string }[];
+    expect((await rows(`guest=${a.id}`)).filter((r) => r.action === "guest.message").map((r) => r.actor)).toEqual([`token:${t.row.id}`, `guest:${a.id}`]);
+    expect((await rows("group=family")).filter((r) => r.action === "guest.message").map((r) => r.actor)).toEqual([`guest:${b.id}`]);
+    const csv = await (await GET(req("/api/audit?format=csv"))).text();
+    expect(csv.split("\n")[0]).toBe("time,source,action,actor,group,detail,ip");
+    expect(csv).toContain("'=cmd|evil");
+    expect(csv).not.toMatch(/,=cmd/);
+  });
+});

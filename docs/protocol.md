@@ -602,3 +602,68 @@ is already open or cold-started:
 - `aetheris://pair?server=<url>&code=<code>`: pairing (see "Devices").
 
 Anything that isn't a thread id (`main` or `project:<name>`) is ignored.
+
+## Groups and guests
+
+See [groups.md](groups.md) for the feature. The web app is the source of truth for guests, groups, memberships,
+permissions and agent tokens; the orchestrator keeps a snapshot per group.
+
+### Orchestrator endpoints (`/app/v1`, the app token)
+
+| Route | What |
+|---|---|
+| `PUT groups/{gid}` | The group's snapshot: `{name, agents: [project], default_agent, rules, members: [{id, name}], tokens: [{id, name, guest_id}], permissions: {default: {action: mode}, guests: {id: {…}}, tokens: {id: {…}}}}`. `gid` matches `^[a-z0-9][a-z0-9-]{0,39}$`. Agents may be projects that don't exist yet. |
+| `DELETE groups/{gid}` | The group is removed; its room's history is archived. |
+| `GET groups` | `{groups: [{id, name, agents: [{project, title, state}], default_agent, last}]}`; `state` is `working`, `idle` or `unknown`. |
+| `GET groups/{gid}/events?before&after&limit` | Like `threads/{t}/events`, but only `message` and `notice` events of thread `group:{gid}`. |
+| `POST groups/{gid}/messages` | `{text, to?, client_id?, attachments?}` with the required header `X-Aetheris-Actor: base64url(JSON)`: `{"type":"owner","name":…}`, `{"type":"guest","id","name"}` or `{"type":"guest_agent","id","name","guest_id"}`. `to` is one of the group's agents, `aetheris` or `room`; without it, a leading agent name (or "Aetheris,") addresses, else the default agent, else the room. 202 `{ok, event_id}`. |
+| `GET groups/{gid}/attachments/{att}` | An attachment, only if a message in that room uses it. |
+| `GET turn-policy?worker=` / `POST turn-policy/consume` | For the PreToolUse hook: the current turn's guest origin, permissions and one-shot grants. |
+| `GET groups-audit?after=<ts>` | Group audit entries: blocked tool calls, redactions, approvals, injection flags. |
+
+Room events (thread `group:{gid}`) carry, on `message`: `actor` (`{type: owner | guest | guest_agent | agent |
+aetheris, id?, name?}`), `sender_tag` (the display name: "Guest A", "Ari", "Launcher (agent)", "Aetheris") and `to`.
+Rooms also emit `working` `{project, working}`. `GET threads` never lists rooms.
+
+### Owner (web)
+
+- `GET /api/a/threads` (a browser) appends one thread per group: `{id: "group:<gid>", kind: "group", title, group:
+  {agents, default_agent, members}, last, …}`. `threads/group:<gid>/events` and `/messages` map to the routes above;
+  the owner's messages are sent with actor `owner` (`to`: `aetheris`, or the room's addressing).
+- `GET /api/groups`: the admin page's state (groups with permissions and sync state, guests with groups, open invite
+  and tokens, known projects, actions, built-in defaults). `POST /api/groups` `{action}`: `create {name, id?}`,
+  `rename {gid, name}`, `delete {gid}`*, `agents {gid, projects}`, `default {gid, project|null}`, `rules {gid,
+  rules}`*, `permission {gid, subject: default|guest:<id>|token:<id>, perm, mode|null}`*, `sync {gid?}`.
+- `POST /api/guests` `{action}`: `create {name, email?, groups}` (returns the invite `url`, shown once), `rename`,
+  `groups {id, groups}`, `invite {id}` (a new link), `revoke-invite`, `suspend`, `reactivate`, `revoke`*,
+  `token-create {id, name, groups, ttlDays?}`* (returns the `agt_…` token, shown once), `token-groups`*,
+  `token-revoke`*.
+- `POST /api/reauth` `{step: "options"}` then `{step: "confirm", response | password, code?}`: the confirmation the
+  starred actions need (10 minutes per browser session; 403 `{reauth: true}` without it).
+- `GET /api/audit?guest&group&before&limit&format=csv`: the audit log (this server's entries merged with
+  `groups-audit`).
+
+## Guest API
+
+Guests (their cookie, `ae_guest`) and their agent tokens (`Authorization: Bearer agt_…`) use only these routes. A
+group id the caller may not see is a 404. Owner routes, device routes and `/api/a/*` answer 401 to both.
+
+| Route | What |
+|---|---|
+| `POST /api/g/auth/invite` | `{token}`: who it's for and the group names; `{token, accept: true}`: spends it, resets credentials, signs in. |
+| `POST /api/g/auth/passkey/register-options`, `…/register` | A signed-in guest adds a passkey. |
+| `POST /api/g/auth/passkey/options`, `…/login` | Passkey sign-in (discoverable). |
+| `POST /api/g/auth/password` | A signed-in guest sets a password (10+ characters). |
+| `POST /api/g/auth/login` | `{name, password}`. 10 tries per 15 minutes per address. |
+| `POST /api/g/auth/logout` | |
+| `GET /api/g/me` | `{guest: {id, name}, agent: {id, name} \| null, groups: [{id, name, default_agent, agents: [{project, title, state}]}]}`; `state` is `working` or `idle`. |
+| `GET /api/g/groups/{gid}/events?before&after&limit` | Room messages and notices. |
+| `GET /api/g/stream?after=<id>` | SSE, filtered to the caller's rooms (`message`, `notice`, `working`, `reset`). |
+| `POST /api/g/groups/{gid}/messages` | `{text, to?, client_id?, attachments?}`. Guests: 30 per 10 minutes, 300 a day; tokens: 60 an hour, 500 a day. |
+| `POST /api/g/uploads?group={gid}` | Raw bytes (images, PDF, text; 10 MB, 20 a day); returns the attachment. |
+| `GET /api/g/groups/{gid}/files/{att}` | An attachment used in that room. |
+| `GET /api/g/push`, `POST /api/g/push` | Guests only: the VAPID key; `{action: "subscribe", subscription}` / `{action: "unsubscribe", endpoint}`. |
+| `/api/g/mcp` | The MCP server (Streamable HTTP), agent tokens only: `list_groups`, `read_messages`, `post_message`, `wait_for_messages` ([guest-agent.md](guest-agent.md)). |
+
+Guest pages: `/invite/<token>`, `/g/login`, `/g` (rooms), `/g/<gid>` (a room), `/g/account`; the guest app's
+manifest is `/g/manifest.webmanifest` (start `/g`) and its service worker `/g/sw.js` (scope `/g/`).
