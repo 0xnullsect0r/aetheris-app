@@ -44,6 +44,12 @@ const threads = {
   "project:route-planner": { id: "project:route-planner", kind: "project", title: "route-planner", project: "route-planner", cwd: "~/Projects/route-planner", worker: { id: "w9e01", kind: "planner", state: "suspended", turns: 4, steps: 52, activity: "", task: "Plan the route planner" }, paused: true },
 };
 const questions = {};
+const groups = {};
+const groupWorking = {};
+const lastOf = (thread) => {
+  const e = [...events].reverse().find((x) => x.thread === thread && x.kind === "message");
+  return e ? { ts: e.ts, preview: String(e.data.text || "").slice(0, 120), event_id: e.id } : null;
+};
 for (const t of Object.values(threads)) if (t.worker) t.worker = { background: { jobs: 0, waiting_on: [] }, last_activity: null, ...t.worker };
 const RECENT = 180; // seconds of recent activity that still count as background
 
@@ -413,6 +419,66 @@ http
         .reverse()
         .slice(0, limit);
       return json(res, 200, { events: hits });
+    }
+    // Group rooms (docs/groups.md): the web pushes snapshots; guests and the owner write with X-Aetheris-Actor.
+    if (seg[0] === "groups" && seg.length === 1 && req.method === "GET") {
+      return json(res, 200, { groups: Object.entries(groups).map(([id, g]) => ({ id, name: g.name, default_agent: g.default_agent, agents: g.agents.map((pr) => ({ project: pr, title: threads[`project:${pr}`]?.title ?? pr, state: groupWorking[`${id}:${pr}`] ? "working" : threads[`project:${pr}`] ? "idle" : "unknown" })), last: lastOf(`group:${id}`) })) });
+    }
+    if (seg[0] === "groups" && seg.length === 2 && req.method === "PUT") {
+      groups[seg[1]] = await body(req);
+      return json(res, 200, { ok: true });
+    }
+    if (seg[0] === "groups" && seg.length === 2 && req.method === "DELETE") {
+      delete groups[seg[1]];
+      return json(res, 200, { ok: true });
+    }
+    if (seg[0] === "groups" && seg[2] === "events" && req.method === "GET") {
+      if (!groups[seg[1]]) return json(res, 404, { error: "unknown group" });
+      const before = Number(u.searchParams.get("before") || Infinity);
+      const after = Number(u.searchParams.get("after") || 0);
+      const limit = Math.min(500, Number(u.searchParams.get("limit") || 200));
+      const all = events.filter((e) => e.thread === `group:${seg[1]}` && ["message", "notice"].includes(e.kind) && e.id < before && e.id > after);
+      return json(res, 200, { events: after ? all.slice(0, limit) : all.slice(-limit), more: all.length > limit });
+    }
+    if (seg[0] === "groups" && seg[2] === "messages" && req.method === "POST") {
+      const g = groups[seg[1]];
+      if (!g) return json(res, 404, { error: "unknown group" });
+      let actor;
+      try {
+        actor = JSON.parse(Buffer.from(String(req.headers["x-aetheris-actor"] || ""), "base64url").toString());
+      } catch {
+        return json(res, 422, { error: "X-Aetheris-Actor required" });
+      }
+      if (!actor?.type) return json(res, 422, { error: "X-Aetheris-Actor required" });
+      const b = await body(req);
+      if (!b?.text) return json(res, 422, { error: "text required" });
+      if (b.to && !(b.to === "aetheris" || b.to === "room" || g.agents.includes(b.to))) return json(res, 422, { error: "bad to" });
+      const named = g.agents.find((pr) => new RegExp(`^(${pr}|${(threads[`project:${pr}`]?.title ?? pr).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})\\s*[,:]`, "i").test(b.text));
+      const to = b.to || (/^aetheris\s*[,:]/i.test(b.text) ? "aetheris" : named || g.default_agent || "room");
+      const tag = actor.type === "owner" ? actor.name || "Ari" : actor.name;
+      const atts = Array.isArray(b.attachments) ? b.attachments.map((id) => attachments[id]?.meta).filter(Boolean) : [];
+      const thread = `group:${seg[1]}`;
+      const e = emit(thread, "message", { role: "user", text: b.text, actor, sender_tag: tag, to, client_id: b.client_id, ...(atts.length ? { attachments: atts } : {}) });
+      json(res, 202, { ok: true, event_id: e.id });
+      if (to === "room") return;
+      if (to !== "aetheris") emit(`project:${to}`, "notice", { text: `From group ${g.name} (${tag}): ${b.text.slice(0, 200)}`, level: "info" });
+      const key = `${seg[1]}:${to}`;
+      groupWorking[key] = true;
+      emit(thread, "working", { project: to, working: true }, undefined, false);
+      await sleep(/#slow/.test(b.text) ? 4000 : 900);
+      groupWorking[key] = false;
+      emit(thread, "working", { project: to, working: false }, undefined, false);
+      const title = threads[`project:${to}`]?.title ?? to;
+      if (to === "aetheris") emit(thread, "message", { role: "assistant", text: `Aetheris here. I'll pass that on (${actor.type === "owner" ? "from Ari" : "a guest request"}).`, actor: { type: "aetheris" }, sender_tag: "Aetheris" });
+      else emit(thread, "message", { role: "assistant", text: actor.type === "owner" ? `Got it, Ari.` : `Thanks ${tag}. I've noted it; anything that changes the code waits for Ari's approval.`, actor: { type: "agent", id: to, name: title }, sender_tag: `${title} (agent)` });
+      return;
+    }
+    if (seg[0] === "groups" && seg[2] === "attachments" && req.method === "GET") {
+      const used = events.some((e) => e.thread === `group:${seg[1]}` && (e.data.attachments || []).some((a) => a.id === seg[3]));
+      const a = attachments[seg[3]];
+      if (!used || !a) return json(res, 404, { error: "not found" });
+      res.writeHead(200, { "content-type": a.meta.mime || "application/octet-stream" });
+      return res.end(a.buf);
     }
     if (seg[0] === "threads" && seg[2] === "events") {
       const before = Number(u.searchParams.get("before") || Infinity);

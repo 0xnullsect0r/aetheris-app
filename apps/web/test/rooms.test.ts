@@ -1,0 +1,146 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
+import { mkdtempSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const jar = vi.hoisted(() => ({ cookies: {} as Record<string, string> }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: (name: string) => (jar.cookies[name] ? { name, value: jar.cookies[name] } : undefined) }),
+  headers: async () => new Headers(),
+}));
+
+const cookieHeader = () => Object.entries(jar.cookies).map(([k, v]) => `${k}=${v}`).join("; ");
+const req = (url: string, body?: unknown, headers: Record<string, string> = {}) =>
+  new Request(`http://aetheris.test${url}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "content-type": "application/json", "x-forwarded-for": "10.0.0.5", cookie: cookieHeader(), ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+const cookieOf = (res: Response, name: string) => new RegExp(`${name}=([^;]*)`).exec(res.headers.get("set-cookie") ?? "")?.[1];
+
+// A stand-in backend recording what the web sends it.
+const seen: { method: string; path: string; actor: unknown; body: unknown }[] = [];
+let server: Server;
+beforeAll(async () => {
+  server = createServer((r, s) => {
+    let data = "";
+    r.on("data", (c) => (data += c));
+    r.on("end", () => {
+      const a = r.headers["x-aetheris-actor"];
+      seen.push({ method: r.method!, path: r.url!, actor: a ? JSON.parse(Buffer.from(String(a), "base64url").toString()) : null, body: data ? JSON.parse(data) : null });
+      s.writeHead(r.method === "POST" ? 202 : 200, { "content-type": "application/json" });
+      if (r.url?.includes("/events")) {
+        return s.end(JSON.stringify({ events: [
+          { id: 5, ts: 1, thread: "group:dad", kind: "message", data: { role: "assistant", text: "hi", sender_tag: "Launcher (agent)", actor: { type: "agent" }, internal: "x" } },
+          { id: 6, ts: 2, thread: "group:dad", kind: "tool_call", data: { name: "Bash" } },
+        ], more: false }));
+      }
+      s.end('{"ok":true,"event_id":9}');
+    });
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const a = server.address();
+  process.env.AETHERIS_API_URL = `http://127.0.0.1:${typeof a === "object" && a ? a.port : 0}`;
+  process.env.AETHERIS_APP_TOKEN = "test-app-token";
+});
+afterAll(() => server.close());
+
+async function setup() {
+  process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "aetheris-rooms-"));
+  process.env.SECRET_KEY = "rooms-test-secret-".padEnd(48, "x");
+  process.env.PUBLIC_URL = "https://aetheris.example";
+  (await import("@/lib/db")).resetDb();
+  (await import("@/lib/ratelimit")).resetLimits();
+  jar.cookies = {};
+  seen.length = 0;
+  const groups = await import("@/lib/groups");
+  const guests = await import("@/lib/guests");
+  groups.createGroup("Dad", "dad");
+  groups.setAgents("dad", ["launcher", "docker-stack"]);
+  groups.createGroup("LGI", "lgi");
+  const g = guests.createGuest("Guest A");
+  groups.setGuestGroups(g.id, ["dad"]);
+  const { token } = guests.issueInvite(g.id);
+  const ok = await (await import("@/app/api/g/auth/invite/route")).POST(req("/api/g/auth/invite", { token, accept: true }));
+  jar.cookies = { ae_guest: cookieOf(ok, "ae_guest")! };
+  return { g, groups };
+}
+
+const post = async (gid: string, body: unknown, headers: Record<string, string> = {}) =>
+  (await import("@/app/api/g/groups/[gid]/messages/route")).POST(req(`/api/g/groups/${gid}/messages`, body, headers), { params: Promise.resolve({ gid }) });
+const events = async (gid: string, headers: Record<string, string> = {}) =>
+  (await import("@/app/api/g/groups/[gid]/events/route")).GET(req(`/api/g/groups/${gid}/events?limit=50&evil=1`, undefined, headers), { params: Promise.resolve({ gid }) });
+
+describe("guest rooms", () => {
+  beforeEach(setup);
+
+  it("a member posts; the backend is told who acts; `to` must be one of the group's agents, aetheris or room", async () => {
+    const r = await post("dad", { text: "Launcher, how's the build?", client_id: "c1" });
+    expect(r.status).toBe(202);
+    const last = seen.at(-1)!;
+    expect(last.path).toBe("/app/v1/groups/dad/messages");
+    expect(last.actor).toMatchObject({ type: "guest", name: "Guest A" });
+    expect(last.body).toEqual({ text: "Launcher, how's the build?", client_id: "c1" });
+    expect((await post("dad", { text: "x", to: "infra" })).status).toBe(422);
+    expect((await post("dad", { text: "x", to: "aetheris" })).status).toBe(202);
+    expect((await post("dad", { text: "x", to: "room" })).status).toBe(202);
+  });
+
+  it("another group, or one that doesn't exist, is 404 (nothing leaks)", async () => {
+    expect((await post("lgi", { text: "hi" })).status).toBe(404);
+    expect((await post("nope", { text: "hi" })).status).toBe(404);
+    expect((await events("lgi")).status).toBe(404);
+    expect(seen.length).toBe(0);
+  });
+
+  it("history: only messages and notices, only known fields, only the allowed query keys", async () => {
+    const r = await events("dad");
+    const body = await r.json();
+    expect(body.events).toEqual([{ id: 5, ts: 1, thread: "group:dad", kind: "message", data: { role: "assistant", text: "hi", sender_tag: "Launcher (agent)", actor: { type: "agent" } } }]);
+    expect(seen.at(-1)!.path).toBe("/app/v1/groups/dad/events?limit=50");
+  });
+
+  it("a person may post 30 messages in 10 minutes; the 31st is refused and audited", async () => {
+    for (let i = 0; i < 30; i++) expect((await post("dad", { text: `m${i}` })).status).toBe(202);
+    expect((await post("dad", { text: "one too many" })).status).toBe(429);
+    const a = (await import("@/lib/db")).all<{ action: string; actor: string; group_id: string }>("SELECT action, actor, group_id FROM audit WHERE action = 'guest.rate_limited'");
+    expect(a).toEqual([{ action: "guest.rate_limited", actor: expect.stringMatching(/^guest:\d+$/), group_id: "dad" }]);
+    const msgs = (await import("@/lib/db")).all<{ detail: string }>("SELECT detail FROM audit WHERE action = 'guest.message'");
+    expect(msgs).toHaveLength(30);
+    expect(msgs[0].detail).toBe("2 chars"); // the length, never the text
+  });
+
+  it("an agent token posts as its own sender, only in its groups, and never reaches the owner's API", async () => {
+    const { g, groups } = await import("@/lib/groups").then(async (m) => ({ groups: m, g: (await import("@/lib/guests")).listGuests()[0] }));
+    groups.setGuestGroups(g.id, ["dad", "lgi"]);
+    const { token } = groups.createToken(g.id, "Guest A's Claude", ["lgi"]);
+    jar.cookies = {};
+    const auth = { authorization: `Bearer ${token}` };
+    expect((await post("lgi", { text: "status?" }, auth)).status).toBe(202);
+    expect(seen.at(-1)!.actor).toMatchObject({ type: "guest_agent", name: "Guest A's Claude", guest_id: String(g.id) });
+    expect((await post("dad", { text: "status?" }, auth)).status).toBe(404);
+    const a = await (await import("@/app/api/a/[...path]/route")).GET(req("/api/a/threads", undefined, auth), { params: Promise.resolve({ path: ["threads"] }) });
+    expect(a.status).toBe(401);
+  });
+});
+
+describe("the guest stream filter", () => {
+  it("passes only the caller's rooms, only room kinds, and strips anything internal", async () => {
+    const { filterEvent, parseFrames } = await import("@/lib/guest-stream");
+    const mine = new Set(["dad"]);
+    expect(filterEvent({ id: 1, thread: "group:lgi", kind: "message", data: { text: "x" } }, mine)).toBeNull();
+    expect(filterEvent({ id: 2, thread: "project:launcher", kind: "message", data: { text: "x" } }, mine)).toBeNull();
+    expect(filterEvent({ id: 3, thread: "main", kind: "message", data: { text: "x" } }, mine)).toBeNull();
+    expect(filterEvent({ id: 4, thread: "group:dad", kind: "tool_call", data: { name: "Bash" } }, mine)).toBeNull();
+    expect(filterEvent({ id: 5, thread: "group:dad", kind: "thinking", data: { text: "x" } }, mine)).toBeNull();
+    const ok = filterEvent({ id: 6, ts: 1, thread: "group:dad", kind: "message", data: { role: "user", text: "hi", sender_tag: "Ari", secret: "no" } }, mine)!;
+    expect(ok).toContain("id: 6\nevent: message\n");
+    expect(JSON.parse(ok.split("data: ")[1]).data).toEqual({ role: "user", text: "hi", sender_tag: "Ari" });
+    const p = parseFrames(": ping\n\nid: 7\nevent: message\ndata: {\"a\":1}\n\nid: 8\nevent: mess");
+    expect(p.frames).toEqual([{ id: "7", event: "message", data: '{"a":1}' }]);
+    expect(p.rest).toBe("id: 8\nevent: mess");
+  });
+});

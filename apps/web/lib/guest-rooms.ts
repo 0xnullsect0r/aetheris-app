@@ -1,0 +1,107 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
+import "server-only";
+import { NextResponse } from "next/server";
+import { backendToken, backendUrl } from "@/lib/backend";
+import { audit, kvGet } from "@/lib/db";
+import { actorHeader, actorOf, type GuestCaller } from "@/lib/guest-auth";
+import type { Group } from "@/lib/groups";
+import { allowAttempt } from "@/lib/ratelimit";
+
+/**
+ * Guests' room traffic to the backend (docs/groups.md). The path is always built here from a group id the caller
+ * may see, never taken from the client; the backend is told who acts (X-Aetheris-Actor).
+ */
+
+/** Rate limits: a person, and separately their AI agent. The owner may change the person's (settings keys). */
+export function limits() {
+  const n = (k: string, d: number) => Number(kvGet(`guests.${k}`) ?? d) || d;
+  return {
+    guest: { per10m: n("msgPer10m", 30), perDay: n("msgPerDay", 300), uploadsPerDay: n("uploadsPerDay", 20) },
+    token: { perHour: 60, perDay: 500, readsPerHour: 600 },
+  };
+}
+
+/** Counts one post; a 429 response when over. Trips are audited. */
+export function postLimit(c: GuestCaller, gid: string, ip: string): NextResponse | null {
+  const L = limits();
+  const ok = c.kind === "guest"
+    ? allowAttempt(`gmsg10:${c.guest.id}`, L.guest.per10m, 10 * 60_000) && allowAttempt(`gmsgday:${c.guest.id}`, L.guest.perDay, 86_400_000)
+    : allowAttempt(`tmsgh:${c.token.id}`, L.token.perHour, 3_600_000) && allowAttempt(`tmsgday:${c.token.id}`, L.token.perDay, 86_400_000);
+  if (ok) return null;
+  audit("guest.rate_limited", c.kind === "token" ? `token ${c.token.id} post` : "post", ip, { actor: actorId(c), group: gid });
+  return NextResponse.json({ error: "Too many messages. Wait a while." }, { status: 429 });
+}
+
+export function readLimit(c: GuestCaller): NextResponse | null {
+  if (c.kind !== "token") return null;
+  if (allowAttempt(`tread:${c.token.id}`, limits().token.readsPerHour, 3_600_000)) return null;
+  return NextResponse.json({ error: "Too many reads. Wait a while." }, { status: 429 });
+}
+
+export const actorId = (c: GuestCaller) => (c.kind === "guest" ? `guest:${c.guest.id}` : `token:${c.token.id}`);
+
+async function call(path: string, init: RequestInit & { signal?: AbortSignal }, c?: GuestCaller): Promise<Response> {
+  const token = backendToken();
+  if (!token) return Response.json({ error: "AETHERIS_APP_TOKEN is not set on the web server" }, { status: 503 });
+  const headers: Record<string, string> = { authorization: `Bearer ${token}`, ...(init.headers as Record<string, string> | undefined) };
+  if (c) headers["x-aetheris-actor"] = actorHeader(actorOf(c));
+  try {
+    return await fetch(`${backendUrl()}/app/v1/${path}`, { ...init, headers, cache: "no-store" });
+  } catch {
+    return Response.json({ error: "backend unreachable" }, { status: 502 });
+  }
+}
+
+/** A room's history: messages and notices only (the backend serves nothing else for a room). */
+export async function roomEvents(gid: string, q: URLSearchParams, signal?: AbortSignal): Promise<Response> {
+  const out = new URLSearchParams();
+  for (const k of ["before", "after", "limit"]) {
+    const v = q.get(k);
+    if (v && /^\d{1,12}$/.test(v)) out.set(k, v);
+  }
+  const r = await call(`groups/${encodeURIComponent(gid)}/events${out.size ? `?${out}` : ""}`, { method: "GET", signal });
+  if (!r.ok) return new Response(r.body, { status: r.status, headers: { "content-type": "application/json" } });
+  const body = (await r.json()) as { events?: RoomEvent[]; more?: boolean };
+  return NextResponse.json({ events: (body.events ?? []).map(scrub).filter(Boolean), more: !!body.more }, { headers: { "cache-control": "no-store" } });
+}
+
+export type RoomEvent = { id?: number; ts?: number; thread?: string; kind?: string; data?: Record<string, unknown> };
+export const ROOM_KINDS = new Set(["message", "notice", "working"]);
+
+/** Only what a guest may see of an event: its kind is message/notice/working, and nothing internal in it. */
+export function scrub(e: RoomEvent): RoomEvent | null {
+  if (!e || !e.kind || !ROOM_KINDS.has(e.kind) || !e.thread?.startsWith("group:")) return null;
+  const d = e.data ?? {};
+  const keep = ["role", "text", "actor", "sender_tag", "to", "client_id", "attachments", "level", "project", "working", "imported"];
+  const data: Record<string, unknown> = {};
+  for (const k of keep) if (k in d) data[k] = d[k];
+  return { id: e.id, ts: e.ts, thread: e.thread, kind: e.kind, data };
+}
+
+/** A message from a guest or their agent. `to` must be one of the group's agents, "aetheris" or "room". */
+export async function postToRoom(c: GuestCaller, g: Group, b: { text: string; to?: string; client_id?: string; attachments?: string[] }, ip: string): Promise<Response> {
+  if (b.to && !(b.to === "aetheris" || b.to === "room" || g.agents.includes(b.to))) return NextResponse.json({ error: "to must be one of the group's agents, aetheris or room" }, { status: 422 });
+  const limited = postLimit(c, g.id, ip);
+  if (limited) return limited;
+  const r = await call(`groups/${encodeURIComponent(g.id)}/messages`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: b.text, ...(b.to ? { to: b.to } : {}), ...(b.client_id ? { client_id: b.client_id } : {}), ...(b.attachments?.length ? { attachments: b.attachments } : {}) }),
+  }, c);
+  audit("guest.message", `${b.text.length} chars${b.to ? ` to ${b.to}` : ""}${r.ok ? "" : ` (backend ${r.status})`}`, ip, { actor: actorId(c), group: g.id });
+  return new Response(r.body, { status: r.status, headers: { "content-type": "application/json" } });
+}
+
+export async function roomFile(gid: string, att: string): Promise<Response> {
+  return call(`groups/${encodeURIComponent(gid)}/attachments/${encodeURIComponent(att)}`, { method: "GET" });
+}
+
+export async function upload(c: GuestCaller, body: ArrayBuffer, type: string, name: string | null): Promise<Response> {
+  return call("attachments", { method: "POST", headers: { "content-type": type, ...(name ? { "x-filename": encodeURIComponent(name).slice(0, 300) } : {}) }, body }, c);
+}
+
+/** The backend's event stream (all threads; the caller filters). */
+export async function backendStream(since: string | null, signal: AbortSignal): Promise<Response> {
+  return call(`stream${since ? `?since=${since}` : ""}`, { method: "GET", signal });
+}

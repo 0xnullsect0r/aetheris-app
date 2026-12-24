@@ -17,6 +17,7 @@ import { ArchiveIcon, BackIcon, GearIcon, InterruptIcon, PauseIcon, PlayIcon, Sp
 import { Mark } from "@/components/Mark";
 import { computeReceipts, entriesOf, type Receipt } from "@/lib/receipts";
 import type { AeEvent, Item, ThreadState } from "@/lib/timeline";
+import { fromOthers } from "@/lib/timeline";
 import { postJson } from "@/components/api";
 import { PriorityPicker, PriorityPrompt, UsagePanel, UsageWidget } from "@/components/usage/Usage";
 import { useQuiet } from "@/lib/quiet";
@@ -60,12 +61,13 @@ function Rail({ threads, current, connected, usageAction }: { threads: ThreadInf
       <div className="rail__list">
         <PriorityPrompt u={usage} onChoose={() => setPicker("first")} />
         {threads == null ? <p className="eyebrow px-4 py-3">Loading…</p> : null}
-        {threads?.filter((t) => !t.archived).map((t, i) => {
+        {threads?.filter((t) => !t.archived).map((t, i, list) => {
           const st = threadState(t);
           const line = st === "running" || st === "background" ? rowLine(t.worker, Date.now() / 1000) : null;
           return (
             <div key={t.id}>
-              {i === 1 ? <p className="eyebrow px-4 pt-4 pb-1">Projects</p> : null}
+              {i === 1 && t.kind !== "group" ? <p className="eyebrow px-4 pt-4 pb-1">Projects</p> : null}
+              {t.kind === "group" && list[i - 1]?.kind !== "group" ? <p className="eyebrow px-4 pt-4 pb-1">Groups</p> : null}
               <Link className="tlink" href={`/chat/${encodeURIComponent(t.id)}`} aria-current={current === t.id ? "page" : undefined}>
                 <span className="tlink__name">{t.kind === "main" ? "Aetheris" : t.title}</span>
                 <span className="tlink__time">{t.last ? ago(t.last.ts) : ""}</span>
@@ -137,6 +139,19 @@ function ItemView({ item, showThinking, who, onAnswer, receipt, act, repeat }: {
       return <p className="notice" data-level={item.notice.level}>{item.notice.text}</p>;
     case "message": {
       const m = item.message;
+      if (m.role === "user" && fromOthers(m)) {
+        return (
+          <div className="msg" data-actor={m.actorType}>
+            <div className="msg__label">
+              <span className="msg__who sender-tag" data-actor={m.actorType}>{m.senderTag ?? "Guest"}</span>
+              {m.actorType === "guest_agent" ? <span className="state">AI</span> : null}
+              <span className="msg__time">{clock(m.ts)}</span>
+            </div>
+            {m.text ? <div className="msg__body">{m.text}</div> : null}
+            <ImageStrip images={m.attachments ?? []} />
+          </div>
+        );
+      }
       if (m.role === "user") {
         return (
           <div className={`msg msg--user${m.pending ? " msg--pending" : ""}${m.failed ? " msg--failed" : ""}`}>
@@ -163,7 +178,8 @@ function ItemView({ item, showThinking, who, onAnswer, receipt, act, repeat }: {
       return (
         <div className="msg">
           <div className="msg__label">
-            <span className="msg__who">{m.source === "worker" ? who : "Aetheris"}</span>
+            <span className="msg__who">{m.senderTag ?? (m.source === "worker" ? who : "Aetheris")}</span>
+            {m.actorType === "agent" ? <span className="state">agent</span> : null}
             <span className="msg__time">{clock(m.ts)}</span>
             {m.urgency && m.urgency !== "normal" && m.urgency !== "low" ? <span className="state" data-state="error">{m.urgency}</span> : null}
           </div>
@@ -322,7 +338,8 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
         </div>
       </div>
       <Composer
-        project={project}
+        project={project || info?.kind === "group"}
+        room={info?.kind === "group" ? info.title : null}
         draftKey={id}
         dictation={!!settings?.dictation}
         onSend={(text, to, attachments) => {

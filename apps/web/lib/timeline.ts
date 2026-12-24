@@ -98,6 +98,9 @@ export interface Message {
   failed?: boolean;
   urgency?: string;
   attachments: Attachment[];
+  /** Group rooms (docs/groups.md): who wrote it ("Guest A", "Ari", "Launcher (agent)") and what kind of sender. */
+  senderTag?: string;
+  actorType?: "owner" | "guest" | "guest_agent" | "agent" | "aetheris";
 }
 
 export interface Question {
@@ -211,6 +214,8 @@ function applyOne(s: ThreadState, e: AeEvent): ThreadState {
         clientId: str(d.client_id) || undefined,
         urgency: str(d.urgency) || undefined,
         attachments: attachmentsOf(d.attachments),
+        senderTag: str(d.sender_tag) || undefined,
+        actorType: actorTypeOf(d.actor),
       };
       // The echo of an optimistic message replaces it.
       if (m.clientId) {
@@ -421,3 +426,12 @@ export function nestSteps(steps: Step[]): { step: Step; children: Step[] }[] {
 export function cloneThread(s: ThreadState): ThreadState {
   return { ...s, items: [...s.items], turns: { ...s.turns }, questions: { ...s.questions } };
 }
+
+const ACTOR_TYPES = new Set(["owner", "guest", "guest_agent", "agent", "aetheris"]);
+function actorTypeOf(a: unknown): Message["actorType"] {
+  const t = a && typeof a === "object" ? (a as Record<string, unknown>).type : undefined;
+  return typeof t === "string" && ACTOR_TYPES.has(t) ? (t as Message["actorType"]) : undefined;
+}
+
+/** In a room, a message someone other than the owner wrote shows as theirs, not "You". */
+export const fromOthers = (m: Pick<Message, "actorType">) => m.actorType === "guest" || m.actorType === "guest_agent";

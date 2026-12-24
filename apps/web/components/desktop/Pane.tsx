@@ -190,6 +190,7 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
         ref={prompt}
         thread={id}
         project={project ? info?.title ?? "project" : null}
+        room={info?.kind === "group" ? { name: info.title, agent: info.group?.default_agent ?? (info.group?.agents.length === 1 ? info.group.agents[0] : null) } : null}
         workerLabel={project && info?.worker ? `(${info.worker.kind} ${info.worker.id})` : null}
         onSend={(text, to, attachments) => {
           atBottom.current = true;

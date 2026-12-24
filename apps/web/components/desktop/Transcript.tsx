@@ -9,7 +9,7 @@ import { Markdown } from "@/components/chat/Markdown";
 import { clock, FRAMES, useTicker } from "@/components/chat/TurnBlock";
 import { useWorkspace } from "@/components/desktop/context";
 import { stallText, type Receipt } from "@/lib/receipts";
-import { fmtSeconds, gerundAt, liveCounts, turnSummary, type Item, type Message, type Question, type Step, type ThinkingStep, type ToolStep, type Turn } from "@/lib/timeline";
+import { fmtSeconds, fromOthers, gerundAt, liveCounts, turnSummary, type Item, type Message, type Question, type Step, type ThinkingStep, type ToolStep, type Turn } from "@/lib/timeline";
 import { editDiff, outputPreview, repeatStamp, resultSummary, systemPreview, toolTitle, turnFlow, type Repeated } from "@/lib/workspace";
 
 /** Shared by the transcript and the inspector: an output, its first lines or all of it. */
@@ -235,6 +235,13 @@ export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canI
       return <p className="dt-notice" data-level={item.notice.level}>※ {item.notice.text} <span className="dt-notice__time">{clock(item.notice.ts)}</span></p>;
     case "message": {
       const m = item.message;
+      if (m.role === "user" && fromOthers(m)) {
+        return (
+          <div className="dt-delivery" data-actor={m.actorType}>
+            <Said m={m} who={`${m.senderTag ?? "Guest"}${m.actorType === "guest_agent" ? " · AI" : ""}`} />
+          </div>
+        );
+      }
       if (m.role === "user") {
         const from = m.source === "aetheris" ? "Aetheris → worker" : m.source && m.source !== "app" ? `via ${m.source}` : "";
         return (
@@ -262,7 +269,7 @@ export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canI
       }
       return (
         <div data-urgency={m.urgency && m.urgency !== "normal" && m.urgency !== "low" ? m.urgency : undefined} className="dt-delivery">
-          <Said m={m} who={`${m.source === "worker" ? who : "Aetheris"}${m.urgency && m.urgency !== "normal" && m.urgency !== "low" ? ` · ${m.urgency}` : ""}`} />
+          <Said m={m} who={`${m.senderTag ?? (m.source === "worker" ? who : "Aetheris")}${m.urgency && m.urgency !== "normal" && m.urgency !== "low" ? ` · ${m.urgency}` : ""}`} />
         </div>
       );
     }

@@ -73,7 +73,8 @@ export function Rail({ threads, current, split, unread, open, onToggle, onPalett
         {threads == null ? <p className="dk-rail__label">Loading…</p> : null}
         {live.map((t, i) => (
           <div key={t.id}>
-            {i === 1 ? <p className="dk-rail__label">Projects · {live.length - 1}</p> : null}
+            {i === 1 && t.kind !== "group" ? <p className="dk-rail__label">Projects · {live.filter((x) => x.kind === "project").length}</p> : null}
+            {t.kind === "group" && live[i - 1]?.kind !== "group" ? <p className="dk-rail__label">Groups · {live.filter((x) => x.kind === "group").length}</p> : null}
             <Row t={t} current={current} split={split} unread={unread(t)} compact={false} />
           </div>
         ))}

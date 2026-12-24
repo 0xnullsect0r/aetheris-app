@@ -30,6 +30,8 @@ export interface PromptProps {
   thread: string;
   /** "lapboard" for a project thread, null for main. */
   project: string | null;
+  /** A group room (docs/groups.md): its name and default agent; "worker" means the room's addressing. */
+  room?: { name: string; agent: string | null } | null;
   workerLabel: string | null;
   onSend: (text: string, to: "worker" | "aetheris" | undefined, attachments: Attachment[]) => void;
   onCommand: (name: string, arg: string) => void;
@@ -43,7 +45,7 @@ const histKey = (thread: string) => `ae:hist:${thread}`;
  * thread, Shift+Tab switches the target (worker / Aetheris) in a project thread. Images paste or
  * drop in through the same upload as the phone layout.
  */
-export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ thread, project, workerLabel, onSend, onCommand }, ref) {
+export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ thread, project, workerLabel, onSend, onCommand, room }, ref) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Pending[]>([]);
   const [note, setNote] = useState("");
@@ -105,7 +107,7 @@ export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ th
   const sel = Math.min(menuSel, Math.max(0, menu.length - 1));
   const uploading = files.some((f) => f.state === "uploading");
   const ready = files.filter((f) => f.state === "done" && f.attachment).map((f) => f.attachment!);
-  const target = project ? (to === "worker" ? `${project} worker` : `Aetheris (about ${project})`) : "Aetheris";
+  const target = room ? (to === "worker" ? `${room.agent ?? "the room"} (default, or start with an agent's name)` : `Aetheris (in ${room.name})`) : project ? (to === "worker" ? `${project} worker` : `Aetheris (about ${project})`) : "Aetheris";
 
   function remember(t: string) {
     const h = pushHistory(readHistory(localStorage.getItem(histKey(thread))), t);
@@ -139,7 +141,7 @@ export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ th
     }
     const body = p.kind === "text" ? p.text : raw;
     if (!body && !ready.length) return;
-    onSend(body, project ? to : undefined, ready);
+    onSend(body, project || room ? to : undefined, ready);
     remember(body);
     setText("");
     setFiles([]);
@@ -248,7 +250,7 @@ export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ th
           rows={1}
           value={text}
           spellCheck
-          placeholder={project ? (to === "worker" ? `Message the ${project} worker` : `Ask Aetheris about ${project}`) : "Message Aetheris"}
+          placeholder={room ? (to === "worker" ? `Message ${room.name} (as yourself)` : `Ask Aetheris in ${room.name}`) : project ? (to === "worker" ? `Message the ${project} worker` : `Ask Aetheris about ${project}`) : "Message Aetheris"}
           aria-label={`Message to ${target}`}
           onChange={(e) => {
             setText(e.target.value);

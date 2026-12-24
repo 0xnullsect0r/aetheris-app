@@ -43,6 +43,11 @@ const ROUTES: [RegExp, string, Scope | "device"][] = [
   [/^stt$/, "POST", "chat"],
   [/^attachments$/, "POST", "chat"],
   [/^attachments\/att_[0-9a-f]{8,64}$/, "GET", "status"],
+  // Group rooms (docs/groups.md), for the owner; guests reach them only through /api/g/*.
+  [/^groups$/, "GET", "status"],
+  [/^groups\/[a-z0-9][a-z0-9-]{0,39}\/events$/, "GET", "status"],
+  [/^groups\/[a-z0-9][a-z0-9-]{0,39}\/messages$/, "POST", "chat"],
+  [/^groups\/[a-z0-9][a-z0-9-]{0,39}\/attachments\/att_[0-9a-f]{8,64}$/, "GET", "status"],
   // The device channel (docs/protocol.md, "Device channel"): a paired device's own, never a browser's.
   // Reached through /api/device/channel and /api/device/results, which add who the device is.
   [/^device\/channel$/, "GET", "device"],
@@ -75,7 +80,7 @@ export function forwardRoute(segments: string[], method: string): { path: string
 /** Query keys passed through, each with its longest value (a search text may be a sentence). */
 // `profile` (stt: the voice assistant's provider) and `cleanup` (stt: the dictation polish) were once dropped here,
 // so the assistant's speech went to the default, slower recogniser.
-const QUERY_KEYS = new Map([["before", 40], ["limit", 40], ["since", 40], ["q", 200], ["thread", 300], ["profile", 40], ["cleanup", 4]]);
+const QUERY_KEYS = new Map([["before", 40], ["after", 40], ["limit", 40], ["since", 40], ["q", 200], ["thread", 300], ["profile", 40], ["cleanup", 4]]);
 
 /**
  * Forwards one request. `stream` keeps the body streaming (SSE). `device`: the paired device calling,
@@ -101,7 +106,7 @@ export function withOpening(body: ReadableStream<Uint8Array> | null): ReadableSt
   });
 }
 
-export async function forward(req: Request, path: string, device?: Device | null): Promise<Response> {
+export async function forward(req: Request, path: string, device?: Device | null, extra?: { headers?: Record<string, string>; body?: string }): Promise<Response> {
   const token = backendToken();
   if (!token) return Response.json({ error: "AETHERIS_APP_TOKEN is not set on the web server" }, { status: 503 });
   const inUrl = new URL(req.url);
@@ -142,10 +147,11 @@ export async function forward(req: Request, path: string, device?: Device | null
     const name = req.headers.get("x-filename");
     if (name) headers["x-filename"] = encodeURIComponent(decodeURIComponentSafe(name)).slice(0, 300);
   } else if (req.method === "POST" || req.method === "PUT") {
-    body = await req.text();
+    body = extra?.body ?? (await req.text());
     if (body.length > 256_000) return Response.json({ error: "too large" }, { status: 413 });
     headers["content-type"] = "application/json";
   }
+  Object.assign(headers, extra?.headers ?? {});
   let res: Response;
   try {
     res = await fetch(out, { method: req.method, headers, body, signal: req.signal, cache: "no-store" });
@@ -159,7 +165,7 @@ export async function forward(req: Request, path: string, device?: Device | null
       headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" },
     });
   }
-  if (path.startsWith("attachments/") && res.ok) {
+  if ((path.startsWith("attachments/") || /^groups\/[^/]+\/attachments\//.test(path)) && res.ok) {
     // Immutable by id; private (only the owner's browser caches it). nosniff: served as the stored type only.
     return new Response(res.body, {
       status: 200,
