@@ -56,6 +56,12 @@ export function classify(e: AeEvent, settings = { notifyMessages: true, notifyQu
     if (!body) return null;
     return { v: 1, kind: "message", thread: e.thread, title: e.thread === "main" ? "Aetheris" : `Aetheris · ${threadTitle(e.thread)}`, body, event_id: e.id };
   }
+  // Groups (docs/groups.md): "major things" (an approval asked, a blocked action, an injection-looking guest message,
+  // a redaction) come as main-thread notices marked for push. Always pushed: they need the owner.
+  if (e.kind === "notice" && str(d.source) === "group_alert" && d.push === true) {
+    const body = clip(str(d.text));
+    return body ? { v: 1, kind: "message", thread: e.thread, title: "Aetheris · groups", body, event_id: e.id } : null;
+  }
   // A question reaches both the project thread and main: notify once, for the project's copy.
   if (e.kind === "question" && settings.notifyQuestions && (e.thread !== "main" || !str(d.project))) {
     return { v: 1, kind: "question", thread: e.thread, title: `Question · ${str(d.project) || threadTitle(e.thread)}`, body: clip(str(d.question), 600), event_id: e.id, qid: str(d.qid), options: Array.isArray(d.options) ? d.options.filter((o): o is string => typeof o === "string").slice(0, 5) : [] };

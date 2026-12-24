@@ -170,3 +170,12 @@ describe("guests' Web Push", () => {
     expect((await GET(req("/api/g/push", undefined, { authorization: `Bearer ${token}` }))).status).toBe(401);
   });
 });
+
+describe("owner push for group alerts", () => {
+  it("a group_alert notice marked push reaches the owner's phones; other notices don't", async () => {
+    const { classify } = await import("@/lib/push");
+    expect(classify({ id: 9, ts: 1, thread: "main", kind: "notice", data: { text: "Guest A asks to push in Dad", source: "group_alert", push: true } }))
+      .toEqual({ v: 1, kind: "message", thread: "main", title: "Aetheris · groups", body: "Guest A asks to push in Dad", event_id: 9 });
+    expect(classify({ id: 10, ts: 1, thread: "main", kind: "notice", data: { text: "x", level: "info" } })).toBeNull();
+  });
+});
