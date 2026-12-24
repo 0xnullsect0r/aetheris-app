@@ -113,7 +113,16 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
 
     fun start() {
         if (job != null) return
-        job = scope.launch(Dispatchers.Main) { run() }
+        job = scope.launch(Dispatchers.Main) {
+            // The sheet shows the reply as it is spoken, and "speaking" when audio really plays (not when text arrives).
+            val ui = launch { out.shown.collect { t -> state.update { it.copy(reply = t) } } }
+            val playing = launch {
+                out.speaking.collect { on ->
+                    if (on) state.update { it.copy(phase = Phase.SPEAKING, doing = null, note = if (out.fallbackVoice.value) "Fallback voice" else it.note) }
+                }
+            }
+            try { run() } finally { ui.cancel(); playing.cancel() }
+        }
     }
 
     /** Close now (tap outside, back, the sheet hidden). */
@@ -195,6 +204,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
             }
             misses = 0
             earcons.heard()
+            out.newReply()
             state.update { it.copy(heard = text, reply = "", phase = Phase.THINKING, doing = "Sending it to Aetheris") }
             if (Closing.isClosing(text)) return
             val turn = brainTurn(text)
@@ -296,8 +306,8 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
         val reply = StringBuilder()
         fun doing(d: String?) { if (state.value.doing != d) state.update { it.copy(doing = d) } }
         fun speak(parts: List<String>) {
+            // Queued for the voice; the sheet shows each sentence as it is spoken (SpeechOut.shown).
             parts.forEach { out.say(it); reply.append(if (reply.isEmpty()) "" else " ").append(it) }
-            if (parts.isNotEmpty()) state.update { it.copy(phase = Phase.SPEAKING, reply = reply.toString(), doing = null, note = if (out.fallbackVoice.value) "Fallback voice" else it.note) }
         }
         while (true) {
             val e = withTimeoutOrNull(500) { events.receive() }
@@ -307,7 +317,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
                 val quiet = System.currentTimeMillis() - lastEvent
                 if (!fed && quiet > 8_000) doing(if (quiet > 25_000) "Still working… this one is slow" else "Still working…")
                 val busy = requestsInFlight.get() > 0
-                if (!fed && !busy && !filler && waited > FILLER_MS) { filler = true; out.say("On it.") }
+                if (!fed && !busy && !filler && waited > FILLER_MS) { filler = true; out.say("On it.", show = false) }
                 if (!fed && !busy && waited > SLOW_MS) return Turn.Slow
                 if (waited > MAX_TURN_MS) { speak(chunker.finish()); return Turn.Done }
                 continue
@@ -407,7 +417,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
     private suspend fun askYesNo(question: String): Confirm.Answer = coroutineScope {
         out.drain()
         state.update { it.copy(phase = Phase.CONFIRMING, question = question, doing = null) }
-        out.say(question); out.drain()
+        out.say(question, show = false); out.drain()      // the question shows on its own line
         val t = CompletableDeferred<Confirm.Answer>().also { tap = it }
         val voice = async {
             val clip = listen(followUp = false, noSpeechMs = 6000) ?: return@async Confirm.Answer.UNCLEAR
@@ -459,7 +469,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
         val d = CompletableDeferred<Boolean>().also { retryTap = it }
         val again = withTimeoutOrNull(20_000) { d.await() } ?: false
         retryTap = null
-        if (again) state.update { it.copy(note = null, reply = "") }
+        if (again) { out.newReply(); state.update { it.copy(note = null, reply = "") } }
         return again
     }
 
@@ -481,8 +491,8 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
     }
 
     private fun say(text: String) {
-        out.say(text)
-        state.update { it.copy(phase = Phase.SPEAKING, reply = text) }
+        out.newReply()
+        out.say(text)          // shown as it is spoken
     }
 
     private fun takeFocus() {

@@ -35,10 +35,17 @@ class SpeechOut(private val ctx: Context, private val scope: CoroutineScope, pri
     /** The brain answered with its fallback voice, or the phone is speaking. */
     val fallbackVoice = MutableStateFlow(false)
     val speaking = MutableStateFlow(false)
+    /**
+     * The reply as far as it has been spoken: it grows only while audio plays (by playback position, or the phone
+     * voice's word callbacks), so the sheet types the reply out in step with the voice and nothing shows before the
+     * voice starts (it used to appear about a second early). Frozen where speech stops (barge-in, close).
+     */
+    val shown = MutableStateFlow("")
+    private var spokenBase = ""        // the clips of this reply already spoken in full
 
-    private class Clip(val file: File?, val text: String)
+    private class Clip(val file: File?, val text: String, val show: Boolean)
 
-    private var texts = Channel<String>(Channel.UNLIMITED)
+    private var texts = Channel<Pair<String, Boolean>>(Channel.UNLIMITED)
     private var jobs = listOf<Job>()
     private var player: MediaPlayer? = null
     private var tts: TextToSpeech? = null
@@ -49,11 +56,11 @@ class SpeechOut(private val ctx: Context, private val scope: CoroutineScope, pri
     init { startPipeline() }
 
     private fun startPipeline() {
-        val t = Channel<String>(Channel.UNLIMITED)
+        val t = Channel<Pair<String, Boolean>>(Channel.UNLIMITED)
         texts = t
         val clips = Channel<Clip>(1)   // fetch one ahead of the one playing
         jobs = listOf(
-            scope.launch(Dispatchers.IO) { for (s in t) clips.send(fetch(s)) },
+            scope.launch(Dispatchers.IO) { for ((s, show) in t) clips.send(fetch(s, show)) },
             scope.launch(Dispatchers.Main) {
                 for (c in clips) {
                     speaking.value = true
@@ -63,10 +70,26 @@ class SpeechOut(private val ctx: Context, private val scope: CoroutineScope, pri
         )
     }
 
-    fun say(text: String) {
+    /** Queue a sentence; [show]: it becomes part of the shown reply as it is spoken (not fillers or questions). */
+    fun say(text: String, show: Boolean = true) {
         if (text.isBlank()) return
         pending.update { it + 1 }
-        texts.trySend(text)
+        texts.trySend(text to show)
+    }
+
+    /** A new reply begins: the shown text starts empty. */
+    fun newReply() { spokenBase = ""; shown.value = "" }
+
+    private fun reveal(c: Clip, fraction: Double) {
+        if (!c.show) return
+        val part = dev.nullsect0r.aetheris.core.assistant.Reveal.upTo(c.text, fraction)
+        shown.value = if (spokenBase.isEmpty()) part else if (part.isEmpty()) spokenBase else "$spokenBase $part"
+    }
+
+    private fun finished(c: Clip) {
+        if (!c.show) return
+        spokenBase = if (spokenBase.isEmpty()) c.text else "$spokenBase ${c.text}"
+        shown.value = spokenBase
     }
 
     /** Wait until everything queued has been spoken. */
@@ -89,44 +112,55 @@ class SpeechOut(private val ctx: Context, private val scope: CoroutineScope, pri
         runCatching { tts?.shutdown() }; tts = null
     }
 
-    private fun fetch(text: String): Clip {
-        if (local) return Clip(null, text)
-        val a = api() ?: return Clip(null, text).also { local = true }
+    private fun fetch(text: String, show: Boolean): Clip {
+        if (local) return Clip(null, text, show)
+        val a = api() ?: return Clip(null, text, show).also { local = true }
         return try {
             val audio = a.ttsProfile(text)
             fallbackVoice.value = audio.fallback
             val f = File(ctx.cacheDir, "assist-${seq.incrementAndGet() % 4}." + if (audio.type.contains("ogg")) "ogg" else "mp3")
             f.writeBytes(audio.bytes)
-            Clip(f, text)
+            Clip(f, text, show)
         } catch (e: Exception) {
             local = true          // the rest of this session speaks on the phone (no second wait for a dead brain)
-            Clip(null, text)
+            Clip(null, text, show)
         }
     }
 
     private suspend fun play(c: Clip) {
-        if (c.file == null) { fallbackVoice.value = true; speakLocal(c.text); return }
+        if (c.file == null) { fallbackVoice.value = true; speakLocal(c); return }
+        var ticker: Job? = null
         suspendCancellableCoroutine { cont ->
             val mp = MediaPlayer()
             player = mp
             try {
                 mp.setAudioAttributes(ATTRS)
                 mp.setDataSource(c.file.absolutePath)
-                mp.setOnCompletionListener { if (cont.isActive) cont.resume(Unit) }
-                mp.setOnErrorListener { _, _, _ -> if (cont.isActive) cont.resume(Unit); true }
+                mp.setOnCompletionListener { if (cont.isActive) { finished(c); cont.resume(Unit) } }
+                mp.setOnErrorListener { _, _, _ -> if (cont.isActive) { finished(c); cont.resume(Unit) }; true }
                 mp.prepare()
                 mp.start()
+                // Type out as it plays: the share of the clip played so far, every 50 ms.
+                val dur = mp.duration.coerceAtLeast(1)
+                ticker = scope.launch(Dispatchers.Main) {
+                    while (true) {
+                        val pos = runCatching { mp.currentPosition }.getOrNull() ?: break
+                        reveal(c, pos.toDouble() / dur)
+                        kotlinx.coroutines.delay(50)
+                    }
+                }
             } catch (e: Exception) {
-                if (cont.isActive) cont.resume(Unit)
+                if (cont.isActive) { finished(c); cont.resume(Unit) }
             }
             cont.invokeOnCancellation { runCatching { mp.stop() } }
         }
+        ticker?.cancel()
         runCatching { player?.release() }
         player = null
     }
 
     /** The phone's text-to-speech, waiting until it has finished the utterance. */
-    private suspend fun speakLocal(text: String) {
+    private suspend fun speakLocal(c: Clip) {
         val engine = tts ?: withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { cont ->
                 var created: TextToSpeech? = null
@@ -136,14 +170,18 @@ class SpeechOut(private val ctx: Context, private val scope: CoroutineScope, pri
                 }
             }
         }?.also { tts = it }
-        if (engine == null || ttsReady != true) return
+        if (engine == null || ttsReady != true) { finished(c); return }
         engine.setAudioAttributes(ATTRS)
         val id = "a${seq.incrementAndGet()}"
-        val text = Pronounce.spoken(text)
+        val text = Pronounce.spoken(c.text)
         suspendCancellableCoroutine { cont ->
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
-                override fun onDone(utteranceId: String?) { if (utteranceId == id && cont.isActive) cont.resume(Unit) }
+                // The word being said right now (the engine reports ranges in the text it was given).
+                override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                    if (utteranceId == id) scope.launch(Dispatchers.Main) { reveal(c, dev.nullsect0r.aetheris.core.assistant.Reveal.fraction(end, text.length)) }
+                }
+                override fun onDone(utteranceId: String?) { if (utteranceId == id && cont.isActive) { scope.launch(Dispatchers.Main) { finished(c) }; cont.resume(Unit) } }
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) { if (utteranceId == id && cont.isActive) cont.resume(Unit) }
                 override fun onStop(utteranceId: String?, interrupted: Boolean) { if (utteranceId == id && cont.isActive) cont.resume(Unit) }

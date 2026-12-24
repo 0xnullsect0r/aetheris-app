@@ -290,3 +290,22 @@ class AssistantHealthTest {
         assertEquals(AssistantHealth.State.NOT_CHOSEN, AssistantHealth.classify(held = false, selected = false, bound = false))
     }
 }
+
+class RevealTest {
+    private val s = "Your tea timer is set for ten minutes."
+
+    @Test fun nothingBeforeTheAudioStarts() = assertEquals("", Reveal.upTo(s, 0.0))
+
+    @Test fun wholeWordsAsItPlays() {
+        assertEquals("Your", Reveal.upTo(s, 0.05))
+        assertEquals("Your tea timer", Reveal.upTo(s, 0.33))
+        assertEquals(s, Reveal.upTo(s, 1.0))
+        var last = ""
+        for (i in 0..100) { val r = Reveal.upTo(s, i / 100.0); assertTrue(r.startsWith(last)); last = r }   // only ever grows
+    }
+
+    @Test fun phoneVoiceRangesMapByProportion() {
+        assertEquals(0.5, Reveal.fraction(10, 20), 1e-9)
+        assertEquals(1.0, Reveal.fraction(5, 0), 1e-9)
+    }
+}
