@@ -4,6 +4,12 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.25 (2026-12-24)
+
+- Guests and agent groups (docs/groups.md): invite people to talk to some of your agents in shared rooms with sender tags; guests sign in with a passkey or password through a single-use invite link and see only their rooms; per-group rules and permissions (allow / ask / deny, enforced by the orchestrator); Settings → Guests & groups and Settings → Audit log; rooms in the owner's chat under Groups
+- A guest's own AI can join through an agent token and the rooms MCP server (docs/guest-agent.md)
+- The guest app installs to an iPhone's Home Screen and can notify when an agent or the owner replies
+
 ## v0.5.24 (2026-12-24)
 
 - Hands-free: hears "Aetheris" right after silence too (a faint noise floor under the microphone input: 9 of 12 test sentences after digital silence instead of 2)
