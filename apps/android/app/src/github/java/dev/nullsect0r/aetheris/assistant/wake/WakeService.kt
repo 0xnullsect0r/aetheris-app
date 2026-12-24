@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import dev.nullsect0r.aetheris.MainActivity
 import dev.nullsect0r.aetheris.R
 import dev.nullsect0r.aetheris.assistant.AetherisVoiceService
@@ -105,17 +106,27 @@ class WakeService : Service() {
         var lastNear = 0L
         var clipAt = 0L
         var clipTag = ""
+        // Live debug (tag AetherisWake, and Settings → Voice): the best score and the input level every 0.5 s.
+        var winMax = 0f
+        var winSq = 0.0
+        var winN = 0
+        var winAt = SystemClock.elapsedRealtime()
+        var why = ""
         try {
             while (running) {
                 val inCall = am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION
                 if (paused || inCall) {
+                    val reason = if (inCall) "call or communication audio mode (${am.mode})" else if (sessionOpen) "voice session open" else "paused"
+                    if (reason != why) { why = reason; Log.i(TAG, "not listening: $reason"); live.value = "Not listening: $reason" }
                     rec?.let { runCatching { it.stop() }; it.release() }; rec = null
                     Thread.sleep(300); continue
                 }
+                if (why.isNotEmpty()) { Log.i(TAG, "listening again (was: $why)"); why = "" }
                 if (rec == null) {
                     rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, 16000 * 2)
-                    if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); rec = null; Thread.sleep(2000); continue }
+                    if (rec.state != AudioRecord.STATE_INITIALIZED) { Log.w(TAG, "the microphone didn't open"); rec.release(); rec = null; Thread.sleep(2000); continue }
                     rec.startRecording()
+                    Log.i(TAG, "microphone opened: ${rec.sampleRate} Hz, source VOICE_RECOGNITION, session ${rec.audioSessionId}")
                 }
                 val n = rec.read(buf, 0, buf.size)
                 if (n <= 0) { Thread.sleep(20); continue }
@@ -123,6 +134,16 @@ class WakeService : Service() {
                 keep(buf, n)
                 val hit = engine.accept(if (n == f.size) f else f.copyOf(n))
                 val t = SystemClock.elapsedRealtime()
+                for (i in 0 until n) winSq += f[i] * f[i]
+                winN += n
+                if (engine.score > winMax) winMax = engine.score
+                if (t - winAt >= 500) {
+                    val db = 10 * kotlin.math.log10(winSq / winN.coerceAtLeast(1) + 1e-12)
+                    val line = "score max %.2f, mic %.0f dB (threshold %.2f)".format(winMax, db, Repo.prefs.wakeThreshold)
+                    Log.i(TAG, line)
+                    live.value = line
+                    winMax = 0f; winSq = 0.0; winN = 0; winAt = t
+                }
                 // A near miss (the model half-heard its name): logged with its score and kept as a clip, so missed
                 // attempts become training data (Settings → Voice → Share wake-word clips).
                 if (hit == null && engine.score >= NEAR && t - lastNear > 2000 && t - lastHit > 2500) {
@@ -203,6 +224,9 @@ class WakeService : Service() {
         private const val NEAR = 0.15f
         private const val MAX_CLIPS = 200
         @Volatile var sessionOpen = false
+        private const val TAG = "AetherisWake"
+        /** The latest live line (Settings → Voice shows it while hands-free runs). */
+        val live = kotlinx.coroutines.flow.MutableStateFlow("")
     }
 }
 
@@ -233,6 +257,9 @@ object WakeWord {
                 .setContentIntent(pi).setAutoCancel(true).build())
         }
     }
+
+    /** The live debug line ("score max 0.12, mic -52 dB"), empty when not running. */
+    val live: kotlinx.coroutines.flow.StateFlow<String> get() = WakeService.live
 
     fun clipDir(ctx: Context): File = File(ctx.filesDir, "wake-clips").apply { mkdirs() }
 

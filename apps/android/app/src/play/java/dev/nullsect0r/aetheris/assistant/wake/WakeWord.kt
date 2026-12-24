@@ -8,6 +8,7 @@ import android.content.Context
 /** Play build: no hands-free wake word yet (Google Play needs a declaration for an always-on microphone service). */
 object WakeWord {
     const val available = false
+    val live: kotlinx.coroutines.flow.StateFlow<String> = kotlinx.coroutines.flow.MutableStateFlow("")
     @Suppress("UNUSED_PARAMETER") fun start(ctx: Context, why: String) {}
     @Suppress("UNUSED_PARAMETER") fun stop(ctx: Context) {}
     @Suppress("UNUSED_PARAMETER") fun sessionStarted(ctx: Context) {}

@@ -94,6 +94,8 @@ fun AssistantSettings(demo: Boolean) {
             )
         }
         if (dev.nullsect0r.aetheris.assistant.wake.WakeWord.available) {
+            val live by dev.nullsect0r.aetheris.assistant.wake.WakeWord.live.collectAsState()
+            if (live.isNotEmpty()) Text("Hands-free now: $live", style = AeType.monoSmall, color = Ae.c.label)
             Spacer(Modifier.height(8.dp))
             // The near misses and hits it kept (3 s each, on the phone only), for training the next model on this voice.
             SecondaryButton("Share wake-word clips", {
