@@ -172,6 +172,7 @@ export function startNotifier() {
             }
             const p = classify(e, getSettings());
             if (p) await sendToDevices(p);   // each device skipped while the owner is active on another client
+            if (e.thread?.startsWith("group:")) await (await import("@/lib/guest-push")).notifyRoom(e).catch(() => 0);
             if (e.id) kvSet("push.since", String(e.id));
           }
         }

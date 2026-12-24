@@ -157,6 +157,17 @@ export const MIGRATIONS: Migration[] = [
   CREATE INDEX audit_actor ON audit(actor);
   CREATE INDEX audit_group ON audit(group_id);
   `,
+  // Guests' Web Push (docs/groups.md): the installed guest app's push subscriptions (iOS 16.4+ home-screen apps).
+  `
+  CREATE TABLE guest_push (
+    endpoint   TEXT PRIMARY KEY,
+    guest_id   INTEGER NOT NULL REFERENCES guests(id) ON DELETE CASCADE,
+    p256dh     TEXT NOT NULL,
+    auth       TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    failures   INTEGER NOT NULL DEFAULT 0
+  );
+  `,
 ];
 
 declare global {

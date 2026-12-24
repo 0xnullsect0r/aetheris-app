@@ -144,3 +144,29 @@ describe("the guest stream filter", () => {
     expect(p.rest).toBe("id: 8\nevent: mess");
   });
 });
+
+describe("guests' Web Push", () => {
+  beforeEach(setup);
+
+  it("agents, Aetheris and the owner notify the room; guests' own messages and other threads don't", async () => {
+    const { roomNotification } = await import("@/lib/guest-push");
+    const n = roomNotification({ id: 3, thread: "group:dad", kind: "message", data: { role: "assistant", text: "**Build** is green", sender_tag: "Launcher (agent)", actor: { type: "agent" } } });
+    expect(n).toEqual({ gid: "dad", except: null, payload: { title: "Dad", body: "Launcher: Build is green", url: "/g/dad", tag: "room-dad" } });
+    expect(roomNotification({ id: 4, thread: "group:dad", kind: "message", data: { text: "hi", actor: { type: "owner" }, sender_tag: "Ari" } })?.payload.body).toBe("Ari: hi");
+    expect(roomNotification({ id: 5, thread: "group:dad", kind: "message", data: { text: "hi", actor: { type: "guest" } } })).toBeNull();
+    expect(roomNotification({ id: 6, thread: "project:launcher", kind: "message", data: { text: "hi", actor: { type: "agent" } } })).toBeNull();
+    expect(roomNotification({ id: 7, thread: "group:nope", kind: "message", data: { text: "hi", actor: { type: "agent" } } })).toBeNull();
+  });
+
+  it("a guest subscribes; an agent token can't", async () => {
+    const { POST, GET } = await import("@/app/api/g/push/route");
+    expect((await GET(req("/api/g/push"))).status).toBe(200);
+    const sub = { endpoint: "https://push.example/abc", keys: { p256dh: "BPk", auth: "au" } };
+    expect((await POST(req("/api/g/push", { action: "subscribe", subscription: sub }))).status).toBe(200);
+    expect((await import("@/lib/db")).all("SELECT endpoint FROM guest_push")).toEqual([{ endpoint: "https://push.example/abc" }]);
+    const { listGuests } = await import("@/lib/guests");
+    const { token } = (await import("@/lib/groups")).createToken(listGuests()[0].id, "Bot", ["dad"]);
+    jar.cookies = {};
+    expect((await GET(req("/api/g/push", undefined, { authorization: `Bearer ${token}` }))).status).toBe(401);
+  });
+});
