@@ -23,7 +23,11 @@ class Endpointer(
     private val startFrames: Int = 3,
     private val marginDb: Double = 9.0,
     private val keepMarginDb: Double = 6.0,
+    /** The room level when it's already known (dBFS): the wake word's hand-over audio starts mid-speech, so the first
+     *  250 ms can't be used to measure the room. */
+    knownFloorDb: Double? = null,
 ) {
+    private val calibrated = knownFloorDb != null
     enum class State { WAITING, SPEAKING, DONE_SPEECH, DONE_SILENCE, DONE_MAX }
 
     var state = State.WAITING
@@ -39,7 +43,7 @@ class Endpointer(
         private set
     /** The room level it settled on (dBFS), for the log. */
     val floorDb get() = noiseDb
-    private var noiseDb = -60.0
+    private var noiseDb = knownFloorDb ?: -60.0
     /** Milliseconds of audio before the speech started (to trim the clip). */
     var speechStartMs = -1
         private set
@@ -58,7 +62,7 @@ class Endpointer(
             State.WAITING -> {
                 // The room level: the first 250 ms only measure it (speech can't start on the room's own noise
                 // before the floor is known); after that it follows the quiet frames slowly, so a word doesn't raise it.
-                if (elapsedMs <= CALIBRATE_MS) {
+                if (!calibrated && elapsedMs <= CALIBRATE_MS) {
                     // The room's typical level: the lower quarter of these frames (speech has gaps). Not the very
                     // quietest frame: ordinary noise sits 3-5 dB above that, and then counted as "still speaking".
                     calib += db

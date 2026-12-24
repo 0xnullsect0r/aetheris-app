@@ -58,9 +58,14 @@ import dev.nullsect0r.aetheris.ui.theme.reducedMotion
 @Composable
 fun AssistSheet(c: Conversation, onDismiss: () -> Unit) {
     val s by c.state.collectAsState()
+    // A tap on the backdrop closes the sheet, but not in its first 1.5 s: a hand on the phone as the wake word opens
+    // it closed the session before Ari could speak (2026-12-23).
+    val shownAt = remember { android.os.SystemClock.elapsedRealtime() }
     Box(
         Modifier.fillMaxSize().background(Ae.c.scrim)
-            .clickable(remember { MutableInteractionSource() }, null) { onDismiss() },
+            .clickable(remember { MutableInteractionSource() }, null) {
+                if (android.os.SystemClock.elapsedRealtime() - shownAt > 1_500) onDismiss()
+            },
         contentAlignment = Alignment.BottomCenter,
     ) {
         Column(

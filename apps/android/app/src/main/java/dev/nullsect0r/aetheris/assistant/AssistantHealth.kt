@@ -69,7 +69,7 @@ object AssistantHealth {
     /** The phone's own page for choosing the assistant (Digital assistant app on a Pixel). */
     fun pickerIntent(): Intent = Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    private fun notifyStale(ctx: Context) {
+    fun notifyStale(ctx: Context) {
         if (!Notifier.canPost(ctx)) return
         Notifier.createChannels(ctx)
         val pi = PendingIntent.getActivity(ctx, NOTE_ID, pickerIntent(), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

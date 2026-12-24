@@ -27,6 +27,7 @@ class AssistActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        getSystemService(android.app.NotificationManager::class.java).cancel(7304)   // the wake word's "tap to talk"
         Repo.init(applicationContext)
         // Prefer the real overlay (it works the same everywhere, over the lock screen too) when Aetheris holds the
         // assistant role.
@@ -35,7 +36,9 @@ class AssistActivity : ComponentActivity() {
         if (active && AetherisVoiceService.show()) { AssistLog.i("assist activity: handed to the assistant overlay"); finish(); return }
         AssistLog.i("assist activity: own sheet (selected $active, service bound ${AetherisVoiceService.instance != null})")
         if (active) AssistantHealth.check(this)   // selected but not bound: the stale state, logged
-        if (locked) setShowWhenLocked(true)
+        if (locked) { setShowWhenLocked(true); setTurnScreenOn(true) }
+        dev.nullsect0r.aetheris.assistant.wake.WakeWord.sessionStarted(this)   // the wake word lets go of the microphone
+        ownSheet = true
         enableEdgeToEdge()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) begin()
         else askMic.launch(Manifest.permission.RECORD_AUDIO)
@@ -51,9 +54,12 @@ class AssistActivity : ComponentActivity() {
         c.start()
     }
 
+    private var ownSheet = false
+
     override fun onDestroy() {
         conversation?.stop()
         conversation = null
+        if (ownSheet) dev.nullsect0r.aetheris.assistant.wake.WakeWord.sessionEnded(this)
         super.onDestroy()
     }
 

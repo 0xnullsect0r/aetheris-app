@@ -214,14 +214,17 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
     // ---- listening
 
     private suspend fun listen(followUp: Boolean, noSpeechMs: Int = FOLLOW_UP_MS): ShortArray? = micLock.withLock {
-        val ep = Endpointer(hangoverMs = Repo.prefs.assistantPauseMs, noSpeechMs = noSpeechMs)
+        // Opened by the wake word: what it heard after the name comes first (and its room level).
+        val handover = if (!followUp) dev.nullsect0r.aetheris.assistant.wake.WakeWord.takeHandover() else null
+        handover?.let { AssistLog.i("wake hand-over: ${it.first.size / 16} ms of audio after the name, room ${"%.0f".format(it.second)} dB") }
+        val ep = Endpointer(hangoverMs = Repo.prefs.assistantPauseMs, noSpeechMs = noSpeechMs, knownFloorDb = handover?.second)
         val playing = followUp && BARGE_IN && out.pending.value > 0
         if (!playing) state.update { it.copy(phase = Phase.LISTENING, level = 0f) }
         coroutineScope {
             val rearm = if (playing) launch { out.drain(); ep.rearm(); state.update { it.copy(phase = Phase.LISTENING) } } else null
             try {
                 val t0 = System.currentTimeMillis()
-                mic.record(ep, echoCancel = BARGE_IN,
+                mic.record(ep, echoCancel = BARGE_IN, preroll = handover?.first,
                     onLevel = { db -> state.update { it.copy(level = ((db + 60) / 50).toFloat().coerceIn(0f, 1f)) } },
                     onSpeechStart = { if (playing) out.stop(); state.update { it.copy(phase = Phase.HEARING) } })
                     .also { clip ->

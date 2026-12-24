@@ -112,16 +112,38 @@ class WakeService : Service() {
         var winN = 0
         var winAt = SystemClock.elapsedRealtime()
         var why = ""
+        // After a hit the microphone stays open until the voice session starts (2 s at most): what Ari says right
+        // after the name ("Aetheris, one thing I want to do is ...") is handed to the session instead of lost.
+        var handingOver = false
+        var hoUntil = 0L
+        var hoBuf = ShortArray(16000 * 3)
+        var hoN = 0
+        val roomWin = ArrayDeque<Double>()     // recent 0.5 s levels: the room is the quietest of the last ~10 s
         try {
             while (running) {
+                if (handingOver && rec != null) {
+                    val n = rec.read(buf, 0, buf.size)
+                    if (n > 0 && hoN + n <= hoBuf.size) { System.arraycopy(buf, 0, hoBuf, hoN, n); hoN += n }
+                    if (sessionOpen || SystemClock.elapsedRealtime() > hoUntil || hoN + buf.size > hoBuf.size) {
+                        handover = hoBuf.copyOf(hoN) to (roomWin.minOrNull() ?: -60.0)
+                        handoverPending = false
+                        Log.i(TAG, "handed ${hoN / 16} ms of audio after the name to the voice session")
+                        handingOver = false
+                        runCatching { rec.stop() }; rec.release(); rec = null
+                    }
+                    continue
+                }
                 val inCall = am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION
-                if (paused || inCall) {
-                    val reason = if (inCall) "call or communication audio mode (${am.mode})" else if (sessionOpen) "voice session open" else "paused"
+                // Not while the Aetheris app itself is open: Ari's own dictation there woke it (2026-12-23).
+                val appOpen = Repo.foreground.value
+                if (paused || inCall || appOpen) {
+                    val reason = if (inCall) "call or communication audio mode (${am.mode})" else if (sessionOpen) "voice session open"
+                        else if (appOpen) "the Aetheris app is open" else "paused"
                     if (reason != why) { why = reason; Log.i(TAG, "not listening: $reason"); live.value = "Not listening: $reason" }
                     rec?.let { runCatching { it.stop() }; it.release() }; rec = null
                     Thread.sleep(300); continue
                 }
-                if (why.isNotEmpty()) { Log.i(TAG, "listening again (was: $why)"); why = "" }
+                if (why.isNotEmpty()) { Log.i(TAG, "listening again (was: $why)"); why = ""; engine.reset() }
                 if (rec == null) {
                     rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, 16000 * 2)
                     if (rec.state != AudioRecord.STATE_INITIALIZED) { Log.w(TAG, "the microphone didn't open"); rec.release(); rec = null; Thread.sleep(2000); continue }
@@ -142,6 +164,7 @@ class WakeService : Service() {
                     val line = "score max %.2f, mic %.0f dB (threshold %.2f)".format(winMax, db, Repo.prefs.wakeThreshold)
                     Log.i(TAG, line)
                     live.value = line
+                    roomWin.addLast(db); if (roomWin.size > 20) roomWin.removeFirst()
                     winMax = 0f; winSq = 0.0; winN = 0; winAt = t
                 }
                 // A near miss (the model half-heard its name): logged with its score and kept as a clip, so missed
@@ -154,10 +177,10 @@ class WakeService : Service() {
                 if (clipAt != 0L && t >= clipAt) { saveClip(clipTag); clipAt = 0L }
                 if (hit != null && t - lastHit > 2500) {
                     lastHit = t
-                    AssistLog.i("wake word heard (score ${"%.2f".format(engine.score)})")
+                    AssistLog.i("wake word heard (score ${"%.2f".format(engine.score)}): opening the assistant")
                     saveClip("hit-${"%.2f".format(engine.score)}")       // the word just ended: the last 3 s hold it
-                    // Let go of the microphone first: the voice session needs it.
-                    runCatching { rec.stop() }; rec.release(); rec = null
+                    // Keep listening until the voice session takes over, and hand it what comes after the name.
+                    handingOver = true; hoN = 0; hoUntil = t + 2_000; handoverPending = true; handover = null
                     paused = true
                     main.post { wake() }
                 }
@@ -182,18 +205,42 @@ class WakeService : Service() {
         }
     }
 
-    /** Open the assistant through the assistant service (it may show over the lock screen). */
+    /**
+     * Open the assistant: through the assistant service (its overlay, also over the lock screen); if Android isn't
+     * running that service (it stopped binding it after updates on Ari's Pixel, 2026-12-23: every hit went nowhere),
+     * through Aetheris's own voice screen (AssistActivity) by a full-screen notification, which Android opens directly
+     * over the lock screen, and as a heads-up "tap to talk" otherwise. Listening resumes after the session, or after
+     * 10 s if nothing opened.
+     */
     private fun wake() {
         val s = AetherisVoiceService.instance
-        if (s == null) {
-            AssistLog.w("wake word: the assistant service isn't running; can't open the assistant")
-            AssistantHealth.check(this)
-            paused = false
-            return
-        }
-        s.showSession(Bundle().apply { putBoolean("wake", true) }, 0)
-        // If no session follows (a failure), listen again after a while.
-        main.postDelayed({ if (paused && !sessionOpen) paused = false }, 8_000)
+        if (s != null) {
+            AssistLog.i("wake word: asking the assistant service for the overlay")
+            runCatching { s.showSession(Bundle().apply { putBoolean("wake", true) }, 0) }
+                .onFailure { AssistLog.w("wake word: showSession failed", it); fallback("showSession failed") }
+        } else fallback("the assistant service isn't bound (Android stopped running it)")
+        main.postDelayed({
+            if (paused && !sessionOpen) { AssistLog.w("wake word: no voice session opened within 10 s; listening again"); paused = false }
+        }, 10_000)
+    }
+
+    private fun fallback(why: String) {
+        AssistLog.w("wake word: $why; opening Aetheris's own voice screen instead")
+        if (AssistantHealth.check(this) == AssistantHealth.State.STALE) AssistantHealth.notifyStale(this)
+        val i = Intent(this, dev.nullsect0r.aetheris.assistant.AssistActivity::class.java)
+            .setAction(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val pi = PendingIntent.getActivity(this, 7304, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("wake_talk", "Hands-free: talk now", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Opens the voice screen when Aetheris hears its name"; setSound(null, null)
+        })
+        val canFull = android.os.Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent()
+        val n = Notification.Builder(this, "wake_talk").setSmallIcon(R.drawable.ic_stat_aetheris)
+            .setContentTitle("Aetheris is listening").setContentText("Tap to talk")
+            .setCategory(Notification.CATEGORY_CALL).setContentIntent(pi).setFullScreenIntent(pi, true)
+            .setAutoCancel(true).setTimeoutAfter(15_000).build()
+        runCatching { nm.notify(7304, n) }.onFailure { AssistLog.w("wake word: couldn't post the talk notification", it) }
+        AssistLog.i("wake word: talk notification posted (full screen ${if (canFull) "allowed" else "not allowed: heads-up only"})")
     }
 
     private fun refresh() = runCatching { getSystemService(NotificationManager::class.java).notify(NOTE_ID, note()) }
@@ -224,6 +271,9 @@ class WakeService : Service() {
         private const val NEAR = 0.15f
         private const val MAX_CLIPS = 200
         @Volatile var sessionOpen = false
+        /** The audio after the name (16 kHz) and the room level, for the voice session's first listen. */
+        @Volatile var handover: Pair<ShortArray, Double>? = null
+        @Volatile var handoverPending = false
         private const val TAG = "AetherisWake"
         /** The latest live line (Settings → Voice shows it while hands-free runs). */
         val live = kotlinx.coroutines.flow.MutableStateFlow("")
@@ -260,6 +310,16 @@ object WakeWord {
 
     /** The live debug line ("score max 0.12, mic -52 dB"), empty when not running. */
     val live: kotlinx.coroutines.flow.StateFlow<String> get() = WakeService.live
+
+    /**
+     * The voice session's first listen takes what the wake word heard after its name (waiting briefly while it's still
+     * being recorded); null when the session wasn't opened by the wake word.
+     */
+    suspend fun takeHandover(): Pair<ShortArray, Double>? {
+        var waited = 0
+        while (WakeService.handoverPending && waited < 400) { kotlinx.coroutines.delay(20); waited += 20 }
+        return WakeService.handover.also { WakeService.handover = null }
+    }
 
     fun clipDir(ctx: Context): File = File(ctx.filesDir, "wake-clips").apply { mkdirs() }
 

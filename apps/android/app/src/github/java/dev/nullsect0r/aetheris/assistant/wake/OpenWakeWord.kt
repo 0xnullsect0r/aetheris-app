@@ -99,6 +99,15 @@ class OpenWakeWord(melModel: ByteArray, embModel: ByteArray, wakeModel: ByteArra
         return hit
     }
 
+    /** Forget what it heard (after a pause): otherwise the last word, still in the buffers, scores again at once. */
+    fun reset() {
+        pending = FloatArray(0)
+        java.util.Arrays.fill(raw, 0f)
+        melFrames.clear(); repeat(76) { melFrames.addLast(FloatArray(32) { 1f }) }
+        embeddings.clear()
+        warmup = 5; lastOver = false; score = 0f
+    }
+
     fun release() { ww.close(); emb.close(); mel.close() }
 
     fun detail(): String {

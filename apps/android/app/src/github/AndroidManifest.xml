@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.SEND_SMS" />
     <!-- Hands-free "Aetheris": the wake word listens in a microphone foreground service (GitHub build only) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- A wake-word hit when Android isn't running the assistant service opens the voice screen by a full-screen notification -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <application>
         <service
             android:name=".assistant.wake.WakeService"

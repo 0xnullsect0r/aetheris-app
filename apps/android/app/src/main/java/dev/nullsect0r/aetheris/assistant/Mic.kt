@@ -36,7 +36,8 @@ class Mic(private val ctx: Context) {
      * nobody spoke. Cancel the coroutine to stop early.
      */
     @SuppressLint("MissingPermission")
-    suspend fun record(ep: Endpointer, echoCancel: Boolean = false, onLevel: (Double) -> Unit = {}, onSpeechStart: () -> Unit = {}): ShortArray? = withContext(Dispatchers.IO) {
+    suspend fun record(ep: Endpointer, echoCancel: Boolean = false, onLevel: (Double) -> Unit = {}, onSpeechStart: () -> Unit = {},
+                       preroll: ShortArray? = null): ShortArray? = withContext(Dispatchers.IO) {
         if (!allowed) throw NoPermission()
         fakeDir()?.let { return@withContext fake(it, ep, onLevel, onSpeechStart) }
         val src = if (echoCancel) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
@@ -51,6 +52,18 @@ class Mic(private val ctx: Context) {
         try {
             rec.startRecording()
             val buf = ShortArray(FRAME)
+            // What the wake word heard after its name, before this microphone opened: first, so no word is lost.
+            preroll?.let { pre ->
+                var o = 0
+                while (o + FRAME <= pre.size && !ep.done) {
+                    System.arraycopy(pre, o, buf, 0, FRAME); o += FRAME
+                    if (size + FRAME > all.size) all = all.copyOf(all.size * 2)
+                    System.arraycopy(buf, 0, all, size, FRAME); size += FRAME
+                    val before = ep.state
+                    val st = ep.frame(buf, FRAME)
+                    if (before == Endpointer.State.WAITING && st == Endpointer.State.SPEAKING) onSpeechStart()
+                }
+            }
             while (true) {
                 coroutineContext.ensureActive()
                 val n = rec.read(buf, 0, FRAME)
