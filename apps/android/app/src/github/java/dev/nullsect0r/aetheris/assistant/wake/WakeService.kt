@@ -102,6 +102,7 @@ class WakeService : Service() {
         var rec: AudioRecord? = null
         val buf = ShortArray(1280)
         val f = FloatArray(1280)
+        val dither = java.util.Random()
         var lastHit = 0L
         var lastNear = 0L
         var clipAt = 0L
@@ -166,7 +167,11 @@ class WakeService : Service() {
                 }
                 val n = rec.read(buf, 0, buf.size).also { fakeIn(buf, it) }
                 if (n <= 0) { Thread.sleep(20); continue }
-                for (i in 0 until n) f[i] = buf[i] / 32768f
+                // A faint noise floor (about -70 dBFS, below any real microphone's): digital silence or a 1-bit floor
+                // (a silenced or just-opened microphone, the emulator) gives the front end features no training clip
+                // has, and the next "Aetheris" was missed (2 of 12 test sentences woke after silence, 8 of 12 after
+                // room noise; 2026-12-24). On real room sound it changes nothing.
+                for (i in 0 until n) f[i] = buf[i] / 32768f + (dither.nextGaussian() * DITHER).toFloat()
                 keep(buf, n)
                 val hit = engine.accept(if (n == f.size) f else f.copyOf(n))
                 val t = SystemClock.elapsedRealtime()
@@ -321,6 +326,7 @@ class WakeService : Service() {
         private const val NEAR = 0.15f
         private const val MAX_CLIPS = 200
         private const val PRE_MS = 240
+        private const val DITHER = 3e-4
         @Volatile var sessionOpen = false
         /** The audio after the name (16 kHz) and the room level, for the voice session's first listen. */
         @Volatile var handover: Pair<ShortArray, Double>? = null

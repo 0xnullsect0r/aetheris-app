@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.24 (2026-12-24)
+
+- Hands-free: hears "Aetheris" right after silence too (a faint noise floor under the microphone input: 9 of 12 test sentences after digital silence instead of 2)
+
 ## v0.5.23 (2026-12-24)
 
 - Hands-free: wakes on "Aetheris, <command>" said in one breath (new model, run 7: 92% of the owner's quiet and distant "Aetheris", 88-94% run into a command, 0.09 false wakes an hour); the words straight after the name are kept
