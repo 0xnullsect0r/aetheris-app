@@ -91,14 +91,15 @@ class Prefs(context: Context) {
         get() = p.getBoolean("wakeWord", true)
         set(v) = p.edit().putBoolean("wakeWord", v).apply()
     /**
-     * The wake word's score threshold (openWakeWord, 0..1), with two chunks in a row over it. 0.6 for the model trained
-     * on Ari's recording made quiet and distant (v0.5.18): about 84% of his held-out "Aetheris" made quiet and distant
-     * (the v0.5.16 model at 0.35: about 60%), all 8 held-out clean ones, 0.35 false alarms per hour on 11 h of
-     * validation audio.
+     * The wake word's score threshold (openWakeWord, 0..1), with two chunks in a row over it. The model (v0.5.23, run 7:
+     * also trained on the name run straight into a command) is calibrated so 0.6 is its operating point: on held-out
+     * tests, 92% of Ari's "Aetheris" made quiet and distant and 87-94% of the same run into a command (the v0.5.18 model:
+     * 81% and 76%), 0.09 false alarms per hour on 11 h of validation audio (0.35 before). A new key so the new default
+     * applies.
      */
     var wakeThreshold: Float
-        get() = p.getFloat("wakeThreshold4", 0.6f)
-        set(v) = p.edit().putFloat("wakeThreshold4", v).apply()
+        get() = p.getFloat("wakeThreshold5", 0.6f)
+        set(v) = p.edit().putFloat("wakeThreshold5", v).apply()
 
     /** Settings → Voice → Pause before it answers: the trailing silence (ms) that ends a spoken request. */
     var assistantPauseMs: Int

@@ -309,3 +309,21 @@ class RevealTest {
         assertEquals(1.0, Reveal.fraction(5, 0), 1e-9)
     }
 }
+
+class WakeNameTest {
+    @Test fun takesTheNameOffTheFront() {
+        assertEquals("Text my dad wake up", WakeName.strip("Aetheris, text my dad wake up"))
+        assertEquals("Text my dad", WakeName.strip("theris text my dad"))
+        assertEquals("What time is it?", WakeName.strip("Hey Atheris, what time is it?"))
+        assertEquals("Call home", WakeName.strip("a theris call home"))
+        assertEquals("Text my dad", WakeName.strip("Ris, text my dad"))
+    }
+
+    @Test fun leavesRealWordsAlone() {
+        assertEquals("is the server up", WakeName.strip("is the server up"))
+        assertEquals("There's a package", WakeName.strip("There's a package"))
+        assertEquals("the theory is fine", WakeName.strip("the theory is fine"))
+        assertEquals("Aetheris", WakeName.strip("Aetheris"))
+        assertEquals("Rest the timer", WakeName.strip("Rest the timer"))
+    }
+}

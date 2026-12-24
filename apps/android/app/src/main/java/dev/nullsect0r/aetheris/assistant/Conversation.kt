@@ -200,7 +200,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
             state.update { it.copy(phase = Phase.TRANSCRIBING, doing = "Turning your words into text") }
             val t0 = System.currentTimeMillis()
             val text = try {
-                transcribe(clip)
+                transcribe(clip).let { if (fromWake) dev.nullsect0r.aetheris.core.assistant.WakeName.strip(it) else it }
             } catch (e: IOException) {
                 AssistLog.w("stt failed after ${System.currentTimeMillis() - t0} ms", e)
                 say("I couldn't turn that into text: ${why(e)}."); out.drain()
@@ -233,9 +233,13 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
 
     // ---- listening
 
+    /** The clip being transcribed began with the wake word's hand-over: it may start with the end of the name. */
+    private var fromWake = false
+
     private suspend fun listen(followUp: Boolean, noSpeechMs: Int = FOLLOW_UP_MS): ShortArray? = micLock.withLock {
         // Opened by the wake word: what it heard after the name comes first (and its room level).
         val handover = if (!followUp) dev.nullsect0r.aetheris.assistant.wake.WakeWord.takeHandover() else null
+        fromWake = handover != null
         handover?.let { AssistLog.i("wake hand-over: ${it.first.size / 16} ms of audio after the name, room ${"%.0f".format(it.second)} dB") }
         val ep = Endpointer(hangoverMs = Repo.prefs.assistantPauseMs, noSpeechMs = noSpeechMs,
             knownFloorDb = handover?.second ?: if (followUp) lastFloorDb else null)

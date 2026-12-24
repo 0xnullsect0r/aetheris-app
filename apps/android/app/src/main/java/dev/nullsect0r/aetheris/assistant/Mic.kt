@@ -39,7 +39,7 @@ class Mic(private val ctx: Context) {
     suspend fun record(ep: Endpointer, echoCancel: Boolean = false, onLevel: (Double) -> Unit = {}, onSpeechStart: () -> Unit = {},
                        preroll: ShortArray? = null): ShortArray? = withContext(Dispatchers.IO) {
         if (!allowed) throw NoPermission()
-        fakeDir()?.let { return@withContext fake(it, ep, onLevel, onSpeechStart) }
+        fakeDir()?.let { return@withContext fake(it, ep, onLevel, onSpeechStart, preroll) }
         val src = if (echoCancel) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val rec = AudioRecord(src, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, max(min, RATE))
@@ -101,9 +101,11 @@ class Mic(private val ctx: Context) {
     private fun fakeDir(): java.io.File? = if (!dev.nullsect0r.aetheris.BuildConfig.DEBUG) null
         else java.io.File(ctx.filesDir, "fake-mic").takeIf { it.isDirectory }
 
-    private suspend fun fake(dir: java.io.File, ep: Endpointer, onLevel: (Double) -> Unit, onSpeechStart: () -> Unit): ShortArray? {
+    private suspend fun fake(dir: java.io.File, ep: Endpointer, onLevel: (Double) -> Unit, onSpeechStart: () -> Unit,
+                             preroll: ShortArray? = null): ShortArray? {
         val next = dir.listFiles { f -> f.name.endsWith(".wav") }?.minByOrNull { it.name }
-        val pcm = next?.let { f -> val b = f.readBytes(); f.delete(); ShortArray((b.size - 44) / 2) { i -> ((b[44 + 2 * i].toInt() and 0xff) or (b[45 + 2 * i].toInt() shl 8)).toShort() } } ?: ShortArray(0)
+        val file = next?.let { f -> val b = f.readBytes(); f.delete(); ShortArray((b.size - 44) / 2) { i -> ((b[44 + 2 * i].toInt() and 0xff) or (b[45 + 2 * i].toInt() shl 8)).toShort() } } ?: ShortArray(0)
+        val pcm = (preroll ?: ShortArray(0)) + file   // the wake word's hand-over first, as on a phone
         val out = ArrayList<Short>()
         var at = 0
         val frame = ShortArray(FRAME)

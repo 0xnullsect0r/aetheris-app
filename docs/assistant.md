@@ -75,8 +75,10 @@ Runtime. Every 80 ms of audio is scored; a hit needs two chunks in a row over th
 `Prefs.wakeThreshold`). **Nothing leaves the phone until it hears its name.** How the model is made and how to train
 your own: [wakeword.md](wakeword.md).
 
-- **On a hit** it keeps the microphone until the voice session takes over (up to 2 s) and hands it what it heard
-  after the name, so "Aetheris, set a timer for five minutes" in one breath isn't cut. It asks the assistant service
+- **On a hit** it keeps the microphone until the voice session starts listening (up to 2.7 s) and hands it what it
+  heard, starting 240 ms before the hit (the hit lands up to a quarter of a second into the next word), so "Aetheris,
+  set a timer for five minutes" in one breath isn't cut. Any end of the name that speech-to-text writes at the front
+  ("theris, set a timer") is taken off (`WakeName`). It asks the assistant service
   for the overlay; if Android isn't running that service, it opens Aetheris's own voice screen through a full-screen
   notification (Android opens it straight over the lock screen; "Tap to talk" otherwise).
 - **It pauses** while a voice session runs, during calls, while the Aetheris app itself is open or another app is recording (dictating

@@ -112,7 +112,7 @@ class WakeService : Service() {
         var winN = 0
         var winAt = SystemClock.elapsedRealtime()
         var why = ""
-        // After a hit the microphone stays open until the voice session starts (2 s at most): what Ari says right
+        // After a hit the microphone stays open until the voice session starts listening (2.7 s at most): what Ari says right
         // after the name ("Aetheris, one thing I want to do is ...") is handed to the session instead of lost.
         var handingOver = false
         var hoUntil = 0L
@@ -124,10 +124,13 @@ class WakeService : Service() {
         try {
             while (running) {
                 if (handingOver && rec != null) {
-                    val n = rec.read(buf, 0, buf.size)
+                    val n = rec.read(buf, 0, buf.size).also { fakeIn(buf, it) }
                     if (n > 0 && hoN + n <= hoBuf.size) { System.arraycopy(buf, 0, hoBuf, hoN, n); hoN += n }
-                    if (sessionOpen || SystemClock.elapsedRealtime() > hoUntil || hoN + buf.size > hoBuf.size) {
+                    // Until the session's first listen takes it (its own microphone opens right after): ending when the session
+                    // merely opened lost what was said during the listening tone (2026-12-24).
+                    if (handoverWanted || SystemClock.elapsedRealtime() > hoUntil || hoN + buf.size > hoBuf.size) {
                         handover = hoBuf.copyOf(hoN) to (roomWin.minOrNull() ?: -60.0)
+                        fakeRest()
                         handoverPending = false
                         Log.i(TAG, "handed ${hoN / 16} ms of audio after the name to the voice session")
                         handingOver = false
@@ -161,7 +164,7 @@ class WakeService : Service() {
                     rec.startRecording()
                     Log.i(TAG, "microphone opened: ${rec.sampleRate} Hz, source VOICE_RECOGNITION, session ${rec.audioSessionId}")
                 }
-                val n = rec.read(buf, 0, buf.size)
+                val n = rec.read(buf, 0, buf.size).also { fakeIn(buf, it) }
                 if (n <= 0) { Thread.sleep(20); continue }
                 for (i in 0 until n) f[i] = buf[i] / 32768f
                 keep(buf, n)
@@ -191,7 +194,11 @@ class WakeService : Service() {
                     AssistLog.i("wake word heard (score ${"%.2f".format(engine.score)}): opening the assistant")
                     saveClip("hit-${"%.2f".format(engine.score)}")       // the word just ended: the last 3 s hold it
                     // Keep listening until the voice session takes over, and hand it what comes after the name.
-                    handingOver = true; hoN = 0; hoUntil = t + 2_000; handoverPending = true; handover = null
+                    // The hit lands 80-240 ms into the next word when Ari runs straight on ("Aetheris, text my dad"): start
+                    // the hand-over with the last 240 ms so that word isn't clipped (the transcript drops any end of the name).
+                    val pre = 16 * PRE_MS
+                    for (i in 0 until pre) hoBuf[i] = ring[(ringAt - pre + i + ring.size) % ring.size]
+                    handingOver = true; hoN = pre; hoUntil = t + 2_700; handoverWanted = false; handoverPending = true; handover = null
                     paused = true
                     main.post { wake() }
                 }
@@ -200,6 +207,38 @@ class WakeService : Service() {
             rec?.let { runCatching { it.stop() }; it.release() }
             engine.release()
         }
+    }
+
+    /**
+     * Debug builds only: 16 kHz mono 16-bit WAVs in files/fake-wake replace what the microphone heard, one after the
+     * other, in real time (deleted once played). The emulator has no voice: this tests the wake word, the hand-over and
+     * the session with recorded sentences ("Aetheris, text my dad wake up").
+     */
+    private var fakePcm: ShortArray? = null
+    private var fakeAt = 0
+    private fun fakeIn(buf: ShortArray, n: Int) {
+        if (!dev.nullsect0r.aetheris.BuildConfig.DEBUG || n <= 0) return
+        if (fakePcm == null || fakeAt >= fakePcm!!.size) {
+            fakePcm = null
+            val f = File(filesDir, "fake-wake").listFiles { x -> x.name.endsWith(".wav") }?.minByOrNull { it.name } ?: return
+            val b = f.readBytes(); f.delete(); fakeAt = 0
+            fakePcm = ShortArray((b.size - 44) / 2) { i -> ((b[44 + 2 * i].toInt() and 0xff) or (b[45 + 2 * i].toInt() shl 8)).toShort() }
+            Log.i(TAG, "fake input: ${f.name} (${fakePcm!!.size / 16} ms)")
+        }
+        val pcm = fakePcm!!
+        for (i in 0 until n) buf[i] = if (fakeAt + i < pcm.size) pcm[fakeAt + i] else 0
+        fakeAt += n
+    }
+
+    /** Debug: the rest of a fake sentence goes on to the session's microphone (Mic's files/fake-mic). */
+    private fun fakeRest() {
+        val pcm = fakePcm ?: return
+        if (fakeAt >= pcm.size) return
+        runCatching {
+            val dir = File(filesDir, "fake-mic").apply { mkdirs() }
+            File(dir, "0-wake-rest.wav").writeBytes(dev.nullsect0r.aetheris.core.assistant.Wav.encode(pcm.copyOfRange(fakeAt, pcm.size)))
+        }
+        fakeAt = pcm.size
     }
 
     // The last 3 s of audio, kept for clips of hits and near misses (on the phone only; shared only by the owner).
@@ -281,10 +320,12 @@ class WakeService : Service() {
         private const val NOTE_ID = 7302
         private const val NEAR = 0.15f
         private const val MAX_CLIPS = 200
+        private const val PRE_MS = 240
         @Volatile var sessionOpen = false
         /** The audio after the name (16 kHz) and the room level, for the voice session's first listen. */
         @Volatile var handover: Pair<ShortArray, Double>? = null
         @Volatile var handoverPending = false
+        @Volatile var handoverWanted = false
         private const val TAG = "AetherisWake"
         /** The latest live line (Settings → Voice shows it while hands-free runs). */
         val live = kotlinx.coroutines.flow.MutableStateFlow("")
@@ -328,7 +369,8 @@ object WakeWord {
      */
     suspend fun takeHandover(): Pair<ShortArray, Double>? {
         var waited = 0
-        while (WakeService.handoverPending && waited < 400) { kotlinx.coroutines.delay(20); waited += 20 }
+        WakeService.handoverWanted = true
+        while (WakeService.handoverPending && waited < 600) { kotlinx.coroutines.delay(20); waited += 20 }
         return WakeService.handover.also { WakeService.handover = null }
     }
 
