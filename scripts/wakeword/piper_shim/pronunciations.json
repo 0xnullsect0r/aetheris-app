@@ -1,0 +1,15 @@
+{
+  "ipa": {
+    "aetheris": "əθˈɪɹɪs",
+    "aetheriss": "ɐθˈɪɹɪs",
+    "aethiris": "əθˈiəɹɪs"
+  },
+  "cmu": {
+    "aetheris": "AH0 TH IH1 R IH0 S",
+    "aetheriss": "AH0 TH IH1 R IH0 S",
+    "aethiris": "AH0 TH IH1 R IH0 S",
+    "utheeris": "AH0 TH IH1 R IH0 S",
+    "utheerus": "AH0 TH IH1 R AH0 S",
+    "uh-theeris": "AH1 TH IH1 R IH0 S"
+  }
+}

@@ -1,0 +1,217 @@
+# Changelog
+
+Every release of the Aetheris app (Android phone and watch, and the web app), newest first. Each `v*` tag builds
+the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
+the release, as written when they were made; see `docs/` for how each feature works.
+
+## v0.5.20 (2026-12-23)
+
+- Assistant: after a reply that asks something, it waits for the answer
+
+## v0.5.19 (2026-12-23)
+
+- Assistant: the reply types out as it is spoken, starting when the voice starts
+
+## v0.5.18 (2026-12-23)
+
+- Hands-free: opens the voice screen even when Android drops the assistant, keeps the words after the name, quieter speech
+
+## v0.5.17 (2026-12-23)
+
+- Hands-free: live debug (tag AetherisWake and Settings → Voice): best score and mic level every 0.5 s, why it isn't listening, mic opened
+
+## v0.5.16 (2026-12-23)
+
+- Hands-free: threshold 0.35 (two chunks in a row) instead of 0.7
+
+## v0.5.15 (2026-12-23)
+
+- Fix: the release build crashed on every start once hands-free listened (R8 renamed ONNX Runtime's classes)
+- App: record every crash and recover from a start that keeps crashing
+
+## v0.5.14 (2026-12-23)
+
+- Hands-free: the wake model retrained with Ari's voice; threshold 0.7 with two chunks in a row
+- Plan: M0 spike results; status (M1 shipped, M2 hands-free in v0.5.12-v0.5.13)
+
+## v0.5.13 (2026-12-23)
+
+- Hands-free: start where Android allows it, and ask for a tap where it doesn't
+
+## v0.5.12 (2026-12-23)
+
+- Assistant: hands-free "Aetheris" (M2, GitHub build): saying the name opens the assistant, also when locked
+- Assistant: notice when Android stops running Aetheris as the assistant, and ask to choose it again
+
+## v0.5.11 (2026-12-23)
+
+- Assistant: failures stay on screen with Try again; an on-phone log to share; the room level from its typical noise
+
+## v0.5.10 (2026-12-22)
+
+- Assistant: a live "what Aetheris is doing" line; the mic no longer cuts off mid-sentence
+
+## v0.5.9 (2026-12-22)
+
+- Assistant fixes: the turn no longer fails on a quiet stream, stt keeps its profile, errors say what failed
+
+## v0.5.8 (2026-12-22)
+
+- Assistant: Phone permissions in Settings (contacts, calls, texts on the GitHub build, Do Not Disturb)
+- Assistant: Aetheris as the phone's digital assistant (M1)
+- Assistant core: speech chunker, closing phrases, endpointer, confirmation rules, offline intents, with tests
+- Web: phone scope and phone/voice device caps; voice-assistant surface; mock backend takes locked
+- Plan: the voice assistant plan moves to docs/PLAN-ASSISTANT.md, status APPROVED, BUILDING
+
+## v0.5.7 (2026-12-20)
+
+- Release: PLAY_SKIP=true skips the Google Play upload entirely (phone and watch)
+- Web proxy forwards the browser's User-Agent as X-Aetheris-Client-User-Agent
+- Surface: one tested body builder for every web send path; a test that every phone send path is tagged
+
+## v0.5.6 (2026-12-20)
+
+- Docs: Surfaces and Deep links in the protocol; the chat UI note for the eDEX-DE launcher
+- Mock: accept and keep a message's surface (as the orchestrator will), 422 on an unknown one
+- Surface on every message (web: desktop-web/mobile-web, phone: mobile-app); aetheris://thread/<id> deep link
+
+## v0.5.5 (2026-12-20)
+
+- Vendored brand re-synced at aricummings.com 77e8da6 (deploy/tools/brand-sync-all.sh): projects main slate-rain lapboard enclave multiforge aetheris inis blindspot obelisk ghost-kit edex edex-launcher
+- Presence: pairing while the app is in front starts the heartbeat at once (phone and watch)
+
+## v0.5.4 (2026-12-20)
+
+- Presence across every client: whoever the owner is using holds the others' notifications
+
+## v0.5.3 (2026-12-20)
+
+- Vendored brand re-synced at aricummings.com 1ab2eea (deploy/tools/brand-sync-all.sh): projects main slate-rain lapboard enclave multiforge aetheris inis blindspot obelisk ghost-kit
+- sync-brand --check also fails when the vendored brand is behind the current one (www.aricummings.com/brand.json), so CI and releases can't ship a stale cross-nav; aricummings.com's deploy/tools/brand-sync-all.sh re-syncs every site
+
+## v0.5.2 (2026-12-18)
+
+- Presence: POST /api/device/presence holds phone pushes while the owner chats at a desktop
+
+## v0.5.1 (2026-12-17)
+
+- Devices: a 'ui' channel capability and scope, so Aetheris can drive the eDEX-DE interface
+- Protocol: device.id is an integer (with the exact pairing reply); /app/v1 isn't public
+
+## v0.5.0 (2026-12-17)
+
+- Devices for eDEX-DE: kinds and scopes, device channel, presence, usage and stt forwarding, documents
+
+## v0.4.13 (2026-12-17)
+
+- Brand: re-vendor packages/brand at aricummings.com 348ce94, so the cross-nav lists Blindspot and Obelisk
+
+## v0.4.12 (2026-12-16)
+
+- Watch setup replaces the phone's previous watch device; setup card shows "v0.4.11", not "vv0.4.11"
+- Demo: infra's long history is 230 short messages, so a screenful doesn't auto-load back to the plan
+- Demo and mock: the long infra history is one finished turn (it read as an open, stalled turn)
+- Android: fix the build (search jump after its state; nullable id)
+- Android: in-thread search finds older messages too (GET /search), and jumps to them
+
+## v0.4.11 (2026-12-16)
+
+- Desktop: search all history from Ctrl+K, not only what's loaded
+- Desktop: drag the sidebar and inspector edges to resize them
+- Android: worker-events previews in the thread list and watch home; demo shows a ×3 host event
+
+## v0.4.10 (2026-12-16)
+
+- Desktop: a finished turn's tool call with no result reads 'no result', not 'running…' forever
+
+## v0.4.9 (2026-12-16)
+
+- Worker events fold and read better; two-step question keys; palette searches messages
+
+## v0.4.8 (2026-12-13)
+
+- Usage stays current: re-read the thread list every 5 min while visible (web) / while the stream runs (phone)
+
+## v0.4.7 (2026-12-13)
+
+- Site /test: without the sign-up relay, lead with the two working steps instead of a failing form
+
+## v0.4.6 (2026-12-13)
+
+- Weekly usage budget in the app: desktop corner widget, phone chip, ordered priority projects
+
+## v0.4.5 (2026-12-13)
+
+- Web: collapse the brain's worker-events inputs to one line (what happened), open for the full prompt
+
+## v0.4.4 (2026-12-13)
+
+- Web: a Claude-Code-style desktop workspace at 1100 px and wider
+
+## v0.4.3 (2026-12-13)
+
+- Phone Settings: label the versions (Website, Orchestrator) instead of a bare 'Version 0.2.0'
+
+## v0.4.2 (2026-12-13)
+
+- Message receipts and a no-reply nudge on web, phone and watch
+
+## v0.4.1 (2026-12-13)
+
+- Honest worker status: 'background' state; list, header and conversation agree
+- Line icon: glyph on 4-44 instead of 2-46, a touch smaller beside the Arcticons pack
+
+## v0.4.0 (2026-12-13)
+
+- Watch round 3 and phone polish
+
+## v0.3.3 (2026-12-13)
+
+- Licence: GNU Affero General Public License v3 everywhere ("Aethero" was a mishearing)
+
+## v0.3.2 (2026-12-13)
+
+- Android: the Line icon is a plain transparent vector, so icon-pack launchers draw it bare
+
+## v0.3.1 (2026-12-13)
+
+- Docs: installing the Wear OS app (Play or adb sideload) and pairing it
+- Wear OS round 2: richer, calmer watch app; pair with a code; tile and complication
+
+## v0.3.0 (2026-12-13)
+
+- Release: build, test and publish the Wear OS app; upload it to the wear:Wear alpha track
+- Wear OS app; notification Answer/Reply actions; :shared protocol module
+- Web: devices can make a companion pairing code (watch setup); pushed questions carry their options
+
+## v0.2.1 (2026-12-13)
+
+- Android (Play): no foreground service; the live connection stays a GitHub-build option
+
+## v0.2.0 (2026-12-13)
+
+- Android: images both ways, archived projects, instant notifications without Google
+- Release: a manual run can publish the web image as :edge; protocol notes from the backend
+- Push notifications, server side: UnifiedPush with encrypted WebPush, no Google
+- Web: images both ways in chat; archived projects
+- Protocol: images both ways (attachments) and archived projects
+
+## v0.1.2 (2026-12-13)
+
+- Android: Line icon on a transparent background, at Arcticons' scale and stroke weight
+- Release: publish the orchestrator image (ghcr.io/…/aetheris) for the one-compose install
+- Docs: the interim standalone deploy of Ari's instance on the web host
+
+## v0.1.1 (2026-12-12)
+
+- Android: offline demo mode; icon switch waits for the app to leave the screen
+- Release: Play release status from PLAY_RELEASE_STATUS (draft while the app is new)
+- README: the release asset is default.env.example (GitHub drops the leading dot)
+- Docs: Ari's instance on the unified stack; one name for the phones page
+
+## v0.1.0 (2026-12-12)
+
+- Android: app icon chooser with an Arcticons-style line icon; themed icons
+- Android app: pair with your instance, chat, live turn activity, control
+- Project website pages, compose, CI and README
+- Web app: single-owner sign-in, paired phones, the app API proxy and the live chat

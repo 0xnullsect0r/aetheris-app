@@ -20,8 +20,23 @@ as it streams, then one line you can tap to see every tool call, command and out
 | --- | --- |
 | `apps/web` | Next.js app: sign-in for the instance's one owner, paired phones, settings, and the chat. Forwards the app protocol to the orchestrator; the orchestrator's token never leaves the server. |
 | `apps/android` | Aetheris for Android (`dev.nullsect0r.aetheris`): asks for your instance's address, pairs with a code or QR, then the same chat with notifications for agents' questions. |
-| `docs/protocol.md` | The app protocol: threads, events, the live stream, sending, control. |
+| `apps/android/wear` | The Wear OS watch app ([docs/wear.md](docs/wear.md)). |
+| `docs/protocol.md` | The app protocol: threads, events, the live stream, sending, control, devices, voice. |
+| `scripts/wakeword/` | The training recipe for the hands-free "Aetheris" model ([docs/wakeword.md](docs/wakeword.md)). |
 | `infra/` | Dockerfiles. |
+
+## Documentation
+
+| | |
+| --- | --- |
+| [docs/SETUP.md](docs/SETUP.md) | From zero: the server, building and signing the Android app, adb install, pairing, the assistant, releases and the Play closed test |
+| [docs/assistant.md](docs/assistant.md) | The voice assistant and hands-free "Aetheris": how a conversation goes, phone actions, the wake word, the brain's settings |
+| [docs/wakeword.md](docs/wakeword.md) | The wake-word model, its results and licence, and how to train your own on your voice |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | The assistant role, wake-word permissions, crashes, pairing, notifications |
+| [docs/protocol.md](docs/protocol.md) | The API between the apps and the brain |
+| [docs/push.md](docs/push.md), [docs/wear.md](docs/wear.md) | Notifications through UnifiedPush; the watch |
+| [docs/PLAN-ASSISTANT.md](docs/PLAN-ASSISTANT.md), [docs/PLAN-WAKE-QUIET.md](docs/PLAN-WAKE-QUIET.md) | Design records for the assistant (with the M0 spike results) and the quiet-speech model |
+| [CHANGELOG.md](CHANGELOG.md) | Every release |
 
 ## What it does
 
@@ -42,6 +57,14 @@ as it streams, then one line you can tap to see every tool call, command and out
   send images back with `send_image`. They show inline; tap to enlarge and save.
 - **Voice** is a setting, off by default: replies read aloud by the orchestrator's voice
   (ElevenLabs or local), and dictation into the message box.
+- **A voice assistant on Android** ([docs/assistant.md](docs/assistant.md)): make Aetheris the phone's digital
+  assistant and hold the power button, or just say **"Aetheris"** (hands-free, on the phone, GitHub build). It
+  listens, answers in a voice with the reply typing out as it's spoken, waits for your answer when it asks something,
+  and sets timers, plays music, opens apps and navigates; calls and texts after a spoken "yes". Works on the lock
+  screen.
+- **Devices:** desktops (the eDEX-DE launcher) and phones pair as devices; Aetheris can ask them to run a command,
+  take a screenshot or act on the phone, each behind a scope you grant per device and an approval on the device.
+- **A Wear OS watch app** for questions and quick replies ([docs/wear.md](docs/wear.md)).
 - **One owner per instance.** No accounts to manage: the first visit to `/setup` makes the owner;
   after that you sign in with a passkey (or password, with an authenticator app or passkey as the
   second step). Phones pair with an 8-character code or a QR and get their own revocable token.
@@ -95,7 +118,7 @@ pnpm typecheck && pnpm test && pnpm style   # types, unit tests, the shared styl
 node e2e/shots.mjs                          # walks setup → chat → activity → settings, screenshots
 ```
 
-Android: see [apps/android/README.md](apps/android/README.md). Wear OS watch: [docs/wear.md](docs/wear.md) (install from Play or sideload with adb).
+Android: see [apps/android/README.md](apps/android/README.md) and [docs/SETUP.md](docs/SETUP.md). Wear OS watch: [docs/wear.md](docs/wear.md) (install from Play or sideload with adb).
 
 The website follows the shared design system of Ari's sites (vendored in `apps/web/vendor/brand`
 at a pinned commit; `scripts/sync-brand.sh <commit>` updates it, CI checks the pin and runs the
@@ -106,7 +129,8 @@ style guard). The logo comes from the brand repository (`scripts/sync-icons.sh`)
 Push a `v*` tag: CI tests everything, publishes `ghcr.io/0xnullsect0r/aetheris-web`, builds the
 signed APK and the Play bundle, uploads the bundle to the Google Play closed test, and cuts a
 GitHub Release with the APK, the compose file and `.env.example`. The `updater` service follows
-`:latest`.
+`:latest`. Secrets, variables (`PLAY_SKIP` for test builds) and the Play setup: [docs/SETUP.md](docs/SETUP.md#6-releases).
+Every release: [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

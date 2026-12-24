@@ -22,3 +22,6 @@ apps/android/.kotlin/
 
 # Gradle output of every Android module
 apps/android/*/build/
+
+# Voice recordings for wake-word training: never committed (docs/wakeword.md)
+training/

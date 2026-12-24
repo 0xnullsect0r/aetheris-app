@@ -36,6 +36,9 @@ between them without reinstalling.
 | --- | --- | --- |
 | `BuildConfig.STORE` | `"github"` | `"play"` |
 | Updates | from GitHub releases (Settings → About → Releases; no self-updater yet) | Google Play |
+| Hands-free wake word | yes (microphone foreground service) | no (needs a Play declaration first) |
+| Texts by voice | sent directly after a spoken yes (SMS permission) | Messages opens pre-filled |
+| Native code | arm64-v8a and x86_64 only (ONNX Runtime) | split per device by Play |
 
 ## Version and signing (environment)
 
@@ -58,6 +61,8 @@ A debug-signed release installs, but can't update a release-signed install, and 
 | `net/` | OkHttp API client, kotlinx.serialization models, the stream (`Stream.kt`: Last-Event-ID resume, reconnect with backoff, the background drain) |
 | `data/Repo.kt` | Single source of truth: thread list, an in-memory cache of the 8 most recent threads, the live stream while the app is in front, settings |
 | `notify/` | Notification channels (questions, messages) and the 15-minute WorkManager check while the app is in the background |
+| `assistant/` | The voice assistant ([docs/assistant.md](../../docs/assistant.md)): `AetherisVoiceService` / `AssistSession` (the assistant role and its overlay), `AssistActivity`, `Conversation` (the turn loop), `Mic` + `core/assistant/Endpointer`, `SpeechOut` (sentence voice and the typed-out reply), `actions/` (device channel, phone actions), `AssistantHealth`, `AssistLog` |
+| `assistant/wake/` (github flavour) | Hands-free "Aetheris": `WakeService` (microphone foreground service), `OpenWakeWord` (the openWakeWord streaming port, ONNX Runtime); models in `src/github/assets/wake/` ([docs/wakeword.md](../../docs/wakeword.md)) |
 | `voice/` | Voice replies (`POST /api/a/tts`) and dictation (`SpeechRecognizer`) |
 | `ui/` | Setup (instance → pair by code, QR or `aetheris://pair` link), threads, chat, settings; `ui/theme` holds the tokens, icons and components |
 
