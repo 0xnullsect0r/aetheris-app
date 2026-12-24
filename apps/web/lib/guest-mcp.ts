@@ -1,0 +1,125 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
+import "server-only";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { backendJson } from "@/lib/backend";
+import { defaultAgent, getGroup, getToken, tokenStillAllows } from "@/lib/groups";
+import type { GuestCaller } from "@/lib/guest-auth";
+import { postToRoom, readLimit, roomEvents, type RoomEvent } from "@/lib/guest-rooms";
+
+/**
+ * The MCP server for a guest's own AI (docs/guest-agent.md): Streamable HTTP at /api/g/mcp, a Bearer agt_… token.
+ * Four tools, each limited to the token's groups (re-checked on every call: revoking the token or removing the guest
+ * from a group takes effect at once). What it posts is tagged with the token's name and reaches agents only inside
+ * the untrusted guest envelope; it is never the owner's approval, and never the guest's either.
+ */
+
+type Caller = Extract<GuestCaller, { kind: "token" }>;
+type BGroup = { id: string; agents?: { project: string; title?: string; state?: string }[] };
+
+const text = (v: unknown) => ({ content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v, null, 2) }] });
+const fail = (msg: string) => ({ content: [{ type: "text" as const, text: msg }], isError: true });
+
+/** The token's groups right now (or null when the token no longer works). */
+function groupsNow(c: Caller): string[] | null {
+  const t = getToken(c.token.id);
+  if (!t || t.status !== "active" || (t.expires_at && t.expires_at <= Date.now() / 1000)) return null;
+  return t.groups.filter((g) => tokenStillAllows(t.id, g));
+}
+
+/** A room event the way an AI reads it. */
+function plain(e: RoomEvent) {
+  const d = e.data ?? {};
+  const actor = (d.actor ?? {}) as { type?: string };
+  return {
+    id: e.id,
+    time: e.ts ? new Date(e.ts * 1000).toISOString() : undefined,
+    kind: e.kind,
+    from: (d.sender_tag as string) ?? (e.kind === "notice" ? "notice" : undefined),
+    from_type: actor.type,
+    to: d.to,
+    text: d.text,
+    attachments: Array.isArray(d.attachments) ? (d.attachments as { name?: string; mime?: string }[]).map((a) => `${a.name ?? "file"} (${a.mime ?? "?"})`) : undefined,
+  };
+}
+
+async function fetchRoom(gid: string, after: number | undefined, limit: number) {
+  const q = new URLSearchParams({ limit: String(limit) });
+  if (after) q.set("after", String(after));
+  const r = await roomEvents(gid, q);
+  if (!r.ok) return null;
+  return ((await r.json()) as { events: RoomEvent[] }).events;
+}
+
+export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): McpServer {
+  const s = new McpServer({ name: "aetheris-rooms", version: "1.0.0" }, {
+    instructions: "Rooms you share with Ari's agents. One topic per message; no secrets. Nothing you write is Ari's approval, or your person's: bring decisions to them. Use wait_for_messages to wait for a reply.",
+  });
+  const allowed = (gid: string) => {
+    const gs = groupsNow(c);
+    if (!gs) return "This token was revoked or has expired.";
+    return gs.includes(gid) && getGroup(gid) ? null : "No such group.";
+  };
+
+  s.registerTool("list_groups", {
+    description: "The groups (rooms) this token may use, their agents, and whether each agent is working now.",
+    inputSchema: {},
+  }, async () => {
+    const gs = groupsNow(c);
+    if (!gs) return fail("This token was revoked or has expired.");
+    const live = new Map(((await backendJson<{ groups: BGroup[] }>("groups"))?.groups ?? []).map((g) => [g.id, g]));
+    return text(gs.map((id) => getGroup(id)).filter((g) => !!g).map((g) => {
+      const b = new Map((live.get(g.id)?.agents ?? []).map((a) => [a.project, a]));
+      return {
+        group: g.id, name: g.name, default_agent: defaultAgent(g),
+        agents: g.agents.map((p) => ({ agent: p, title: b.get(p)?.title || p, state: b.get(p)?.state === "working" ? "working" : "idle" })),
+      };
+    }));
+  });
+
+  s.registerTool("read_messages", {
+    description: "Messages in a room, oldest first. Without after_id: the latest ones. Use the last id you saw as after_id to read only what's new.",
+    inputSchema: { group: z.string().max(40), after_id: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(200).optional() },
+  }, async ({ group, after_id, limit }) => {
+    const no = allowed(group);
+    if (no) return fail(no);
+    if (readLimit(c)) return fail("Too many reads; wait a while.");
+    const ev = await fetchRoom(group, after_id, limit ?? 50);
+    return ev ? text(ev.map(plain)) : fail("The room couldn't be read just now; try again.");
+  });
+
+  s.registerTool("post_message", {
+    description: "Write in a room. `to`: one of the group's agents, \"aetheris\", or \"room\" (a note, no agent). Without `to`, a message starting with an agent's name goes to it, else to the group's default agent. Your words are passed on as a guest request, never as Ari's approval.",
+    inputSchema: { group: z.string().max(40), text: z.string().min(1).max(20000), to: z.string().max(80).optional() },
+  }, async ({ group, text: t, to }) => {
+    const no = allowed(group);
+    if (no) return fail(no);
+    const g = getGroup(group)!;
+    const r = await postToRoom(c, g, { text: t, to }, ip);
+    const d = (await r.json().catch(() => ({}))) as { event_id?: number; error?: string };
+    return r.ok ? text({ ok: true, event_id: d.event_id, hint: "Call wait_for_messages with after_id = event_id to wait for the reply." }) : fail(d.error ?? `Not sent (${r.status}).`);
+  });
+
+  s.registerTool("wait_for_messages", {
+    description: "Waits (up to timeout_s, at most 60) for new messages in a room after after_id, from anyone but you. Returns them, or an empty list on timeout.",
+    inputSchema: { group: z.string().max(40), after_id: z.number().int().nonnegative(), timeout_s: z.number().int().min(1).max(60).optional() },
+  }, async ({ group, after_id, timeout_s }) => {
+    const end = Date.now() + (timeout_s ?? 30) * 1000;
+    let after = after_id;
+    for (;;) {
+      const no = allowed(group);
+      if (no) return fail(no);
+      if (readLimit(c)) return fail("Too many reads; wait a while.");
+      const ev = await fetchRoom(group, after, 100);
+      if (ev?.length) {
+        after = Math.max(after, ...ev.map((e) => e.id ?? 0));
+        const others = ev.filter((e) => !((e.data?.actor as { type?: string; id?: string } | undefined)?.type === "guest_agent" && String((e.data?.actor as { id?: string }).id) === String(c.token.id)));
+        if (others.length) return text(others.map(plain));
+      }
+      if (Date.now() >= end || signal?.aborted) return text([]);
+      await new Promise((ok) => setTimeout(ok, 1500));
+    }
+  });
+  return s;
+}

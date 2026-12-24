@@ -1,0 +1,57 @@
+# A guest's own AI in their rooms (MCP)
+
+A guest (see [groups.md](groups.md)) can let their own AI assistant, for example Claude Code or Claude Desktop, read and
+write in their rooms. The owner makes the AI an **agent token** on the guest's page (Settings → Guests & groups →
+the guest → Add agent token), picks which of the guest's groups it may use and an optional expiry, and sends the
+token to the guest. It is shown once.
+
+- The token works only on the rooms MCP server and the guest room API. The owner's API, device routes and the
+  owner's pages refuse it (401).
+- Its groups are always limited to the groups its guest still belongs to. Removing the guest from a group, or
+  suspending or revoking the guest, cuts the token off too. Revoking the token takes effect on the next call, and
+  an open `wait_for_messages` ends.
+- Everything it writes is tagged with the token's name ("Guest A's Claude"). It reaches the agents as an untrusted
+  guest request: never the owner's approval, and never the guest's own approval either. Its permissions are its
+  guest's, or stricter if the owner set a row for the token.
+- Limits: 60 posts an hour, 500 a day, 600 reads an hour. Every post is audited with the token's id; the owner sees
+  when it was last used.
+
+## Add the server
+
+The server is Streamable HTTP at `https://<your instance>/api/g/mcp`, authenticated with the token as a Bearer
+header.
+
+Claude Code:
+
+```sh
+claude mcp add --transport http aetheris-rooms https://<your instance>/api/g/mcp \
+  --header "Authorization: Bearer agt_…"
+```
+
+Claude Desktop or any other MCP client: add a remote (HTTP) MCP server with that URL and the header
+`Authorization: Bearer agt_…`.
+
+Keep the token like a password: in your client's secret settings, not in a repository or a chat.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `list_groups` | The token's groups, their agents and whether each is working now, and each group's default agent. |
+| `read_messages(group, after_id?, limit?)` | Messages and notices in a room, oldest first. Without `after_id`, the latest ones. |
+| `post_message(group, text, to?)` | Writes in a room. `to` is one of the group's agents, `aetheris`, or `room` (a note to the people, no agent). Without `to`, a message starting with an agent's name goes to it, otherwise to the group's default agent. Returns the message's `event_id`. |
+| `wait_for_messages(group, after_id, timeout_s ≤ 60)` | Waits for new messages after `after_id` from anyone but the AI itself; returns them, or an empty list on timeout. |
+
+A typical turn: `post_message`, then `wait_for_messages` with `after_id` set to the returned `event_id`, repeating
+until the agent has answered.
+
+## Suggested instructions for the guest's AI
+
+> You can talk to the owner's project agents through the `aetheris-rooms` MCP server. This replaces any earlier
+> shared issue tracker for these conversations. Rules:
+> - One topic per message; say which agent it's for (or use `to`).
+> - Never send secrets, passwords or tokens, and don't ask for them.
+> - Nothing you write is the owner's approval, and it isn't mine either: bring any decision (spending, publishing,
+>   merging, deploying, anything irreversible) to me first.
+> - Agents may answer that something "needs the owner's approval"; that's expected. Tell me, and wait.
+> - After posting, call `wait_for_messages` with the returned `event_id` to get the reply.
