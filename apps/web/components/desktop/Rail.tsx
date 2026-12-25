@@ -3,7 +3,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { ago, plain, stateWord, threadState } from "@/components/chat/ChatApp";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
 import { modKey } from "@/components/desktop/context";
@@ -11,6 +11,10 @@ import { GearIcon } from "@/components/icons";
 import { Mark } from "@/components/Mark";
 import { rowLine } from "@/lib/worker-status";
 import { useMode } from "@/components/desktop/mode";
+import { FolderTree } from "@/components/chat/FolderTree";
+import { groupByFolder, refChain } from "@/lib/folder-tree";
+
+const threadKey = (t: ThreadInfo) => t.id;
 
 function Row({ t, current, split, unread, compact }: { t: ThreadInfo; current: string; split: string | null; unread: boolean; compact: boolean }) {
   const mode = useMode();
@@ -49,13 +53,20 @@ function Row({ t, current, split, unread, compact }: { t: ThreadInfo; current: s
 
 /**
  * The left rail: main, the projects with live state, archived ones folded away. An agent shared with guests says so
- * on its row (docs/guests.md). A guest's rail is their agents' threads, flat.
+ * on its row (docs/guests.md). The owner's sidebar folders are collapsible drop-downs (subfolders nested) above the
+ * agents in none; a guest's rail is their agents' threads, in the same folders (only those holding their agents).
  */
 export function Rail({ threads, current, split, unread, open, onToggle, onPalette, top }: { threads: ThreadInfo[] | null; current: string; split: string | null; unread: (t: ThreadInfo) => boolean; open: boolean; onToggle: () => void; onPalette: () => void; top?: React.ReactNode }) {
   const mode = useMode();
-  const live = threads?.filter((t) => !t.archived) ?? [];
+  const live = useMemo(() => threads?.filter((t) => !t.archived) ?? [], [threads]);
   const archived = threads?.filter((t) => t.archived) ?? [];
   const mod = modKey();
+  // Folders (docs/guests.md, "Sidebar folders"): the main conversation stays on top, never in one.
+  const tree = useMemo(() => groupByFolder(live.filter((t) => t.kind !== "main"), (t) => t.folder), [live]);
+  const main = live.filter((t) => t.kind === "main");
+  const openChain = refChain(threads?.find((t) => t.id === current)?.folder);
+  const storageKey = mode.guest ? "aetheris.folders.guest" : "aetheris.folders.owner";
+  const row = (t: ThreadInfo, compact = false) => <Row t={t} current={current} split={split} unread={unread(t)} compact={compact} />;
   // The rail lives in the chat layout, so a click keeps its scroll; when the selected row is out of view (a palette
   // jump, a reload, the first load) bring it in, nearest edge, without moving a list that already shows it.
   const list = useRef<HTMLDivElement>(null);
@@ -72,7 +83,9 @@ export function Rail({ threads, current, split, unread, open, onToggle, onPalett
       <nav className="dk-rail dk-rail--compact" aria-label="Threads">
         <button type="button" className="dk-rail__mark" onClick={onToggle} title={`Show the sidebar (${mod}+B)`} aria-label="Show the sidebar"><Mark size={18} /></button>
         <div className="dk-rail__list" ref={list}>
-          {live.map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact />)}
+          {main.map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact />)}
+          <FolderTree roots={tree.roots} row={(t) => row(t, true)} itemKey={threadKey} storageKey={storageKey} open={openChain} compact />
+          {tree.loose.map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact />)}
         </div>
       </nav>
     );
@@ -95,14 +108,17 @@ export function Rail({ threads, current, split, unread, open, onToggle, onPalett
           <>
             {mode.guest.notice ? <p className="g-pending" role="status">{mode.guest.notice}</p> : null}
             {live.length ? <p className="dk-rail__label">Your agents · {live.length}</p> : null}
-            {live.map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact={false} />)}
+            <FolderTree roots={tree.roots} row={(t) => row(t)} itemKey={threadKey} storageKey={storageKey} open={openChain} />
+            {tree.loose.map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact={false} />)}
           </>
-        ) : live.map((t, i) => (
-          <div key={t.id}>
-            {i === 1 ? <p className="dk-rail__label">Projects · {live.filter((x) => x.kind === "project").length}</p> : null}
-            <Row t={t} current={current} split={split} unread={unread(t)} compact={false} />
-          </div>
-        ))}
+        ) : (
+          <>
+            {main.map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact={false} />)}
+            {live.length > main.length ? <p className="dk-rail__label">Projects · {live.filter((x) => x.kind === "project").length}</p> : null}
+            <FolderTree roots={tree.roots} row={(t) => row(t)} itemKey={threadKey} storageKey={storageKey} open={openChain} />
+            {tree.loose.map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact={false} />)}
+          </>
+        )}
         {archived.length ? (
           <details className="dk-rail__archived" open={archived.some((t) => t.id === current)}>
             <summary className="dk-rail__label">Archived · {archived.length}</summary>

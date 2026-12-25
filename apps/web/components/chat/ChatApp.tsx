@@ -19,6 +19,8 @@ import { computeReceipts, entriesOf, type Receipt } from "@/lib/receipts";
 import type { AeEvent, GuestViewer, Item, ThreadState } from "@/lib/timeline";
 import { fromOthersFor, ownLabel, senderLabel, withoutAddressLine } from "@/lib/timeline";
 import { postJson } from "@/components/api";
+import { FolderTree } from "@/components/chat/FolderTree";
+import { groupByFolder, refChain } from "@/lib/folder-tree";
 import { HoldBanner, InboxBar, OwnerControls } from "@/components/chat/Controls";
 import { ControlContext, useControl, useControls } from "@/components/chat/useControl";
 import { stoppable } from "@/lib/control";
@@ -72,6 +74,8 @@ function Rail({ threads, current, connected, usageAction, onStop }: { threads: T
         {(() => {
           const flat = (threads ?? []).filter((t) => !t.archived);
           const archived = (threads ?? []).filter((t) => t.archived);
+          const main = flat.filter((t) => t.kind === "main");
+          const tree = groupByFolder(flat.filter((t) => t.kind !== "main"), (t) => t.folder);
           const row = (t: ThreadInfo, archivedRow = false) => {
             const st = threadState(t);
             const line = st === "running" || st === "background" ? rowLine(t.worker, Date.now() / 1000) : null;
@@ -103,12 +107,11 @@ function Rail({ threads, current, connected, usageAction, onStop }: { threads: T
           };
           return (
             <>
-              {flat.map((t, i) => (
-                <div key={t.id}>
-                  {i === 1 ? <p className="eyebrow px-4 pt-4 pb-1">Projects</p> : null}
-                  {row(t)}
-                </div>
-              ))}
+              {main.map((t) => <div key={t.id}>{row(t)}</div>)}
+              {flat.length > main.length ? <p className="eyebrow px-4 pt-4 pb-1">Projects</p> : null}
+              {/* the owner's sidebar folders (docs/guests.md, "Sidebar folders"), then the agents in none */}
+              <FolderTree roots={tree.roots} row={(t) => row(t)} itemKey={(t) => t.id} storageKey="aetheris.folders.owner" open={refChain(flat.find((t) => t.id === current)?.folder)} />
+              {tree.loose.map((t) => <div key={t.id}>{row(t)}</div>)}
               {archived.length ? (
                 <details className="rail__archived" open={!!archived.find((t) => t.id === current)}>
                   <summary className="eyebrow">

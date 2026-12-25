@@ -4,6 +4,7 @@ import "server-only";
 import { copyFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { seedFolders } from "@/lib/folder-seed";
 
 /**
  * One SQLite file in DATA_DIR (default ./.data): the owner's sign-in (one person per instance),
@@ -13,7 +14,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
  * Migrations only add (one exception: groupsToGrants), so the previous image keeps running on the same file after a
  * rollback. The file is copied to DATA_DIR/backups before any migration runs on existing data.
  */
-export type Migration = string | ((d: DatabaseSync) => void);
+export type Migration = string | ((d: DatabaseSync, ctx: { backupDir?: string }) => void);
 export const MIGRATIONS: Migration[] = [
   `
   CREATE TABLE owner (
@@ -177,6 +178,26 @@ export const MIGRATIONS: Migration[] = [
   // rules and tokens; then the group tables go. The one migration that drops: the backup made before it
   // (DATA_DIR/backups) is the way back to an older image.
   groupsToGrants,
+  // Sidebar folders (docs/guests.md, "Sidebar folders"): the owner's collapsible, nested drop-downs of agents, web-side
+  // only (the orchestrator knows nothing of them). An agent is in at most one folder. Seeded from the old groups.
+  (d, { backupDir }) => {
+    d.exec(`
+    CREATE TABLE folders (
+      id         TEXT PRIMARY KEY,
+      name       TEXT NOT NULL,
+      parent_id  TEXT REFERENCES folders(id) ON DELETE SET NULL,
+      position   INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE folder_agents (
+      folder_id TEXT NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+      project   TEXT NOT NULL UNIQUE,
+      PRIMARY KEY (folder_id, project)
+    );
+    `);
+    const s = seedFolders(d, backupDir);
+    if (s.from) console.log(`aetheris: ${s.folders} sidebar folders (${s.agents} agents) seeded from the old groups in ${s.from}`);
+  },
 ];
 
 const RANK: Record<string, number> = { allow: 0, ask: 1, deny: 2 };
@@ -296,7 +317,7 @@ export function migrate(d: DatabaseSync, backupDir?: string): { from: number; to
     try {
       const m = MIGRATIONS[v];
       if (typeof m === "string") d.exec(m);
-      else m(d);
+      else m(d, { backupDir });
       d.prepare("UPDATE schema_version SET version = ?").run(v + 1);
       d.exec("COMMIT");
     } catch (e) {

@@ -176,7 +176,7 @@ export function useGuestAetheris(agents: GuestAgent[]): App {
   const threads = useMemo((): ThreadInfo[] => list.map((t): ThreadInfo => ({
     id: t.id, kind: "agent", title: t.title, paused: false, pending_questions: 0, history: t.history,
     worker: t.busy ? { id: t.id, kind: "agent", state: "running", turns: 0, steps: 0, activity: "", task: "" } : null,
-    last: t.last,
+    last: t.last, ...(t.folder ? { folder: t.folder } : {}),
   })), [list]);
 
   const states = useMemo(() => {

@@ -1,5 +1,6 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
+import type { FolderRef } from "@/lib/folder-tree";
 
 /**
  * A guest's threads (docs/guests.md), pure: one per granted agent, that agent's own thread (backend `project:<agent>`,
@@ -15,6 +16,8 @@ export interface GuestAgent {
   history?: "full" | "own";
   /** People pinged in this thread ("sam" → "Sam", "sam-claude" → "Sam's Claude"), to name a message's `to`. */
   people?: { id: string; name: string }[];
+  /** The owner's sidebar folder it is in (lib/folder-tree.ts): the guest's sidebar groups by it. */
+  folder?: FolderRef;
 }
 export interface GuestEvent { id?: number; ts: number; thread: string; agent?: string; kind: string; data: Record<string, unknown> }
 
@@ -40,6 +43,7 @@ export interface GuestThread {
   busy: boolean;
   last: { ts: number; preview: string; event_id: number } | null;
   history: "full" | "own";
+  folder?: FolderRef;
 }
 
 /**
@@ -57,6 +61,7 @@ export function guestThreads(agents: GuestAgent[], events: Record<string, GuestE
       id: a.project, title: a.title || a.project, busy: working[a.project] ?? a.state === "working",
       last: l ? { ts: l.ts, preview: String(l.data.text ?? ""), event_id: top } : null,
       history: a.history === "full" ? "full" : "own",
+      ...(a.folder ? { folder: a.folder } : {}),
     };
   });
 }

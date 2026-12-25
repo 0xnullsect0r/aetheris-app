@@ -58,6 +58,26 @@ agents keep full history (the orchestrator's `groups.full_history` listed both l
 are dropped; the database is copied to `DATA_DIR/backups` before. Once the server is up it sends every guest's
 snapshot to the orchestrator.
 
+### Sidebar folders
+
+Settings → **Folders**: collapsible drop-downs in the sidebar (desktop, the narrow rail and the phone list), nested as
+deep as you like, each agent in at most one folder; agents in none are listed below them as before, the main
+conversation stays on top and archived agents stay under Archived. Which folders are collapsed is remembered per
+browser; the folder holding the open thread opens. Folders are the web app's alone (tables `folders` and
+`folder_agents`; the orchestrator knows nothing of them) and have nothing to do with access: they are not rooms.
+
+- `GET /api/folders` (owner, or a device with `admin`): `folders` (flat: id, name, parent_id, position, agents),
+  `tree` (nested `children`) and the known `projects`. `POST /api/folders` with `action`: `create {name, parent?}`,
+  `rename {id, name}`, `move {id, parent|null}` (never into itself or its subfolders), `delete {id}` (subfolders move
+  up, its agents leave folders), `assign {project, folder|null}`. Answers the new state.
+- `GET /api/a/threads` gives each project thread in a folder `folder: {id, path: ["Andrew", "Lackner/LGI"], ids}`
+  (top folder first), for other clients to group by.
+- Guests see the same folders around their own agents (`/api/g/me` agents carry `folder`): only the names of the
+  folders on the way to an agent they are granted, never the other agents; folders without one of theirs don't show.
+- Seeded once (schema 9) from the old groups: the newest `DATA_DIR/backups/*.db` that still has `groups` (the
+  `aetheris-v7-*` copy made before groups→grants) gives the folders (id, name, parent) and their agents (an agent in
+  several goes in the deepest). No backup, no folders; nothing happens once folders exist.
+
 ## Permissions
 
 | action | covers | built-in default |

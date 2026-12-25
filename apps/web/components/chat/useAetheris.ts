@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJson } from "@/components/api";
 import type { Usage, UsageAction } from "@/lib/usage";
 import type { WorkerBackground } from "@/lib/worker-status";
+import type { FolderRef } from "@/lib/folder-tree";
 import { askText } from "@/lib/receipts";
 import { listLags, shareThreads } from "@/lib/thread-list";
 import { addPending, apply, cloneThread, emptyThread, markFailed, type AeEvent, type Attachment, type ThreadState } from "@/lib/timeline";
@@ -29,6 +30,8 @@ export interface ThreadInfo {
   kind: "main" | "project" | "agent";
   /** The owner's project threads: the active guests it is shared with, by name (docs/guests.md). */
   shared_with?: string[];
+  /** The sidebar folder it is in (the owner's project threads; a guest's agents): docs/guests.md, "Sidebar folders". */
+  folder?: FolderRef;
   /** A guest's agent thread: whether they see the whole conversation or only their own exchanges. */
   history?: "full" | "own";
   title: string;

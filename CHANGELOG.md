@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## Unreleased
+
+- Sidebar folders (collapsible, nested) are back, without rooms; seeded from the old groups
+
 ## v0.5.43 (2026-12-25)
 
 - Guests can write a note to people in an agent's thread: a small "To: <agent> ▾" picker in the composer (the thread's people and their own AI; back to the agent after one send); while the orchestrator is behind, the guest header shows one grey "update pending" instead of red "offline"

@@ -9,20 +9,23 @@ import { ago, ItemView, plain, type ReceiptActions } from "@/components/chat/Cha
 import { Composer } from "@/components/chat/Composer";
 import { LiveWorkingRow } from "@/components/chat/TurnBlock";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
+import { FolderTree } from "@/components/chat/FolderTree";
 import { DesktopApp } from "@/components/desktop/DesktopApp";
 import { ModeContext, type Mode } from "@/components/desktop/mode";
 import { pickedTo, ToPicker } from "@/components/guest/ToPicker";
 import { useGuestAetheris, type GuestAgent, type GuestSend } from "@/components/guest/useGuestAetheris";
 import { BackIcon } from "@/components/icons";
 import { Mark } from "@/components/Mark";
+import { groupByFolder, refChain } from "@/lib/folder-tree";
 import { connState, recipients, type Recipient } from "@/lib/guest-threads";
 import type { Attachment, ThreadState } from "@/lib/timeline";
 
 /**
  * A guest's app (docs/guests.md): the owner's app, filtered to the guest's agents. On a wide screen it is the owner's
  * desktop workspace itself (DesktopApp, run in guest mode); below that the owner's phone layout. The left nav lists
- * their agents; each opens that agent's own thread (/g/<agent>), as the guest may see it. No main chat, projects,
- * memory, settings, usage, controls, tool calls or thinking (the server never sends them).
+ * their agents (in the owner's sidebar folders that hold them); each opens that agent's own thread (/g/<agent>), as
+ * the guest may see it. No main chat, projects, memory, settings, usage, controls, tool calls or thinking (the server
+ * never sends them).
  */
 export type { GuestAgent };
 
@@ -74,6 +77,7 @@ export function GuestApp({ me, meId, addresses, own, agents, backend = "ok" }: {
     );
   }
 
+  const tree = groupByFolder(app.threads ?? [], (t) => t.folder);
   const row = (t: ThreadInfo) => (
       <Link key={t.id} className="tlink" href={mode.href(t.id)} aria-current={current === t.id ? "page" : undefined}>
         <span className="tlink__name">{t.title}</span>
@@ -93,7 +97,9 @@ export function GuestApp({ me, meId, addresses, own, agents, backend = "ok" }: {
           <div className="rail__list">
             {notice ? <p className="g-pending" role="status">{notice}</p> : null}
             {agents.length ? <p className="eyebrow px-4 pt-4 pb-1">Your agents</p> : <p className="eyebrow px-4 py-3">No agents have been shared with you yet.</p>}
-            {(app.threads ?? []).map(row)}
+            {/* the owner's sidebar folders holding the guest's agents (docs/guests.md, "Sidebar folders"), then the rest */}
+            <FolderTree roots={tree.roots} row={row} itemKey={(t) => t.id} storageKey="aetheris.folders.guest" open={refChain(known?.folder)} />
+            {tree.loose.map(row)}
           </div>
           <div className="rail__foot">
             <Link className="icon-btn" href="/g/account" data-variant="ghost">{me} · Settings</Link>

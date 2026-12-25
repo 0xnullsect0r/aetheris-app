@@ -7,6 +7,7 @@ import { postJson, sendJson } from "@/components/api";
 import { LogoutIcon } from "@/components/icons";
 import { addPasskey, passkeysSupported } from "@/components/passkey-client";
 import { Devices, type DeviceRow } from "@/components/settings/Devices";
+import { Folders } from "@/components/settings/Folders";
 
 interface Props {
   owner: { name: string };
@@ -111,6 +112,10 @@ export function Settings(p: Props) {
           <a className="btn btn-secondary" href="/settings/guests">Guests</a>
           <a className="btn btn-secondary" href="/settings/audit">Audit log</a>
         </div>
+      </Section>
+
+      <Section label="Folders">
+        <Folders say={say} />
       </Section>
 
       <Section label="Devices">

@@ -467,7 +467,7 @@ Devices (desktops only in the UI; `phone` on phones), and turning any of them on
 `reauth`; on an instance without a passkey, the password and TOTP code). Removing a scope needs nothing.
 A device with `admin` can pair, revoke, change expiry and remove scopes, but adding any of these scopes (to any device,
 itself included) answers `403 {"reauth": true}`: only the owner's browser re-authenticates. Its changes are audited as
-`device:<id>`. `GET /api/a/threads?shares=1` (any device with `status`; `?rooms=1` too) marks the agents shared with guests (`shared_with`).
+`device:<id>`. `GET /api/a/threads?shares=1` (any device with `status`; `?rooms=1` too) marks the agents shared with guests (`shared_with`) and their sidebar folders (`folder`).
 A missing scope answers `403 {"error": "this device lacks the chat scope", "scope": "chat"}`. The owner's
 browser session has every scope. Devices paired before scopes existed keep `chat status notify` (what
 they used); watches are marked `wear`.
@@ -687,7 +687,8 @@ tag whom a message is for ("to Sam", "to you": lib/timeline.ts `toTag`).
 ### Owner (web)
 
 - `GET /api/a/threads` (a browser; a device with `?shares=1`, or the older `?rooms=1`) marks each project thread a
-  guest is granted with `shared_with: ["Sam"]` (active guests' names). There are no room threads.
+  guest is granted with `shared_with: ["Sam"]` (active guests' names), and each one in a sidebar folder with
+  `folder: {id, path, ids}` (docs/guests.md, "Sidebar folders"). There are no room threads.
 - `GET /api/guests`: the admin page's state (guests with `agents: [{project, rules, full_history}]`, `rules`,
   `permissions`, `addresses`, open invite, tokens with `agents` (null: all), sync state; known projects, actions,
   built-in defaults, `backend`: `ok`, `pending` (an orchestrator without `/app/v1/guests` yet) or `down`).
