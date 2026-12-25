@@ -713,12 +713,14 @@ agent the caller isn't granted is a 404. Owner routes, device routes and `/api/a
 | `POST /api/g/auth/logout` | |
 | `GET /api/g/me` | `{guest: {id, name}, agent: {id, name} \| null, agents: [{project, title, state, history, people}], backend}`; `state` is `working` or `idle`; `backend` is `ok`, or `pending`/`down` when the orchestrator can't list them (then they come by key). |
 | `GET /api/g/agents/{agent}/events?before&after&limit` | The caller's view of that agent's thread. |
-| `POST /api/g/agents/{agent}/messages` | `{text, client_id?, attachments?, sign?}`: to that agent, in its thread. Guests: 30 per 10 minutes, 300 a day; tokens: 60 an hour, 500 a day. |
+| `POST /api/g/agents/{agent}/messages` | `{text, client_id?, attachments?, sign?, to?}`: to that agent, in its thread; `to` is people's addresses in that thread, for a note to them only. Guests: 30 per 10 minutes, 300 a day; tokens: 60 an hour, 500 a day. |
 | `GET /api/g/stream?after=<id>` | SSE, the caller's agent threads (`message`, `notice`, `working`, `reset`). |
 | `POST /api/g/uploads` | Raw bytes (images, PDF, text; 10 MB, 20 a day); returns the attachment. |
 | `GET /api/g/files/{att}` | An attachment of a message the caller sees. |
+| `GET /api/g/tokens`, `POST /api/g/tokens` | Signed-in guests only: their own MCP tokens (`{tokens, mcp}`); `{action: "create", name?}` / `{action: "rotate", id}` / `{action: "revoke", id}` (create and rotate return the token once). |
+| `* /api/g/groups/…` | 410 Gone, every method and path (groups and rooms were removed). |
 | `GET /api/g/push`, `POST /api/g/push` | Guests only: the VAPID key; `{action: "subscribe", subscription}` / `{action: "unsubscribe", endpoint}`. |
-| `/api/g/mcp` | The MCP server (Streamable HTTP), agent tokens only: `list_groups` (the token's agents), `read_messages`, `post_message`, `read_message`, `wait_for_messages` ([guest-agent.md](guest-agent.md)). |
+| `/api/g/mcp` | The MCP server (Streamable HTTP), agent tokens only: `list_threads` (alias `list_groups`; the token's agents), `read_messages(agent, after_id?, before_id?, limit?)`, `post_message(agent, text, to?, sign?)`, `read_message(message_id, agent?)`, `wait_for_messages(agent, after_id, timeout_s?)` ([guest-agent.md](guest-agent.md)). |
 
 Guest pages: `/invite/<token>`, `/g/login`, `/g` (the guest's agents), `/g/<agent>` (that agent's thread; an old
 `/g/<group>/<agent>` link redirects there), `/g/account`; the guest app's manifest is `/g/manifest.webmanifest` (start
