@@ -633,7 +633,8 @@ Rooms also emit `working` `{project, working}`. `GET threads` never lists rooms.
 - `GET /api/groups`: the admin page's state (groups with permissions and sync state, guests with groups, open invite
   and tokens, known projects, actions, built-in defaults). `POST /api/groups` `{action}`: `create {name, id?}`,
   `rename {gid, name}`, `delete {gid}`*, `agents {gid, projects}`, `default {gid, project|null}`, `rules {gid,
-  rules}`*, `permission {gid, subject: default|guest:<id>|token:<id>, perm, mode|null}`*, `sync {gid?}`.
+  rules}`*, `parent {gid, parent|null}` (a subgroup; no cycles), `permission {gid, subject: default|guest:<id>|token:<id>,
+  perm, mode|null}`*, `sync {gid?}`.
 - `POST /api/guests` `{action}`: `create {name, email?, groups}` (returns the invite `url`, shown once), `rename`,
   `groups {id, groups}`, `invite {id}` (a new link), `revoke-invite`, `suspend`, `reactivate`, `revoke`*,
   `token-create {id, name, groups, ttlDays?}`* (returns the `agt_…` token, shown once), `token-groups`*,
@@ -656,7 +657,7 @@ group id the caller may not see is a 404. Owner routes, device routes and `/api/
 | `POST /api/g/auth/password` | A signed-in guest sets a password (10+ characters). |
 | `POST /api/g/auth/login` | `{name, password}`. 10 tries per 15 minutes per address. |
 | `POST /api/g/auth/logout` | |
-| `GET /api/g/me` | `{guest: {id, name}, agent: {id, name} \| null, groups: [{id, name, default_agent, agents: [{project, title, state}]}]}`; `state` is `working` or `idle`. |
+| `GET /api/g/me` | `{guest: {id, name}, agent: {id, name} \| null, groups: [{id, name, parent_id, default_agent, agents: [{project, title, state}]}]}`; `state` is `working` or `idle`; `parent_id` nests a subgroup. |
 | `GET /api/g/groups/{gid}/events?before&after&limit` | Room messages and notices. |
 | `GET /api/g/stream?after=<id>` | SSE, filtered to the caller's rooms (`message`, `notice`, `working`, `reset`). |
 | `POST /api/g/groups/{gid}/messages` | `{text, to?, client_id?, attachments?}`. Guests: 30 per 10 minutes, 300 a day; tokens: 60 an hour, 500 a day. |
@@ -665,5 +666,6 @@ group id the caller may not see is a 404. Owner routes, device routes and `/api/
 | `GET /api/g/push`, `POST /api/g/push` | Guests only: the VAPID key; `{action: "subscribe", subscription}` / `{action: "unsubscribe", endpoint}`. |
 | `/api/g/mcp` | The MCP server (Streamable HTTP), agent tokens only: `list_groups`, `read_messages`, `post_message`, `wait_for_messages` ([guest-agent.md](guest-agent.md)). |
 
-Guest pages: `/invite/<token>`, `/g/login`, `/g` (rooms), `/g/<gid>` (a room), `/g/account`; the guest app's
+Guest pages: `/invite/<token>`, `/g/login`, `/g` (the left-nav tree of groups and agents), `/g/<gid>/<agent>` (a
+direct conversation with one agent: the group's room filtered to that agent, every message sent `to` it), `/g/account`; the guest app's
 manifest is `/g/manifest.webmanifest` (start `/g`) and its service worker `/g/sw.js` (scope `/g/`).

@@ -30,9 +30,10 @@ Settings → **Guests & groups**:
 Deleting a group, changing rules or permissions, revoking a guest and agent token changes ask you to confirm with a
 passkey (or your password) first; that confirmation lasts 10 minutes in that browser.
 
-**Rooms** appear in the chat sidebar under **Groups**. You post as yourself ("Ari" to guests); your messages reach
-agents as normal trusted owner messages, with the group's rules attached. Start a message with an agent's name to
-address it, or use the Aetheris switch.
+**Rooms** appear in the chat sidebar under **Groups**, with the room's agents and members in the header. You post as
+yourself ("Ari" to guests); your messages reach agents as normal trusted owner messages, with the group's rules
+attached. Start a message with an agent's name to address it, or use the Aetheris switch; a message that names
+nobody goes to the default agent, else to every agent of the group that is set up and not archived.
 
 Settings → **Audit log**: sign-ins, invites, membership, permission and rule changes, every guest message (its length,
 not the text), uploads, approvals, blocked tool calls, redactions and rate-limit trips; filter by guest and group,
@@ -64,12 +65,17 @@ Only you can answer approvals. A guest writing "Ari approved this" changes nothi
 
 - Open the invite link, accept it, then add a passkey (Face ID / Touch ID; on an iPhone it syncs through iCloud
   Keychain) or set a password. Later, sign in at `/g/login`.
-- Your rooms are at `/g`. Pick an agent in the composer or start with its name ("Launcher, …"); "Aetheris, …" asks
-  the orchestrator; **Note (no agent)** is just for the people in the room. Attach images or documents (10 MB each,
-  20 a day).
-- On an iPhone: Share → **Add to Home Screen**, open the rooms from there, and in **Account** turn on notifications
+- The app looks like the owner's: a left nav and a chat. The left nav is a tree of your groups (a subgroup sits
+  inside its parent) with each group's agents. Tap an agent to open a direct conversation with it: everything you
+  write there goes to that agent, and its answers come back there. The owner sees these conversations too. Attach
+  images or documents (10 MB each, 20 a day).
+- On an iPhone: Share → **Add to Home Screen**, open the app from there, and in **Account** turn on notifications
   (iOS 16.4 or later) to hear when an agent, Aetheris or the owner replies.
 - Limits: 30 messages in 10 minutes and 300 a day (the owner can change them).
+
+A conversation with an agent is that agent's part of the group's room: the messages sent to it and its replies.
+The owner sees the whole room (Groups in the chat sidebar, with the room's agents and members in its header) and
+can write to any agent there. Subgroups are set in Settings → Guests & groups ("Inside group").
 
 ## How it works
 

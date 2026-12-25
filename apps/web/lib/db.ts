@@ -168,6 +168,10 @@ export const MIGRATIONS: Migration[] = [
     failures   INTEGER NOT NULL DEFAULT 0
   );
   `,
+  // Subgroups (docs/groups.md): a group may sit inside another (a guest's left nav nests it in its parent).
+  `
+  ALTER TABLE groups ADD COLUMN parent_id TEXT REFERENCES groups(id) ON DELETE SET NULL;
+  `,
 ];
 
 declare global {

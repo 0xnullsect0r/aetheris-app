@@ -6,7 +6,7 @@ import { isResponse, requireOwner } from "@/lib/auth";
 import { audit } from "@/lib/db";
 import { requireFresh } from "@/lib/fresh";
 import { adminState } from "@/lib/guest-admin";
-import { ACTIONS, createGroup, deleteGroup, getGroup, GROUP_ID, listGroups, MODES, pushGroup, renameGroup, setAgents, setDefaultAgent, setPermission, setRules } from "@/lib/groups";
+import { ACTIONS, createGroup, deleteGroup, getGroup, GROUP_ID, listGroups, MODES, pushGroup, renameGroup, setAgents, setDefaultAgent, setParent, setPermission, setRules } from "@/lib/groups";
 import { clientKey } from "@/lib/ratelimit";
 
 export const runtime = "nodejs";
@@ -20,6 +20,7 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("agents"), gid, projects: z.array(z.string().max(80)).max(50) }),
   z.object({ action: z.literal("default"), gid, project: z.string().max(80).nullable() }),
   z.object({ action: z.literal("rules"), gid, rules: z.string().max(8000) }),
+  z.object({ action: z.literal("parent"), gid, parent: gid.nullable() }),
   z.object({ action: z.literal("permission"), gid, subject: z.string().regex(/^(default|guest:\d+|token:\d+)$/), perm: z.enum(ACTIONS), mode: z.enum(MODES).nullable() }),
   z.object({ action: z.literal("sync"), gid: gid.optional() }),
 ]);
@@ -82,6 +83,14 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: (e as Error).message }, { status: 400 });
       }
       log("group.default_agent", b.project ?? "(none)", g.id);
+      break;
+    case "parent":
+      try {
+        setParent(g.id, b.parent);
+      } catch (e) {
+        return NextResponse.json({ error: (e as Error).message }, { status: 400 });
+      }
+      log("group.parent", b.parent ?? "(top level)", g.id);
       break;
     case "rules":
       setRules(g.id, b.rules);

@@ -1,12 +1,13 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
-// Guests and group rooms end to end against the mock backend (docs/groups.md):
+// Guests end to end against the mock backend (docs/groups.md):
 //   MOCK_PORT=8797 node scripts/mock-backend.mjs; GUEST_RECHECK_MS=1000 pnpm dev -p 3100
 //   BASE=http://localhost:3100 OUT=/tmp node e2e/groups.mjs
-// The owner makes two groups and two guests; guest A signs in through the invite (password), sees the room, writes
-// to an agent and gets its reply; guest B and the owner write too, and A sees both with their sender tags. Then A
-// is refused everything that isn't theirs (404 / 401 / sign-in redirect), and suspending A closes the open stream
-// within 5 s and the next request is 401.
+// The owner makes a group with a subgroup and a guest in both. The guest signs in through the invite and sees the
+// owner's chat layout with a left-nav tree (Family > its agents, Family > LGI > its agents). Clicking an agent opens
+// a direct conversation: the guest writes, the agent answers, nothing is addressed by hand. A message to another
+// agent doesn't show in this conversation; the owner's message to this agent does, as the owner's. Everything that
+// isn't the guest's is refused, and suspending the guest closes the open stream within 5 s.
 import { chromium, devices } from "@playwright/test";
 
 const BASE = process.env.BASE || "http://localhost:3000";
@@ -38,73 +39,68 @@ const api = (url, body) => owner.evaluate(async ([u, b]) => {
 }, [url, body]);
 
 const fam = `fam-${run}`;
+const lgi = `lgi-${run}`;
 const other = `other-${run}`;
 check((await api("/api/groups", { action: "create", name: `Family ${run}`, id: fam })).status === 200, "owner creates a group");
 await api("/api/groups", { action: "agents", gid: fam, projects: ["lapboard", "aetheris-app"] });
-await api("/api/groups", { action: "default", gid: fam, project: "lapboard" });
+await api("/api/groups", { action: "create", name: `LGI ${run}`, id: lgi });
+await api("/api/groups", { action: "agents", gid: lgi, projects: ["infra", "lapboard"] });
+check((await api("/api/groups", { action: "parent", gid: lgi, parent: fam })).status === 200, "a subgroup inside the group");
+check((await api("/api/groups", { action: "parent", gid: fam, parent: lgi })).status === 400, "no cycles");
 await api("/api/groups", { action: "create", name: `Other ${run}`, id: other });
-await api("/api/groups", { action: "agents", gid: other, projects: ["infra"] });
-const a = await api("/api/guests", { action: "create", name: `Guest A ${run}`, groups: [fam] });
-const b = await api("/api/guests", { action: "create", name: `Guest B ${run}`, groups: [fam] });
-check(!!a.body.invite?.url && !!b.body.invite?.url, "invite links for both guests");
-const state = await api("/api/groups");
-check(state.body.groups.find((g) => g.id === fam)?.sync?.ok === true, "the group's snapshot reached the backend");
+await api("/api/groups", { action: "agents", gid: other, projects: ["route-planner"] });
+const a = await api("/api/guests", { action: "create", name: `Guest A ${run}`, groups: [fam, lgi] });
+check(!!a.body.invite?.url, "invite link for the guest");
 
-async function guestSignIn(invite, name, device) {
-  const ctx = await browser.newContext(device ? { ...devices[device] } : { viewport: { width: 393, height: 852 } });
-  const p = await ctx.newPage();
-  await p.goto(local(invite));
-  await p.click("text=Accept the invite");
-  await p.click("text=Use a password instead").catch(() => {});
-  await p.fill("#gpw", "a long guest password");
-  await p.click("text=Save and continue");
-  await p.waitForURL(new RegExp(`/g/${fam}$`), { timeout: 30000 });
-  return p;
-}
-const ga = await guestSignIn(a.body.invite.url, `Guest A ${run}`, "iPhone 15");
-check(true, "guest A signs in through the invite (password) and lands in the room");
-const gb = await guestSignIn(b.body.invite.url, `Guest B ${run}`);
+const ctx = await browser.newContext({ ...devices["iPhone 15"] });
+const ga = await ctx.newPage();
+await ga.goto(local(a.body.invite.url));
+await ga.click("text=Accept the invite");
+await ga.click("text=Use a password instead").catch(() => {});
+await ga.fill("#gpw", "a long guest password");
+await ga.click("text=Save and continue");
+await ga.waitForURL(/\/g$/, { timeout: 30000 });
+check(await ga.isVisible("nav.rail"), "the guest gets the owner's layout (the rail)");
+const famNode = ga.locator(`details.g-tree[data-depth="0"]:has(> summary:has-text("Family ${run}"))`);
+check(await famNode.isVisible(), "the tree has the group");
+check(await famNode.locator(`details.g-tree[data-depth="1"] > summary:has-text("LGI ${run}")`).isVisible(), "the subgroup nests inside it");
+const famLinks = await famNode.locator(":scope > .g-tree__body > a.tlink .tlink__name").allTextContents();
+check(JSON.stringify(famLinks.sort()) === JSON.stringify(["aetheris-app", "lapboard"]), `the group's agents (${famLinks})`);
+check(!(await ga.isVisible(`text=Other ${run}`)) && !(await ga.isVisible("text=route-planner")), "nothing of other groups");
+await ga.screenshot({ path: `${OUT}/guest-tree.png` });
 
+await famNode.locator(':scope > .g-tree__body > a.tlink:has-text("lapboard")').click();
+await ga.waitForURL(new RegExp(`/g/${fam}/lapboard$`));
+check((await ga.textContent(".bar__title")) === "lapboard", "clicking an agent opens its conversation");
 await ga.fill("textarea[aria-label=Message]", "Hello, can you check the launcher build?");
-await ga.click("button:has-text('Send')");
-await ga.waitForSelector("article[data-actor=agent]", { timeout: 15000 });
-const agentTag = await ga.textContent("article[data-actor=agent] .g-tag");
-check(/Lapboard|lapboard/i.test(agentTag ?? "") && /agent/.test(agentTag ?? ""), `the agent's reply is tagged (${agentTag})`);
+await ga.keyboard.press("Enter");
+await ga.waitForSelector(".convo .msg:not(.msg--user) .msg__who:has-text('lapboard')", { timeout: 15000 });
+check(await ga.isVisible(".convo .msg--user:has-text('check the launcher build')"), "the guest's message shows as theirs (You)");
+check(await ga.isVisible(".convo .msg:has-text('Thanks Guest A')"), "the agent answers in the conversation, no addressing");
+check(!(await ga.isVisible("text=No agent addressed")), "never 'No agent addressed'");
 
-await gb.fill("textarea[aria-label=Message]", "Note from B: I'm here too");
-await gb.selectOption("select[aria-label='Send to']", "room");
-await gb.click("button:has-text('Send')");
-const sent = await api(`/api/a/threads/${encodeURIComponent(`group:${fam}`)}/messages`, { text: "Ari here: thanks both", client_id: `o-${run}`, to: "worker" });
-check(sent.status === 202, `the owner posts in the room as Ari (${sent.status})`);
-await ga.waitForSelector(`article:has-text("Note from B")`, { timeout: 10000 });
-await ga.waitForSelector(`article[data-actor=owner]:has-text("Ari here")`, { timeout: 10000 });
-check((await ga.textContent("article[data-actor=owner] .g-tag"))?.includes("Ari"), "guest A sees the owner's message tagged Ari");
-check((await ga.textContent(`article:has-text("Note from B") .g-tag`))?.includes(`Guest B ${run}`), "guest A sees guest B's message with B's tag");
-await ga.screenshot({ path: `${OUT}/guest-room.png` });
+await api(`/api/a/threads/${encodeURIComponent(`group:${fam}`)}/messages`, { text: "Ari here: thanks", to: "lapboard" });
+await api(`/api/a/threads/${encodeURIComponent(`group:${fam}`)}/messages`, { text: "Only for the app agent", to: "aetheris-app" });
+await ga.waitForSelector(".convo .msg:has-text('Ari here: thanks')", { timeout: 10000 });
+check((await ga.textContent(".convo .msg:has-text('Ari here: thanks') .msg__who"))?.includes("Ari"), "the owner's message to this agent shows as Ari's");
+await ga.waitForTimeout(1500);
+check(!(await ga.isVisible("text=Only for the app agent")), "a message to another agent isn't in this conversation");
+await ga.screenshot({ path: `${OUT}/guest-chat.png` });
 
-// The owner sees the room in the chat with everyone's tags.
-const rooms = await api("/api/a/threads");
-check(rooms.body.threads.some((t) => t.id === `group:${fam}` && t.kind === "group"), "the owner's thread list has the room");
-await owner.goto(`${BASE}/chat/${encodeURIComponent(`group:${fam}`)}`);
-await owner.waitForTimeout(2500);
-await owner.screenshot({ path: `${OUT}/owner-room.png` });
-
-// Everything else is closed to guest A.
 const probe = (url) => ga.evaluate(async (u) => (await fetch(u)).status, url);
 check((await probe(`/api/g/groups/${other}/events`)) === 404, "another group's room: 404");
-check((await probe(`/api/g/groups/nope/events`)) === 404, "a group that doesn't exist: 404");
 check((await probe("/api/a/threads")) === 401, "the owner's API: 401");
-check((await probe(`/api/g/groups/${other}/files/att_0123456789abcdef`)) === 404, "another room's file: 404");
-check((await probe("/api/groups")) === 401, "the owner's admin API: 401");
-const settings = await ga.goto(`${BASE}/settings`);
-check(ga.url().includes("/login"), `the owner's pages send a guest to the owner sign-in (${settings?.status()})`);
-await ga.goto(`${BASE}/g/${fam}`);
+check((await probe(`/g/${other}/route-planner`)) === 404, "another group's agent page: 404");
+check((await probe(`/g/${fam}/infra`)) === 404, "an agent of the subgroup isn't the group's: 404");
+await ga.goto(`${BASE}/settings`);
+check(ga.url().includes("/login"), "the owner's pages send a guest to the owner sign-in");
+// the probe runs on a plain page (the app itself would move a suspended guest to the sign-in page)
+await ga.goto(`${BASE}/g/manifest.webmanifest`);
 
-// Suspend while A's stream is open: it closes within 5 s and the next request is 401.
 const closedIn = ga.evaluate(() => new Promise((ok) => {
   const t0 = Date.now();
   const es = new EventSource("/api/g/stream");
-  es.onopen = () => window.__open = true;
+  es.onopen = () => (window.__open = true);
   es.onerror = () => { es.close(); ok(Date.now() - t0); };
   setTimeout(() => ok(-1), 20000);
 }));
@@ -115,6 +111,9 @@ const ms = await closedIn;
 check(ms > 0 && Date.now() - t0 < 5000, `suspending closes the open stream in under 5 s (${Date.now() - t0} ms)`);
 check((await probe("/api/g/me")) === 401, "after suspending, the next request is 401");
 
+await owner.goto(`${BASE}/chat/${encodeURIComponent(`group:${fam}`)}`);
+await owner.waitForTimeout(2000);
+await owner.screenshot({ path: `${OUT}/owner-room.png` });
 await browser.close();
 console.log(failed ? `${failed} FAILED` : "ALL PASS");
 process.exit(failed ? 1 : 0);

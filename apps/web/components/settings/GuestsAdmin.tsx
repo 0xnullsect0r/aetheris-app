@@ -16,6 +16,7 @@ interface Group {
   name: string;
   rules: string;
   default_agent: string | null;
+  parent_id: string | null;
   agents: string[];
   members: { id: number; name: string; status: string }[];
   permissions: Perms;
@@ -152,7 +153,7 @@ export function GuestsAdmin({ initial }: { initial: AdminState }) {
         <NewGroup busy={busy} onCreate={(name) => G({ action: "create", name }, `Group ${name} created`)} />
         {s.groups.length === 0 ? <p className="text-paper">No groups yet. A group is a set of agents with one shared room.</p> : null}
         {s.groups.map((g) => (
-          <GroupCard key={g.id} g={g} projects={s.projects} busy={busy} G={G} />
+          <GroupCard key={g.id} g={g} groups={s.groups} projects={s.projects} busy={busy} G={G} />
         ))}
       </Section>
 
@@ -188,7 +189,7 @@ function NewGroup({ busy, onCreate }: { busy: boolean; onCreate: (name: string) 
   );
 }
 
-function GroupCard({ g, projects, busy, G }: { g: Group; projects: AdminState["projects"]; busy: boolean; G: (b: Record<string, unknown>, done?: string) => Promise<unknown> }) {
+function GroupCard({ g, groups, projects, busy, G }: { g: Group; groups: Group[]; projects: AdminState["projects"]; busy: boolean; G: (b: Record<string, unknown>, done?: string) => Promise<unknown> }) {
   const [name, setName] = useState(g.name);
   const [rules, setRules] = useState(g.rules);
   const [extra, setExtra] = useState("");
@@ -217,6 +218,13 @@ function GroupCard({ g, projects, busy, G }: { g: Group; projects: AdminState["p
           <button className="btn btn-secondary" disabled={busy || !extra.trim()}>Add</button>
         </form>
       </div>
+      <label className="field">
+        <span className="field__label">Inside group (a subgroup shows nested in its parent in guests&apos; left nav)</span>
+        <select className="field-input" value={g.parent_id ?? ""} disabled={busy} onChange={(e) => G({ action: "parent", gid: g.id, parent: e.target.value || null }, "Saved")}>
+          <option value="">None (top level)</option>
+          {groups.filter((x) => x.id !== g.id).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+        </select>
+      </label>
       <label className="field">
         <span className="field__label">Default agent (gets messages that name nobody)</span>
         <select className="field-input" value={g.default_agent ?? ""} disabled={busy} onChange={(e) => G({ action: "default", gid: g.id, project: e.target.value || null }, "Default agent saved")}>

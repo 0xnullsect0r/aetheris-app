@@ -160,7 +160,7 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
         <span className="dk-pane__title">{titleOf(info)}</span>
         {project && badge && badge !== "none" ? <span className="state" data-state={badge}>{stateWord(badge)}</span> : null}
         <span className="dk-pane__sub">
-          {info?.kind === "main" ? "main conversation" : [info?.worker ? `${info.worker.kind} ${info.worker.id}` : null, info?.cwd].filter(Boolean).join(" · ")}
+          {info?.kind === "group" ? `agents: ${info.group?.agents.join(", ") || "none"} · members: ${info.group?.members.join(", ") || "none"}` : info?.kind === "main" ? "main conversation" : [info?.worker ? `${info.worker.kind} ${info.worker.id}` : null, info?.cwd].filter(Boolean).join(" · ")}
         </span>
         {onClose ? (
           <button type="button" className="dk-iconbtn" onClick={onClose} aria-label="Close this pane" title="Close split"><XIcon /></button>

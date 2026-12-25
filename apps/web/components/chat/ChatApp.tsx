@@ -129,7 +129,11 @@ export function ReceiptLine({ r, clientId, text, act }: { r: Receipt; clientId?:
   );
 }
 
-function ItemView({ item, showThinking, who, onAnswer, receipt, act, repeat }: { item: Item; repeat?: Repeated; showThinking: boolean; who: string; onAnswer: (q: string, a: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; receipt?: Receipt; act: ReceiptActions }) {
+/**
+ * One item of a thread. `viewer`: a guest reading their agent chat (docs/groups.md): their own messages are "You",
+ * the owner's are the owner's name, nothing else changes.
+ */
+export function ItemView({ item, showThinking, who, onAnswer, receipt, act, repeat, viewer }: { item: Item; repeat?: Repeated; showThinking: boolean; who: string; onAnswer: (q: string, a: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; receipt?: Receipt; act: ReceiptActions; viewer?: { guest: string } }) {
   switch (item.type) {
     case "turn":
       return <TurnBlock turn={item.turn} messages={item.messages} showThinking={showThinking} who={item.turn.actor && item.turn.actor !== "aetheris" ? who : "Aetheris"} />;
@@ -139,11 +143,12 @@ function ItemView({ item, showThinking, who, onAnswer, receipt, act, repeat }: {
       return <p className="notice" data-level={item.notice.level}>{item.notice.text}</p>;
     case "message": {
       const m = item.message;
-      if (m.role === "user" && fromOthers(m)) {
+      const others = viewer ? !m.pending && !((m.actorType === "guest" || m.actorType === "guest_agent") && m.senderTag === viewer.guest) : fromOthers(m);
+      if (m.role === "user" && others) {
         return (
           <div className="msg" data-actor={m.actorType}>
             <div className="msg__label">
-              <span className="msg__who sender-tag" data-actor={m.actorType}>{m.senderTag ?? "Guest"}</span>
+              <span className="msg__who sender-tag" data-actor={m.actorType}>{m.senderTag ?? (m.actorType === "owner" ? "Owner" : "Guest")}</span>
               {m.actorType === "guest_agent" ? <span className="state">AI</span> : null}
               <span className="msg__time">{clock(m.ts)}</span>
             </div>
@@ -178,7 +183,7 @@ function ItemView({ item, showThinking, who, onAnswer, receipt, act, repeat }: {
       return (
         <div className="msg">
           <div className="msg__label">
-            <span className="msg__who">{m.senderTag ?? (m.source === "worker" ? who : "Aetheris")}</span>
+            <span className="msg__who">{m.senderTag ? (viewer ? m.senderTag.replace(/ \(agent\)$/, "") : m.senderTag) : m.source === "worker" ? who : "Aetheris"}</span>
             {m.actorType === "agent" ? <span className="state">agent</span> : null}
             <span className="msg__time">{clock(m.ts)}</span>
             {m.urgency && m.urgency !== "normal" && m.urgency !== "low" ? <span className="state" data-state="error">{m.urgency}</span> : null}
@@ -289,7 +294,7 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
           <p className="bar__sub">
             {project && badge && badge !== "none" ? <span className="state" data-state={badge}>{stateWord(badge)}</span> : null}
             <span>
-              {info?.kind === "main" ? "Your main conversation" : info?.worker ? `${info.worker.kind} ${info.worker.id}${info.cwd ? ` · ${info.cwd}` : ""}` : info?.cwd ?? ""}
+              {info?.kind === "group" ? `Agents: ${info.group?.agents.join(", ") || "none"} · Members: ${info.group?.members.join(", ") || "none"}` : info?.kind === "main" ? "Your main conversation" : info?.worker ? `${info.worker.kind} ${info.worker.id}${info.cwd ? ` · ${info.cwd}` : ""}` : info?.cwd ?? ""}
             </span>
           </p>
         </div>

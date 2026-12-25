@@ -23,12 +23,14 @@ export interface Group {
   name: string;
   rules: string;
   default_agent: string | null;
+  /** The group this one sits inside (a subgroup), or null. */
+  parent_id: string | null;
   agents: string[];
   members: { id: number; name: string; status: string }[];
   created_at: number;
 }
 
-type GRow = { id: string; name: string; rules: string; default_agent: string | null; created_at: number };
+type GRow = { id: string; name: string; rules: string; default_agent: string | null; parent_id: string | null; created_at: number };
 
 function load(r: GRow): Group {
   return {
@@ -89,6 +91,18 @@ export function setDefaultAgent(id: string, project: string | null) {
 /** The agent a message goes to when nobody is named: the default, or the only agent. */
 export function defaultAgent(g: Group): string | null {
   return g.default_agent ?? (g.agents.length === 1 ? g.agents[0] : null);
+}
+
+/** Puts a group inside another (or at the top with null). No cycles: a group can't sit inside its own subgroup. */
+export function setParent(id: string, parent: string | null) {
+  if (parent) {
+    if (parent === id || !getGroup(parent)) throw new Error("not a group");
+    for (let p: string | null = parent, n = 0; p && n < 50; n++) {
+      if (p === id) throw new Error("that would put the group inside its own subgroup");
+      p = one<{ parent_id: string | null }>("SELECT parent_id FROM groups WHERE id = ?", p)?.parent_id ?? null;
+    }
+  }
+  run("UPDATE groups SET parent_id = ? WHERE id = ?", parent, id);
 }
 
 export function deleteGroup(id: string) {

@@ -60,7 +60,7 @@ type Rec = { start(): void; stop(): void; onresult: ((e: { results: ArrayLike<Ar
  * reads it: the worker (default) or Aetheris. Dictation (the browser's speech recognition) only
  * when the owner turned it on in settings.
  */
-export function Composer({ project, room, disabled, dictation, onSend, draftKey }: { project: boolean; room?: string | null; disabled?: boolean; dictation: boolean; onSend: (text: string, to?: "worker" | "aetheris", attachments?: Attachment[]) => void; draftKey: string }) {
+export function Composer({ project, room, disabled, dictation, onSend, draftKey, uploader, placeholder }: { project: boolean; room?: string | null; disabled?: boolean; dictation: boolean; onSend: (text: string, to?: "worker" | "aetheris", attachments?: Attachment[]) => void; draftKey: string; /** Guests (docs/groups.md): their own upload route. */ uploader?: (file: File) => Promise<Attachment>; placeholder?: string }) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Pending[]>([]);
   const [drop, setDrop] = useState(false);
@@ -80,7 +80,7 @@ export function Composer({ project, room, disabled, dictation, onSend, draftKey 
       const image = IMAGE_TYPES.includes(f.type);
       const item: Pending = { key, url: image ? URL.createObjectURL(f) : "", image, name: f.name || "file", state: "uploading" };
       setFiles((cur) => (cur.length >= MAX_FILES ? cur : [...cur, item]));
-      upload(f).then(
+      (uploader ?? upload)(f).then(
         (attachment) => setFiles((cur) => cur.map((x) => (x.key === key ? { ...x, state: "done", attachment: { ...attachment, url: x.url } } : x))),
         (e: Error) => setFiles((cur) => cur.map((x) => (x.key === key ? { ...x, state: "error", error: e.message } : x))),
       );
@@ -180,7 +180,7 @@ export function Composer({ project, room, disabled, dictation, onSend, draftKey 
             ref={ref}
             rows={1}
             value={text}
-            placeholder={room ? (to === "worker" ? `Message ${room} (as yourself)` : `Ask Aetheris in ${room}`) : project ? (to === "worker" ? "Message the worker" : "Message Aetheris about this project") : "Message Aetheris"}
+            placeholder={placeholder ?? (room ? (to === "worker" ? `Message ${room} (as yourself)` : `Ask Aetheris in ${room}`) : project ? (to === "worker" ? "Message the worker" : "Message Aetheris about this project") : "Message Aetheris")}
             aria-label="Message"
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => {

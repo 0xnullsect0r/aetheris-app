@@ -4,6 +4,12 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.26 (2026-12-24)
+
+- Guests get the owner's app layout: a left-nav tree of their groups (subgroups nested in their parent) and agents; each agent is a direct conversation, no addressing
+- Groups can sit inside another group (Settings → Guests & groups → Inside group)
+- The owner's room view shows the room's agents and members
+
 ## v0.5.25 (2026-12-24)
 
 - Guests and agent groups (docs/groups.md): invite people to talk to some of your agents in shared rooms with sender tags; guests sign in with a passkey or password through a single-use invite link and see only their rooms; per-group rules and permissions (allow / ask / deny, enforced by the orchestrator); Settings → Guests & groups and Settings → Audit log; rooms in the owner's chat under Groups
