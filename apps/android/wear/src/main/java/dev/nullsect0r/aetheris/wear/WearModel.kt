@@ -22,6 +22,7 @@ import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.TurnItem
 import dev.nullsect0r.aetheris.core.Receipts
 import dev.nullsect0r.aetheris.core.Sender
+import dev.nullsect0r.aetheris.core.StaleTurns
 import dev.nullsect0r.aetheris.core.TurnSummary
 import dev.nullsect0r.aetheris.core.WorkerStatus
 import dev.nullsect0r.aetheris.net.ThreadInfo
@@ -81,6 +82,10 @@ object WearModel {
     sealed interface Row { val key: String }
     data class Msg(val b: Bubble) : Row { override val key get() = b.key }
     data class Turn(override val key: String, val line: String) : Row
+
+    /** A thread's items with an agent's stale open turns ended as interrupted (core/StaleTurns.kt); the main thread as is. */
+    fun settled(items: List<Item>, isMain: Boolean, workerState: String?, nowS: Double): List<Item> =
+        if (isMain) items else StaleTurns.settle(items, emptyMap(), workerState, nowS).first
 
     /** Messages and finished turns, oldest first, the last [n] (all loaded ones by default). */
     fun rows(items: List<Item>, n: Int = Int.MAX_VALUE): List<Row> = items.mapNotNull { i ->

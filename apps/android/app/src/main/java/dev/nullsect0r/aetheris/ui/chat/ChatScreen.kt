@@ -112,6 +112,7 @@ import dev.nullsect0r.aetheris.core.MessageItem
 import dev.nullsect0r.aetheris.core.Sender
 import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.SystemItem
+import dev.nullsect0r.aetheris.core.StaleTurns
 import dev.nullsect0r.aetheris.core.TurnItem
 import dev.nullsect0r.aetheris.core.WorkerStatus
 import dev.nullsect0r.aetheris.core.Receipts
@@ -177,11 +178,20 @@ private fun rows(ui: ThreadUi, info: dev.nullsect0r.aetheris.net.ThreadInfo?): L
 fun ChatScreen(threadId: String, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val flow = remember(threadId) { Repo.thread(threadId) }
-    val ui by flow.collectAsState()
+    val rawUi by flow.collectAsState()
     val threads by Repo.threads.collectAsState()
     val settings by Repo.settings.collectAsState()
     val info = threads.firstOrNull { it.id == threadId }
     val isMain = threadId == "main"
+    // An agent's open turns the backend never closed read as interrupted (core/StaleTurns.kt): no spinner, no
+    // "working". A turn goes stale by the clock alone, so look again every 30 s while the screen is open.
+    var staleTick by remember { mutableIntStateOf(0) }
+    if (!isMain) LaunchedEffect(threadId) { while (true) { kotlinx.coroutines.delay(StaleTurns.RECHECK_MS); staleTick++ } }
+    val workerState = info?.worker?.state
+    val ui = remember(rawUi, workerState, isMain, staleTick) {
+        if (isMain) rawUi else StaleTurns.settle(rawUi.items, rawUi.live, workerState, System.currentTimeMillis() / 1000.0)
+            .let { (items, live) -> if (items === rawUi.items && live === rawUi.live) rawUi else rawUi.copy(items = items, live = live) }
+    }
     val title = if (isMain) Repo.prefs.instanceName else info?.title?.ifBlank { null } ?: info?.project ?: threadId.removePrefix("project:")
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }

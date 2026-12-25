@@ -113,6 +113,7 @@ import dev.nullsect0r.aetheris.core.Attachment
 import dev.nullsect0r.aetheris.core.Freshness
 import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.Quotes
+import dev.nullsect0r.aetheris.core.StaleTurns
 import dev.nullsect0r.aetheris.core.TurnItem
 import dev.nullsect0r.aetheris.net.ThreadInfo
 import kotlinx.coroutines.delay
@@ -528,16 +529,18 @@ private fun ThreadScreen(id: String, onQuestion: (String) -> Unit, onDictated: (
     val isMain = id == "main"
     val title = if (isMain) "Aetheris" else info?.title?.ifBlank { null } ?: id.removePrefix("project:")
     val to = if (isMain) null else "worker"
-    val rows = remember(th.items) { WearModel.rows(th.items) }
-    val question = remember(th.items) { WearModel.openQuestions(th.items).firstOrNull() }
-    val quick = remember(question, settingsV) { WearModel.quickReplies(question, WearRepo.quickReplies) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     // The running line ticks every second, but not in ambient (the ambient layer has its own minute clock).
     LaunchedEffect(ambient == null) { while (ambient == null) { delay(1000); now = System.currentTimeMillis() } }
-    val status = WearModel.status(th.items, now / 1000.0, info?.worker?.takeIf { info.chipState == "running" })
-    val step = WearModel.runningStep(th.items, info?.worker?.takeIf { info.chipState == "running" })
-    val stalled = WearModel.stalled(th.items, now / 1000.0)
-    val receipts = remember(th.items, info, now / 5000) { WearModel.receipts(th.items, isMain, info?.worker?.state, now / 1000.0) }
+    // Open turns the backend never closed read as interrupted (core/StaleTurns.kt), looked at again every 30 s.
+    val items = remember(th.items, info?.worker?.state, now / StaleTurns.RECHECK_MS) { WearModel.settled(th.items, isMain, info?.worker?.state, now / 1000.0) }
+    val rows = remember(items) { WearModel.rows(items) }
+    val question = remember(items) { WearModel.openQuestions(items).firstOrNull() }
+    val quick = remember(question, settingsV) { WearModel.quickReplies(question, WearRepo.quickReplies) }
+    val status = WearModel.status(items, now / 1000.0, info?.worker?.takeIf { info.chipState == "running" })
+    val step = WearModel.runningStep(items, info?.worker?.takeIf { info.chipState == "running" })
+    val stalled = WearModel.stalled(items, now / 1000.0)
+    val receipts = remember(items, info, now / 5000) { WearModel.receipts(items, isMain, info?.worker?.state, now / 1000.0) }
     val waiting = WearModel.backgroundNote(info?.worker?.takeIf { info.chipState == "background" }, now / 1000.0)
     val note = freshnessNote(th.savedAt, th.error == null)
     val state = rememberScalingLazyListState()
@@ -1115,7 +1118,9 @@ private fun AmbientScreen(mode: Ambient.Mode, thread: String?, paired: Boolean) 
                     Text(last.text, color = dim, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 }
                 val question = remember(th.items) { WearModel.openQuestions(th.items).firstOrNull() }
-                val running = remember(th.items) { th.items.filterIsInstance<TurnItem>().lastOrNull { it.running } }
+                val running = remember(th.items, info?.worker?.state, now / StaleTurns.RECHECK_MS) {
+                    WearModel.settled(th.items, thread == "main", info?.worker?.state, now / 1000.0).filterIsInstance<TurnItem>().lastOrNull { it.running }
+                }
                 val workerState = info?.chipState
                 Spacer(Modifier.size(10.dp))
                 when {
