@@ -4,6 +4,25 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.42 (2026-12-25)
+
+- Owner controls through the control service: Stop Aetheris and Stop all agents wait up to 25 s for it (its forced paths take ~20 s); a stop that was sent and then timed out is never re-sent to the hung orchestrator ("The control service is still working; check status in a moment"); it falls back to the orchestrator only when the service can't be reached or crashes, and its real answers (a failed resume, a stop that could do nothing, processes left) are shown as they are, failures in red. At phone width the main thread's Stop shows its result below the header; Resume shows the service's own text
+- Android: Stop Aetheris, Resume and Stop all agents show the control service's text (it was always "Stopped."/"Resumed."), and an `ok: false` answer is an error, not a success
+- Android (phone and watch): an agent's open turn the backend left behind reads as interrupted, as on the web (a later turn of the same agent ended, or the agent isn't working and the turn has been quiet 90 s); re-checked every 30 s
+- Web: an Aetheris turn in an agent's thread no longer ends the agent's own open turn
+- Android: messages moved from the old rooms sit where they were said (the timeline is ordered by time, then id); "to Sam" on agents' and the owner's messages that name people; a guest's message found by search shows their name, not "YOU"; an agent's ping reads WORKER
+- Guests' view: their own AI's messages sit on their side ("Doorbell helper (via Sam's Claude) · AI"), and an agent's reply to their AI says "to your AI" (matched by guest id); an agent's ping no longer repeats its "To: sam" line under the "to …" tag, also in the agent list's preview; the agent list previews the newest message by time
+- Guest security: an AI token's name may not claim to be the owner, Aetheris, an agent or a person (plain letters, digits, spaces and . ' _ -); token posts also count against the guest's own daily limit; a long `wait_for_messages` counts as one read; signing out ends a running stream
+- Phone-width message headers wrap between words; Settings → Guests: shorter labels, addresses on one line, one "Address taken" sentence
+- A malformed `/g/` link goes to the guest's start page instead of an error; the groups migration counts a group without a permission row as the built-in mode (never looser)
+- Android: the push distributor's name on Android 10–12; SMS is optional in the GitHub APK's manifest (devices without telephony)
+- Docs: guest MCP tools (`list_threads`, `before_id`, `to`), `/api/g/tokens`, the control service (`AETHERIS_CONTROL_URL`, port 8788); guest-facing text says "the owner"
+- Tests: owner controls against a mock control service (up, wedged, error, down), real guest-thread events as a fixture, the control-service client, migrated-message paging
+
+## v0.5.41 (2026-12-25)
+
+- Web: the brand is synced to 9ec47aa09238 (the cross-site nav and its project list); no app changes
+
 ## v0.5.40 (2026-12-25)
 
 - Guests talk to agents directly, each in the agent's own thread: there are no more groups or shared rooms (Ari, 2026-12-24). Settings → Guests replaces "Guests & groups": per guest the agents they may use, whether they see an agent's whole conversation or only their own exchanges, rules (theirs and per agent), a permissions matrix (default, per agent, per token), their AI's tokens (all their agents or some) and their addresses. Each change sends the guest's snapshot to the orchestrator (`PUT /app/v1/guests/<id>`); against an orchestrator without that API the page says "Backend update pending" and keeps the changes for Sync
