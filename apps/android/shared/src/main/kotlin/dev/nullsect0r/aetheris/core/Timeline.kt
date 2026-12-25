@@ -59,6 +59,12 @@ data class Party(val type: String, val name: String, val id: String? = null)
 object Sender {
     val ACTOR_TYPES = setOf("owner", "guest", "guest_agent", "agent", "aetheris")
 
+    /**
+     * `to` values that aren't someone to name (the web's NO_TARGET): the old rooms' "room", the composer's "worker", and
+     * the orchestrator's "agent" (a guest's message for the thread's agent) and "people" (`addresses` names them).
+     */
+    private val NO_TARGET = setOf("room", "worker", "agent", "people", "everyone", "all")
+
     /** Written by someone other than the owner: a guest or a guest's AI (or a non-owner actor relayed from a group). */
     fun fromOthers(m: MessageItem): Boolean =
         m.actorType == "guest" || m.actorType == "guest_agent" ||
@@ -84,7 +90,7 @@ object Sender {
         if (m.toAll) return "to everyone"
         if (m.toNames.isNotEmpty()) return "to ${m.toNames.joinToString(", ")}"
         if (m.addresses.isNotEmpty()) return "to ${m.addresses.joinToString(", ")}"
-        val to = m.to?.takeIf { it.isNotBlank() && it != "room" && it != "worker" } ?: return null
+        val to = m.to?.takeIf { it.isNotBlank() && it.lowercase() !in NO_TARGET } ?: return null
         return "to ${if (to == "aetheris") "Aetheris" else to}"
     }
 

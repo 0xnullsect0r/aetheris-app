@@ -290,6 +290,8 @@ class SenderTest {
         assertEquals("to everyone", Sender.toTag(msg("""{"role":"assistant","text":"x",$agent,"to_all":true,"to_names":["Sam"]}""")))
         assertEquals("to Aetheris", Sender.toTag(msg("""{"role":"user","text":"x","actor":{"type":"guest","name":"Sam"},"to":"aetheris"}""")))
         assertNull(Sender.toTag(msg("""{"role":"user","text":"x","actor":{"type":"guest","name":"Sam"},"to":"room"}""")))
+        assertNull(Sender.toTag(msg("""{"role":"user","text":"x","actor":{"type":"guest","name":"Sam"},"to":"agent"}""")))
+        assertNull(Sender.toTag(msg("""{"role":"assistant","text":"x","actor":{"type":"agent","name":"cei"},"to":"people"}""")))
         // A plain thread message (no actor): its raw `to` is not addressing to show.
         assertNull(Sender.toTag(msg("""{"role":"user","text":"x","source":"app","to":"aetheris"}""")))
     }
