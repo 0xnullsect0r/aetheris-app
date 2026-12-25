@@ -96,8 +96,14 @@ object Control {
     /** The 409's `would_stop`. */
     fun wouldStop(body: JsonObject): List<String> = (body["would_stop"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull } ?: emptyList()
 
-    /** The short result of Stop Aetheris (POST control/hold stop → {killed, tools, dropped}); an older backend: "Stopped." */
+    /**
+     * The short result of Stop Aetheris (the web's stopResult). The control service (tried first by the web's
+     * /api/a proxy) answers {ok, path: "brain"|"forced", killed: [pids], restarted, text}: its `text` says what
+     * happened and is shown as it is. The orchestrator's own route answers {killed: boolean, tools, dropped}; an
+     * older backend only a hold: "Stopped."
+     */
     fun stopResult(o: JsonObject): String {
+        text(o)?.let { return it }
         val k = (o["killed"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: return "Stopped."
         if (!k) return "Nothing was running."
         val tools = count(o, "tools")
@@ -108,6 +114,20 @@ object Control {
             if (dropped > 0) "$dropped queued message${if (dropped == 1) "" else "s"} dropped." else null,
         ).joinToString(" ")
     }
+
+    /** The short result of Resume: the control service's `text` (e.g. the hold was cleared in the database), else "Resumed." */
+    fun resumeResult(o: JsonObject): String = text(o) ?: "Resumed."
+
+    /**
+     * Why a 200 control answer is really a failure, or null: the control service answers `ok: false` when it could do
+     * nothing (Stop Aetheris) or processes are left (Stop all agents), and its `text` says why (as the web shows it).
+     */
+    fun failure(o: JsonObject): String? {
+        if ((o["ok"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull != false) return null
+        return text(o) ?: str(o, "error").trim().ifEmpty { "That didn't work." }
+    }
+
+    private fun text(o: JsonObject): String? = str(o, "text").trim().ifEmpty { null }
 
     /** A worker a list row may offer Stop for: it has a live process. */
     fun stoppable(state: String?) = state == "running" || state == "background" || state == "idle"

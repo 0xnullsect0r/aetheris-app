@@ -180,7 +180,8 @@ class Api(private val server: String, private val token: String = "", private va
         val o = json.parseToJsonElement(text(req(url("api", "a", "control", "hold")).post(body(buildJsonObject {
             put("action", action); if (!reason.isNullOrBlank()) put("reason", reason.trim())
         })).build())).jsonObject
-        val text = if (action == "stop") dev.nullsect0r.aetheris.core.Control.stopResult(o) else "Resumed."
+        dev.nullsect0r.aetheris.core.Control.failure(o)?.let { throw ApiError(500, it) }
+        val text = if (action == "stop") dev.nullsect0r.aetheris.core.Control.stopResult(o) else dev.nullsect0r.aetheris.core.Control.resumeResult(o)
         return dev.nullsect0r.aetheris.core.HoldReply(dev.nullsect0r.aetheris.core.Control.hold(o["hold"]), text)
     }
 
@@ -192,6 +193,8 @@ class Api(private val server: String, private val token: String = "", private va
             // without confirm the backend answers 409 with who would stop
             if (res.code == 409 && !confirm) return dev.nullsect0r.aetheris.core.StopAgents(false, dev.nullsect0r.aetheris.core.Control.wouldStop(o))
             if (!res.isSuccessful) throw error(res.code, t)
+            // the control service: ok false = it killed what it could but processes are left; its text says so
+            dev.nullsect0r.aetheris.core.Control.failure(o)?.let { throw ApiError(500, it) }
             val ids = (o["stopped"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: dev.nullsect0r.aetheris.core.Control.wouldStop(o)
             return dev.nullsect0r.aetheris.core.StopAgents(confirm, ids, (o["text"] as? JsonPrimitive)?.contentOrNull.orEmpty())
         }
