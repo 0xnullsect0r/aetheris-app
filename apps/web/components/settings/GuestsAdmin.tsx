@@ -185,7 +185,7 @@ function AgentPicker({ chosen, projects, busy, onChange }: { chosen: string[]; p
         ))}
       </div>
       <div className="flex gap-2 mt-2">
-        <input className="field-input flex-1 mono" placeholder="Add by project key (it can come online later)" aria-label="Project key" value={extra} onChange={(e) => setExtra(e.target.value)}
+        <input className="field-input flex-1 mono" placeholder="Add by project key" aria-label="Project key" value={extra} onChange={(e) => setExtra(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const k = extra.trim(); if (k) { onChange([...chosen, k]); setExtra(""); } } }} />
         <button type="button" className="btn btn-secondary" disabled={busy || !extra.trim()} onClick={() => { onChange([...chosen, extra.trim()]); setExtra(""); }}>Add</button>
       </div>
@@ -225,7 +225,7 @@ function GuestCard({ g, projects, actions, builtin, busy, U, onSecret }: { g: Gu
         <span className={g.status === "active" ? "text-paper text-sm" : "err text-sm"}>{g.status}</span>
         <span className="text-paper text-sm">last seen {when(g.last_seen)} · {g.passkeys} passkey{g.passkeys === 1 ? "" : "s"}{g.has_password ? " · password" : ""}{g.email ? ` · ${g.email}` : ""}</span>
       </div>
-      <p className="text-paper text-sm">Addresses (an agent pings them in its own thread: &quot;To: {g.addresses.map((a) => a.id).join(", ")}&quot;): {g.addresses.map((a) => `${a.id} → ${a.name}`).join(" · ")}</p>
+      <p className="text-paper text-sm">Addresses (an agent pings them in its own thread: <span className="mono whitespace-nowrap">To: {g.addresses.map((a) => a.id).join(", ")}</span>): {g.addresses.map((a, i) => <span key={a.id} className="whitespace-nowrap">{i ? " · " : ""}<span className="mono">{a.id}</span> → {a.name}</span>)}</p>
       <div>
         <p className="field__label">Agents ({granted.length})</p>
         <AgentPicker chosen={granted} projects={projects} busy={busy || g.status === "revoked"} onChange={(next) => U({ action: "agents", id: g.id, projects: next }, "Agents saved")} />
@@ -276,7 +276,7 @@ function GuestCard({ g, projects, actions, builtin, busy, U, onSecret }: { g: Gu
                 <span>{title(x)}</span>
               </label>
             )) : null}
-            <input className="field-input w-28" inputMode="numeric" placeholder="Days (blank: none)" aria-label="Expires after days" value={ttl} onChange={(e) => setTtl(e.target.value.replace(/\D/g, ""))} />
+            <input className="field-input w-40" inputMode="numeric" placeholder="Expires in days" title="Leave blank: it doesn't expire" aria-label="Expires after days" value={ttl} onChange={(e) => setTtl(e.target.value.replace(/\D/g, ""))} />
             <button className="btn btn-secondary" disabled={busy || !tokName.trim() || (!tokAll && !tokAgents.some((x) => granted.includes(x)))}>Add agent token</button>
           </form>
         ) : null}
@@ -284,7 +284,7 @@ function GuestCard({ g, projects, actions, builtin, busy, U, onSecret }: { g: Gu
       <Matrix g={g} title={title} actions={actions} builtin={builtin} busy={busy} onSet={(subject, perm, mode) => U({ action: "permission", id: g.id, subject, perm, mode }, "Saved")} />
       <div className="flex flex-wrap gap-2 items-center text-sm">
         {g.sync ? (g.sync.ok ? <span className="text-paper">Sent to the orchestrator {when(g.sync.at)}</span>
-          : g.sync.clash ? <span className="err" role="alert">Address taken: another guest already has {g.addresses.map((a) => a.id).join(" / ")} on the orchestrator ({g.sync.error}). Rename one of them so their addresses differ, then Sync.</span>
+          : g.sync.clash ? <span className="err" role="alert">Address taken: the orchestrator already gives {g.addresses.map((a) => a.id).join(" / ")} to another guest ({g.sync.error?.replace(/^address clash: /, "").replace(/;.*$/, "")}). Rename one of them so their addresses differ, or Sync the other one first, then Sync.</span>
           : <span className={g.sync.pending ? "text-paper" : "err"}>Not sent to the orchestrator: {g.sync.error}</span>) : <span className="text-paper">Not sent yet</span>}
         <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => U({ action: "sync", id: g.id }, "Sent")}>Sync</button>
       </div>

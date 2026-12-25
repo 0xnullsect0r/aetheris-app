@@ -1,7 +1,7 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { describe, expect, it } from "vitest";
-import { addPending, apply, emptyThread, fmtSeconds, fromOthers, gerundAt, labelTargets, nestSteps, senderLabel, targetNames, toTag, turnSummary, type AeEvent, type ThreadState } from "@/lib/timeline";
+import { addPending, apply, emptyThread, fmtSeconds, fromOthers, gerundAt, labelTargets, nestSteps, senderLabel, targetNames, toTag, turnSummary, withoutAddressLine, type AeEvent, type ThreadState } from "@/lib/timeline";
 
 let id = 0;
 const ev = (kind: string, data: Record<string, unknown>, turn?: string, persisted = true, ts = 1000 + id): AeEvent => ({ ...(persisted ? { id: ++id } : {}), ts, thread: "main", kind, turn, data });
@@ -217,5 +217,21 @@ describe("rooms: who a message is from and to (docs/guests.md)", () => {
     // the owner's own messages stay "You"
     expect(fromOthers(msg({ role: "user", text: "x", source: "app" }))).toBe(false);
     expect(fromOthers(msg({ role: "user", text: "x", source: "group", actor: { type: "owner", name: "Ari" } }))).toBe(false);
+  });
+});
+
+describe("an agent's ping", () => {
+  it("drops the To: line the address tag already shows", () => {
+    const s = run([ev("message", { role: "assistant", text: "To: sam, sam-claude\nThe build passed.", addresses: ["sam", "sam-claude"] })]);
+    const m = s.items.find((i) => i.type === "message" || i.type === "turn");
+    const text = m?.type === "message" ? m.message.text : m?.type === "turn" ? m.messages[0].text : "";
+    expect(text).toBe("The build passed.");
+  });
+  it("keeps it without addresses, and keeps prose that starts with To:", () => {
+    const s = run([ev("message", { role: "assistant", text: "To: sam\nhi" })]);
+    const m = s.items.find((i) => i.type === "message" || i.type === "turn");
+    expect(m?.type === "message" ? m.message.text : m?.type === "turn" ? m.messages[0].text : "").toBe("To: sam\nhi");
+    expect(withoutAddressLine("To: whom it may concern, hello")).toBe("To: whom it may concern, hello");
+    expect(withoutAddressLine("To: @sam-claude\nok")).toBe("ok");
   });
 });
