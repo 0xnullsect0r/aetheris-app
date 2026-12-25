@@ -14,8 +14,8 @@ type BGroup = { id: string; last?: { ts: number; preview?: string; event_id: num
 
 /**
  * The owner's browser sees group rooms as threads `group:<gid>` (docs/groups.md): listed after the projects, their
- * events and messages mapped onto the backend's group routes, the owner as the sender ("Ari"). Phones keep the
- * plain list (they don't know rooms).
+ * events and messages mapped onto the backend's group routes, the owner as the sender ("Ari"). A device sees them
+ * when it asks (`?rooms=1`, eDEX-DE); phones don't, and keep the plain list.
  */
 async function withRooms(res: Response): Promise<Response> {
   if (!res.ok) return res;
@@ -63,7 +63,7 @@ async function handle(req: Request, ctx: { params: Promise<{ path: string[] }> }
     return forward(req, r.path, device, { headers: { "x-aetheris-actor": actorHeader({ type: "owner", name }) }, body });
   }
   const res = await forward(req, r.path, device);
-  if (r.path === "threads" && req.method === "GET" && caller.kind === "browser") return withRooms(res);
+  if (r.path === "threads" && req.method === "GET" && (caller.kind === "browser" || new URL(req.url).searchParams.get("rooms") === "1")) return withRooms(res);
   // A device's event stream closes once it is removed, expires or is re-scoped (docs/protocol.md, "Devices").
   return device && r.path === "stream" ? guardDeviceStream(res, device, req.signal) : res;
 }

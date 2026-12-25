@@ -365,7 +365,8 @@ Not forwarded; the web server answers these itself.
 | `GET /api/device/me` | device | → `{"device": {"id" (integer), "name", "kind", "scopes", "caps", "expires_at"}, "instance": {…}, "settings": {…}}` |
 | `GET /api/instance` | anyone | → `{"name": "Aetheris", "url": "<PUBLIC_URL>", "setup": false, "version": "…"}`. The app checks an entered instance URL with it before pairing. |
 | `GET/PUT /api/settings` | owner, device (`status` / `chat`) | the owner's app settings: `{"voiceReplies": false, "dictation": false, "showThinking": false, "notifyQuestions": true}` |
-| `/api/auth/*`, `/api/account/*`, `/api/devices*` | browser | sign-in, passkeys, TOTP, devices (single user). `GET /api/devices` lists devices with `kind`, `scopes`, `caps`, `online`, `last_seen`, `expires_at`. |
+| `/api/auth/*`, `/api/account/*` | browser | sign-in, passkeys, TOTP (single user). |
+| `/api/devices`, `/api/groups`, `/api/guests`, `/api/audit`, `GET /api/owner/instance` | browser, or device (`admin`) | devices, guests and groups, the audit log, the Settings page's instance facts (`url`, `owner`, `version`, `backend`, `passkeys` ids and names, `totp`, `recoveryLeft`). `GET /api/devices` lists devices with `kind`, `scopes`, `caps`, `online`, `last_seen`, `expires_at`. |
 | `PUT /api/device/push`, `GET/DELETE/POST` | device (`notify`) | the phone's UnifiedPush endpoint (docs/push.md). Desktops don't use it. |
 
 Pairing link (QR on the Devices page): `aetheris://pair?server=<PUBLIC_URL>&code=<code>`.
@@ -416,10 +417,14 @@ token is not owner power: it carries **scopes**, checked by the web server on ev
 | `context` | `screenshot` and `clipboard` requests on the device channel | **no**: granted per device |
 | `ui` | `ui` requests on the device channel (drive the desktop's own interface) | **no**: granted per device |
 | `phone` | `phone` requests on the device channel (the voice assistant's phone actions: timers, calls, texts, apps, …) | **no**: granted per device |
+| `admin` | "Owner settings": `/api/devices`, `/api/groups`, `/api/guests` (GET, POST), `/api/audit`, `GET /api/owner/instance`, as the owner's browser; signing-in changes (passkeys, password, TOTP) stay browser-only | **no**: granted per device |
 
-Every kind pairs with `chat status notify`. The owner grants `exec`, `context` and `ui` per device in Settings →
+Every kind pairs with `chat status notify`. The owner grants `exec`, `context`, `ui` and `admin` per device in Settings →
 Devices (desktops only in the UI; `phone` on phones), and turning any of them on needs a fresh **passkey** assertion (purpose
 `reauth`; on an instance without a passkey, the password and TOTP code). Removing a scope needs nothing.
+A device with `admin` can pair, revoke, change expiry and remove scopes, but adding any of these scopes (to any device,
+itself included) answers `403 {"reauth": true}`: only the owner's browser re-authenticates. Its changes are audited as
+`device:<id>`. `GET /api/a/threads?rooms=1` (any device with `status`) also lists the group rooms as `group:<gid>` threads.
 A missing scope answers `403 {"error": "this device lacks the chat scope", "scope": "chat"}`. The owner's
 browser session has every scope. Devices paired before scopes existed keep `chat status notify` (what
 they used); watches are marked `wear`.

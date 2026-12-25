@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isResponse, requireOwner } from "@/lib/auth";
+import { actorOf, isResponse, requireAdmin } from "@/lib/auth";
 import { audit } from "@/lib/db";
 import { requireFresh } from "@/lib/fresh";
 import { adminState } from "@/lib/guest-admin";
@@ -26,20 +26,20 @@ const Body = z.discriminatedUnion("action", [
 ]);
 
 /** Owner admin for groups (docs/groups.md): the page's whole state, and changes (each pushed to the backend). */
-export async function GET() {
-  const o = await requireOwner();
+export async function GET(req: Request) {
+  const o = await requireAdmin(req);
   if (isResponse(o)) return o;
   return NextResponse.json(await adminState(), { headers: { "cache-control": "no-store" } });
 }
 
 export async function POST(req: Request) {
-  const o = await requireOwner();
+  const o = await requireAdmin(req);
   if (isResponse(o)) return o;
   const p = Body.safeParse(await req.json().catch(() => null));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Bad request." }, { status: 400 });
   const b = p.data;
   const ip = clientKey(req);
-  const log = (action: string, detail: string, group: string | null) => audit(action, detail, ip, { actor: "owner", group });
+  const log = (action: string, detail: string, group: string | null) => audit(action, detail, ip, { actor: actorOf(o), group });
   if (b.action === "create") {
     if (b.id && getGroup(b.id)) return NextResponse.json({ error: "A group with that id exists." }, { status: 409 });
     let g;
@@ -60,7 +60,7 @@ export async function POST(req: Request) {
   const g = getGroup(b.gid);
   if (!g) return NextResponse.json({ error: "No such group." }, { status: 404 });
   if (b.action === "delete" || b.action === "rules" || b.action === "permission") {
-    const denied = await requireFresh();
+    const denied = await requireFresh(req);
     if (denied) return denied;
   }
   switch (b.action) {

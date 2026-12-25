@@ -223,7 +223,7 @@ describe("one agent, one group per person", () => {
     const { clashes } = await import("@/lib/groups");
     expect(clashes()).toEqual(["Guest A: cei in Andrew and LGI"]);
     expect((await groupsApi({ action: "agents", gid: "andrew", projects: ["cei", "docker-stack", "archive"] })).status).toBe(200);
-    expect((await (await import("@/app/api/groups/route")).GET()).status).toBe(200);
+    expect((await (await import("@/app/api/groups/route")).GET(req("/api/groups"))).status).toBe(200);
   });
 
   it("the tree shows an agent once, under its deepest group", async () => {

@@ -3,13 +3,13 @@
 
 /**
  * Device kinds and scopes (docs/protocol.md, "Devices"). A device token carries scopes; the owner in a
- * browser has all of them. `exec`, `context`, `ui` and `phone` are never defaults: the owner grants them per device in
+ * browser has all of them. `exec`, `context`, `ui`, `phone` and `admin` are never defaults: the owner grants them per device in
  * Settings → Devices, after a passkey.
  */
 export const KINDS = ["android", "wear", "desktop"] as const;
 export type DeviceKind = (typeof KINDS)[number];
 
-export const SCOPES = ["chat", "status", "notify", "exec", "context", "ui", "phone"] as const;
+export const SCOPES = ["chat", "status", "notify", "exec", "context", "ui", "phone", "admin"] as const;
 export type Scope = (typeof SCOPES)[number];
 
 /** What each scope allows. */
@@ -21,11 +21,12 @@ export const SCOPE_TEXT: Record<Scope, string> = {
   context: "Aetheris may ask this device for a screenshot or the clipboard (each one approved on the device)",
   ui: "Aetheris may drive the desktop's interface (eDEX-DE: panels, presets, its state); no programs, power or quit",
   phone: "The voice assistant may act on this phone: timers, alarms, apps, media, navigation, and calls and texts after a spoken yes",
+  admin: "Owner settings from this device: devices and pairing, guests, groups, agent tokens and the audit log (eDEX-DE's Aetheris app). Signing-in changes (passkeys, password, authenticator) stay on the website.",
 };
 
 export const DEFAULT_SCOPES: readonly Scope[] = ["chat", "status", "notify"];
 /** Scopes that need a passkey (or the password, without one) to grant. */
-export const SENSITIVE: readonly Scope[] = ["exec", "context", "ui", "phone"];
+export const SENSITIVE: readonly Scope[] = ["exec", "context", "ui", "phone", "admin"];
 
 /** What a device reports it can do on its channel (docs/protocol.md, "Device channel"). */
 export const CAPS = ["exec", "screenshot", "clipboard", "notify", "open_url", "ui", "phone", "voice"] as const;

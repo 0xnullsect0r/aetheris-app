@@ -5,6 +5,7 @@ import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { NextResponse } from "next/server";
 import { cookieFrom } from "@/lib/auth-flow";
 import { audit } from "@/lib/db";
+import { bearer, deviceFromRequest } from "@/lib/devices";
 import { currentSession } from "@/lib/owner";
 import { authenticationOptions, CHALLENGE_COOKIE, challengeCookie, finishAuthentication, listPasskeys, takeChallenge } from "@/lib/passkeys";
 import { reauth } from "@/lib/reauth";
@@ -26,9 +27,14 @@ export async function isFresh(): Promise<boolean> {
   return !!t && t > Date.now();
 }
 
-/** 403 {reauth: true} unless the owner re-authenticated in the last 10 minutes. */
-export async function requireFresh(): Promise<NextResponse | null> {
-  return (await isFresh()) ? null : NextResponse.json({ error: "Confirm it's you first.", reauth: true }, { status: 403 });
+/**
+ * 403 {reauth: true} unless the owner re-authenticated in the last 10 minutes. A paired device holding `admin`
+ * passes (granting that scope was itself passkey-confirmed); any other Bearer token never does.
+ */
+export async function requireFresh(req?: Request): Promise<NextResponse | null> {
+  const denied = () => NextResponse.json({ error: "Confirm it's you first.", reauth: true }, { status: 403 });
+  if (req && bearer(req)) return deviceFromRequest(req)?.scopes.includes("admin") ? null : denied();
+  return (await isFresh()) ? null : denied();
 }
 
 /** Step 1: passkey options (or {password: true} when the instance has no passkey). */

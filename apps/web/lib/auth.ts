@@ -45,6 +45,16 @@ export function requireScope(c: Caller, scope: Scope): NextResponse | null {
   return callerHas(c, scope) ? null : NextResponse.json({ error: `this device lacks the ${scope} scope`, scope }, { status: 403 });
 }
 
+/** The owner in a browser, or a paired device holding the `admin` scope ("Owner settings"). */
+export async function requireAdmin(req: Request): Promise<Caller | NextResponse> {
+  const c = await requireCaller(req);
+  if (isResponse(c)) return c;
+  return requireScope(c, "admin") ?? c;
+}
+
+/** Who made a change, for the audit log: the owner (in a browser) or `device:<id>`. */
+export const actorOf = (c: Caller) => (c.kind === "browser" ? "owner" : `device:${c.device.id}`);
+
 /** A paired device with `scope` (device-only routes). */
 export function requireDeviceScope(req: Request, scope: Scope | null): Device | NextResponse {
   const d = deviceFromRequest(req);

@@ -1,15 +1,15 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { NextResponse } from "next/server";
-import { isResponse, requireOwner } from "@/lib/auth";
+import { isResponse, requireAdmin } from "@/lib/auth";
 import { auditRows, toCsv } from "@/lib/audit-log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** The audit log for the owner: ?guest=<id>&group=<gid>&before=<ts>&limit=&format=csv. */
+/** The audit log for the owner (or a device with `admin`): ?guest=<id>&group=<gid>&before=<ts>&limit=&format=csv. */
 export async function GET(req: Request) {
-  const o = await requireOwner();
+  const o = await requireAdmin(req);
   if (isResponse(o)) return o;
   const q = new URL(req.url).searchParams;
   const num = (k: string) => (/^\d{1,12}$/.test(q.get(k) ?? "") ? Number(q.get(k)) : null);

@@ -23,6 +23,7 @@ const SENSITIVE: { scope: string; label: string; hint: string }[] = [
   { scope: "exec", label: "Run commands and open apps", hint: "Aetheris may ask to run a command or open an app or link; each request is approved on the desktop." },
   { scope: "context", label: "Screenshot and clipboard", hint: "Aetheris may ask for a screenshot or the clipboard; each request is approved on the desktop." },
   { scope: "ui", label: "Drive the interface", hint: "Aetheris may operate eDEX-DE itself (open panels and settings, switch presets, read its state). Programs, power and quit are refused by the desktop. The desktop must allow it too (\u201cAetheris may drive the eDEX interface\u201d)." },
+  { scope: "admin", label: "Owner settings", hint: "eDEX-DE's Aetheris app may manage devices and pairing, guests, groups, agent tokens and read the audit log, like this Settings page. Signing-in changes stay here." },
 ];
 /** A phone's grant: the voice assistant acting on it (docs/protocol.md, "Voice assistant"). */
 const PHONE_GRANTS: { scope: string; label: string; hint: string }[] = [

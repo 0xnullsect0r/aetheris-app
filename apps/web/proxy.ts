@@ -9,7 +9,8 @@ import { SESSION_COOKIE, verifySession } from "@/lib/jwt";
  * site pages when this instance is also the project's website (AETHERIS_SITE=true).
  *
  * /api/a/* and /api/settings take a paired phone's Bearer token instead of a cookie; the handler
- * checks it (lib/auth.ts requireCaller). Whether the cookie's epoch is still current is checked
+ * checks it (lib/auth.ts requireCaller). So do the owner-admin routes (/api/devices, /api/groups, /api/guests,
+ * /api/audit, /api/owner/*), which need a device with the `admin` scope (lib/auth.ts requireAdmin). Whether the cookie's epoch is still current is checked
  * in the handlers and pages (that needs the database).
  *
  * Guests' API (/api/g/*) and pages (/g, /invite/*) check the guest's own session (lib/guests.ts) or agent token.
@@ -23,7 +24,7 @@ const OPEN_EXACT = new Set([
 ]);
 const SIGNED_OUT_PAGES = new Set(["/login", "/setup"]);
 const SITE_PAGES = new Set(["/", "/privacy", "/terms", "/test", "/app", "/self-host", "/delete-data"]);
-const TOKEN_PREFIXES = ["/api/a/", "/api/settings"];
+const TOKEN_PREFIXES = ["/api/a/", "/api/settings", "/api/devices", "/api/groups", "/api/guests", "/api/audit", "/api/owner/"];
 
 const isSite = () => process.env.AETHERIS_SITE === "true";
 
