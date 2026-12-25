@@ -233,6 +233,8 @@ function ThreadView({ info, state: rawState, app }: { info: ThreadInfo | null; i
   const atBottom = useRef(true);
   const prevHeight = useRef(0);
   const [busy, setBusy] = useState<string | null>(null);
+  // the header Stop's result goes below the header, in the flow (an overlay would cover the hold banner's Resume)
+  const [barNote, setBarNote] = useState<HTMLDivElement | null>(null);
   const [speaking, setSpeaking] = useState<HTMLAudioElement | null>(null);
   const id = info?.id ?? "";
   const project = info?.kind === "project";
@@ -333,7 +335,7 @@ function ThreadView({ info, state: rawState, app }: { info: ThreadInfo | null; i
           </p>
         </div>
         <div className="bar__actions">
-          {isMain ? <OwnerControls c={controls} threads={app.threads} variant="phone" only="hold" /> : null}
+          {isMain ? <OwnerControls c={controls} threads={app.threads} variant="phone" only="hold" noteTarget={barNote} /> : null}
           {speaking ? (
             <button type="button" className="icon-btn" onClick={() => { speaking.pause(); setSpeaking(null); }} aria-label="Stop reading aloud"><SpeakerIcon /> Stop</button>
           ) : null}
@@ -356,6 +358,7 @@ function ThreadView({ info, state: rawState, app }: { info: ThreadInfo | null; i
           ) : null}
         </div>
       </header>
+      {isMain ? <div className="bar-note" ref={setBarNote} /> : null}
       <HoldBanner c={controls} variant="phone" />
       <div className="scroll" ref={scroller} onScroll={onScroll}>
         <div className="convo">

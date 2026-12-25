@@ -3,6 +3,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
 import { useControls, type Controls } from "@/components/chat/useControl";
 import { stateWord, threadState } from "@/components/chat/ChatApp";
@@ -95,6 +96,8 @@ function useOwnerActions(c: Controls | null, threads: ThreadInfo[] | null) {
   const [asking, setAsking] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useNote();
+  // whether the note reports a failure (the control service's ok: false, a 503, unreachable): shown in the danger tone
+  const [failed, setFailed] = useState(false);
   const agents = runningAgents(threads);
   const live = Math.max(agents.length, c?.state?.agents.live ?? 0);
   const close = () => (setAsking(false), setErr(null));
@@ -102,12 +105,14 @@ function useOwnerActions(c: Controls | null, threads: ThreadInfo[] | null) {
     if (!c) return;
     setNote(null);
     const r = await c.hold("stop");
+    setFailed(!r.ok);
     setNote(r.ok ? r.text ?? "Stopped." : r.error ?? "Couldn't stop Aetheris.");
   };
   const resume = async () => {
     if (!c) return;
     const r = await c.hold("resume");
-    setNote(r.ok ? "Resumed." : r.error ?? "Couldn't resume.");
+    setFailed(!r.ok);
+    setNote(r.ok ? r.text || "Resumed." : r.error ?? "Couldn't resume.");
   };
   const askStopAll = () => (setNote(null), setErr(null), setAsking(true));
   const dialog = asking && c ? (
@@ -122,20 +127,22 @@ function useOwnerActions(c: Controls | null, threads: ThreadInfo[] | null) {
         const r = await c.stopAll();
         if (r.ok) {
           close();
+          setFailed(false);
           setNote(r.text || "Stopped.");
         } else setErr(r.error ?? "Couldn't stop the agents.");
       }}
     />
   ) : null;
-  return { live, agents, note, stopAetheris, resume, askStopAll, dialog };
+  return { live, agents, note, failed, stopAetheris, resume, askStopAll, dialog };
 }
 
 const STOP_TITLE = "Kill Aetheris's current turn now (its tool calls too). Agents keep running; your next message starts it fresh.";
 
 /** The phone layout's "Stop Aetheris" and "Stop all agents (N)" (the list, and the main thread's header). */
-export function OwnerControls({ c, threads, variant, only }: { c: Controls | null; threads: ThreadInfo[] | null; variant: Variant; /** just Stop Aetheris (a thread header) */ only?: "hold" }) {
+export function OwnerControls({ c, threads, variant, only, noteTarget }: { c: Controls | null; threads: ThreadInfo[] | null; variant: Variant; /** just Stop Aetheris (a thread header) */ only?: "hold"; /** where the result goes instead (below a header: the control service's honest text can be long) */ noteTarget?: HTMLElement | null }) {
   const a = useOwnerActions(c, threads);
   if (!c?.available) return null;
+  const note = a.note ? <span className="ctl-bar__note" role="status" data-tone={a.failed ? "err" : undefined}>{a.note}</span> : null;
   return (
     <div className={only ? "ctl-bar ctl-bar--inline" : "ctl-bar"} data-variant={variant} role="group" aria-label="Aetheris controls">
       <button type="button" className={`${btn(variant)} ctl-danger`} data-tone="danger" disabled={c.busy != null} onClick={a.stopAetheris} title={STOP_TITLE}>
@@ -144,7 +151,7 @@ export function OwnerControls({ c, threads, variant, only }: { c: Controls | nul
       {only ? null : <button type="button" className={`${btn(variant)} ctl-danger`} data-tone="danger" disabled={c.busy != null} title="End every running agent" onClick={a.askStopAll}>
         <StopIcon /> Stop all agents{a.live ? ` (${a.live})` : ""}
       </button>}
-      {a.note ? <span className="ctl-bar__note" role="status">{a.note}</span> : null}
+      {note && noteTarget ? createPortal(note, noteTarget) : only ? null : note}
       {a.dialog}
     </div>
   );
@@ -185,7 +192,7 @@ export function OwnerPanel({ threads }: { threads: ThreadInfo[] | null }) {
         </button>
         <p className="ctl-panel__hint">{a.live ? "Ends every running agent. Asks first." : "No agent is running."}</p>
       </div>
-      {a.note ? <p className="ctl-panel__note" role="status">{a.note}</p> : null}
+      {a.note ? <p className="ctl-panel__note" role="status" data-tone={a.failed ? "err" : undefined}>{a.note}</p> : null}
       {a.dialog}
     </div>
   );
