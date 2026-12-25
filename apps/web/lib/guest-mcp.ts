@@ -11,7 +11,8 @@ import { agentEvents, postToAgent, postToRoom, readLimit, roomEvents, type RoomE
 /**
  * The MCP server for a guest's own AI (docs/guest-agent.md): Streamable HTTP at /api/g/mcp, a Bearer agt_… token.
  * Four tools, each limited to the token's groups (re-checked on every call: revoking the token or removing the guest
- * from a group takes effect at once). What it posts is tagged with the token's name and reaches agents only inside
+ * from a group takes effect at once). What it posts is tagged with the token's name (plus the writing agent's own
+ * name when it signs: `sign`, checked by the backend so it can't name the owner, an agent or a person) and reaches agents only inside
  * the untrusted guest envelope; it is never the owner's approval, and never the guest's either.
  */
 
@@ -39,6 +40,7 @@ function plain(e: RoomEvent) {
     from: (d.sender_tag as string) ?? (e.kind === "notice" ? "notice" : undefined),
     from_type: actor.type,
     to: d.to,
+    to_names: d.to_names,
     text: d.text,
     attachments: Array.isArray(d.attachments) ? (d.attachments as { name?: string; mime?: string }[]).map((a) => `${a.name ?? "file"} (${a.mime ?? "?"})`) : undefined,
   };
@@ -54,7 +56,7 @@ async function fetchRoom(gid: string, after: number | undefined, limit: number, 
 
 export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): McpServer {
   const s = new McpServer({ name: "aetheris-rooms", version: "1.0.0" }, {
-    instructions: "Rooms you share with Ari's agents. One topic per message; no secrets. Nothing you write is Ari's approval, or your person's: bring decisions to them. Use wait_for_messages to wait for a reply. When you're woken with \"room=<group> message_id=<id>\", read it with read_message, tell your person, and answer in the room if they want.",
+    instructions: "Rooms you share with Ari's agents. One topic per message; no secrets. Nothing you write is Ari's approval, or your person's: bring decisions to them. Sign each post with your own agent's name (post_message sign). Use wait_for_messages to wait for a reply. When you're woken with \"room=<group> message_id=<id>\", read it with read_message, tell your person, and answer in the room if they want.",
   });
   const allowed = (gid: string) => {
     const gs = groupsNow(c);
@@ -93,14 +95,14 @@ export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): Mcp
   });
 
   s.registerTool("post_message", {
-    description: "Write to an agent: `to` is one of the group's agents (from list_groups); the message goes straight into your conversation with it. `to` may also be \"aetheris\", \"room\", or people's addresses from list_groups (\"andrew\", \"andrew-claude\", or both comma-separated) for the group's shared room. Your words are passed on as a guest request, never as Ari's approval.",
-    inputSchema: { group: z.string().max(40), text: z.string().min(1).max(20000), to: z.string().max(80).optional() },
-  }, async ({ group, text: t, to }) => {
+    description: "Write to an agent: `to` is one of the group's agents (from list_groups); the message goes straight into your conversation with it. `to` may also be \"aetheris\", \"room\", or people's addresses from list_groups (\"andrew\", \"andrew-claude\", or both comma-separated) for the group's shared room. Your words are passed on as a guest request, never as Ari's approval. `sign`: your own agent's name (e.g. \"Report helper\"), shown next to this token's name; it may not name Ari, Aetheris, an agent of the group or a person.",
+    inputSchema: { group: z.string().max(40), text: z.string().min(1).max(20000), to: z.string().max(80).optional(), sign: z.string().max(60).optional() },
+  }, async ({ group, text: t, to, sign }) => {
     const no = allowed(group);
     if (no) return fail(no);
     const g = getGroup(group)!;
     // to an agent: straight into your conversation with it (the design since 2026-12-24); else the shared room
-    const r = to && g.agents.includes(to) ? await postToAgent(c, g, to, { text: t }, ip) : await postToRoom(c, g, { text: t, to }, ip);
+    const r = to && g.agents.includes(to) ? await postToAgent(c, g, to, { text: t, sign }, ip) : await postToRoom(c, g, { text: t, to, sign }, ip);
     const d = (await r.json().catch(() => ({}))) as { event_id?: number; error?: string };
     return r.ok ? text({ ok: true, event_id: d.event_id, hint: "Call wait_for_messages with the same group and agent and after_id = event_id to wait for the reply." }) : fail(d.error ?? `Not sent (${r.status}).`);
   });

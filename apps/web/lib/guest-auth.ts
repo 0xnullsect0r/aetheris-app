@@ -34,11 +34,16 @@ export function callerGroup(c: GuestCaller, gid: string) {
   return getGroup(gid);
 }
 
-/** The actor the backend is told about (X-Aetheris-Actor, base64url JSON). */
-export function actorOf(c: GuestCaller): Record<string, string> {
-  return c.kind === "guest"
-    ? { type: "guest", id: String(c.guest.id), name: c.guest.name }
-    : { type: "guest_agent", id: String(c.token.id), name: c.token.name, guest_id: String(c.guest.id) };
+/**
+ * The actor the backend is told about (X-Aetheris-Actor, base64url JSON). `sign`: for an agent token, the writing
+ * agent's own name (one token is often shared by several AI sessions). The backend checks it against the group (it
+ * may not name the owner, the assistant, an agent, a person or another token) and shows it next to the token's name,
+ * never instead of it. A person (cookie) can't sign: ignored.
+ */
+export function actorOf(c: GuestCaller, sign?: string): Record<string, string> {
+  if (c.kind === "guest") return { type: "guest", id: String(c.guest.id), name: c.guest.name };
+  const s = sign?.replace(/\s+/g, " ").trim();
+  return { type: "guest_agent", id: String(c.token.id), name: c.token.name, guest_id: String(c.guest.id), ...(s ? { sign: s } : {}) };
 }
 
 export const actorHeader = (a: Record<string, string>) => Buffer.from(JSON.stringify(a)).toString("base64url");

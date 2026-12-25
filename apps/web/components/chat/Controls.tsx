@@ -4,14 +4,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
-import type { Controls } from "@/components/chat/useControl";
+import { useControls, type Controls } from "@/components/chat/useControl";
+import { stateWord, threadState } from "@/components/chat/ChatApp";
 import { PlayIcon, StopIcon } from "@/components/icons";
-import { agentTitle, holdText, stopAllText, waitingText } from "@/lib/control";
+import { holdText, runningAgents, stopAllText, stoppable, waitingText } from "@/lib/control";
 
 /**
  * The owner's controls over Aetheris (lib/control.ts): the hold banner with Resume, "Stop Aetheris", "Stop all agents"
- * and "N messages waiting · Read now". Shared by the phone layout and the desktop workspace (`variant` picks the
- * button style). Nothing renders while the backend has no control routes (404).
+ * and "N messages waiting · Read now". The phone layout puts the stops in its list and the main thread's header; the
+ * desktop workspace puts them in the inspector's Thread tab (OwnerPanel for Aetheris, AgentStop for an agent).
+ * Nothing renders while the backend has no control routes (404).
  */
 type Variant = "phone" | "desk";
 const btn = (v: Variant) => (v === "desk" ? "dk-btn" : "icon-btn");
@@ -74,67 +76,153 @@ export function HoldBanner({ c, variant }: { c: Controls | null; variant: Varian
   );
 }
 
-/** "Stop Aetheris" and "Stop all agents (N)", each behind a confirmation. */
-export function OwnerControls({ c, threads, variant, only }: { c: Controls | null; threads: ThreadInfo[] | null; variant: Variant; /** just Stop Aetheris (a thread header) */ only?: "hold" }) {
-  const [dialog, setDialog] = useState<null | { kind: "hold" } | { kind: "all"; ids: string[] }>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+/** A result line that fades after a few seconds. */
+function useNote(): [string | null, (s: string | null) => void] {
+  const [note, setNote] = useState<string | null>(null);
   useEffect(() => {
-    if (!done) return;
-    const t = setTimeout(() => setDone(null), 6000);
+    if (!note) return;
+    const t = setTimeout(() => setNote(null), 6000);
     return () => clearTimeout(t);
-  }, [done]);
+  }, [note]);
+  return [note, setNote];
+}
+
+/**
+ * Stop Aetheris (at once: a hard kill of its running turn, nothing more to confirm; it starts fresh on the owner's
+ * next message) and Stop all agents (behind a confirmation listing the running agents, then `confirm: true`).
+ */
+function useOwnerActions(c: Controls | null, threads: ThreadInfo[] | null) {
+  const [asking, setAsking] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useNote();
+  const agents = runningAgents(threads);
+  const live = Math.max(agents.length, c?.state?.agents.live ?? 0);
+  const close = () => (setAsking(false), setErr(null));
+  const stopAetheris = async () => {
+    if (!c) return;
+    setNote(null);
+    const r = await c.hold("stop");
+    setNote(r.ok ? r.text ?? "Stopped." : r.error ?? "Couldn't stop Aetheris.");
+  };
+  const resume = async () => {
+    if (!c) return;
+    const r = await c.hold("resume");
+    setNote(r.ok ? "Resumed." : r.error ?? "Couldn't resume.");
+  };
+  const askStopAll = () => (setNote(null), setErr(null), setAsking(true));
+  const dialog = asking && c ? (
+    <ConfirmDialog
+      title={agents.length ? `Stop ${agents.length === 1 ? "1 agent" : `${agents.length} agents`}?` : "Stop all agents?"}
+      body={<>
+        <p>{agents.length ? stopAllText(agents.map((t) => t.id), (id) => agents.find((t) => t.id === id)?.title) : "No agent shows as running here; the server stops any it still has."}</p>
+        {agents.length ? <ul className="ctl-dialog__list">{agents.map((t) => <li key={t.id}>{t.title}{t.worker ? ` · ${stateWord(threadState(t))}` : ""}</li>)}</ul> : null}
+      </>}
+      confirm="Stop them" busy={c.busy != null} error={err} onClose={close}
+      onConfirm={async () => {
+        const r = await c.stopAll();
+        if (r.ok) {
+          close();
+          setNote(r.text || "Stopped.");
+        } else setErr(r.error ?? "Couldn't stop the agents.");
+      }}
+    />
+  ) : null;
+  return { live, agents, note, stopAetheris, resume, askStopAll, dialog };
+}
+
+const STOP_TITLE = "Kill Aetheris's current turn now (its tool calls too). Agents keep running; your next message starts it fresh.";
+
+/** The phone layout's "Stop Aetheris" and "Stop all agents (N)" (the list, and the main thread's header). */
+export function OwnerControls({ c, threads, variant, only }: { c: Controls | null; threads: ThreadInfo[] | null; variant: Variant; /** just Stop Aetheris (a thread header) */ only?: "hold" }) {
+  const a = useOwnerActions(c, threads);
   if (!c?.available) return null;
-  const held = !!c.state?.hold.active;
-  const live = c.state?.agents.live ?? 0;
-  const close = () => (setDialog(null), setErr(null));
   return (
     <div className={only ? "ctl-bar ctl-bar--inline" : "ctl-bar"} data-variant={variant} role="group" aria-label="Aetheris controls">
-      {!held ? (
-        <button type="button" className={`${btn(variant)} ctl-danger`} data-tone="danger" disabled={c.busy != null} onClick={() => setDialog({ kind: "hold" })} title="Put Aetheris on hold: it stops what it is doing and takes no new work until you resume it">
-          <StopIcon /> Stop Aetheris
-        </button>
-      ) : null}
-      {only ? null : <button type="button" className={`${btn(variant)} ctl-danger`} data-tone="danger" disabled={c.busy != null} title="End every running agent" onClick={async () => {
-        setErr(null);
-        const r = await c.previewStopAll();
-        if (!r.ok) return setDone(r.error ?? "Couldn't ask which agents would stop.");
-        setDialog({ kind: "all", ids: r.ids });
-      }}>
-        <StopIcon /> Stop all agents{live ? ` (${live})` : ""}
+      <button type="button" className={`${btn(variant)} ctl-danger`} data-tone="danger" disabled={c.busy != null} onClick={a.stopAetheris} title={STOP_TITLE}>
+        <StopIcon /> Stop Aetheris
+      </button>
+      {only ? null : <button type="button" className={`${btn(variant)} ctl-danger`} data-tone="danger" disabled={c.busy != null} title="End every running agent" onClick={a.askStopAll}>
+        <StopIcon /> Stop all agents{a.live ? ` (${a.live})` : ""}
       </button>}
-      {done ? <span className="ctl-bar__note" role="status">{done}</span> : null}
-      {dialog?.kind === "hold" ? (
-        <ConfirmDialog
-          title="Stop Aetheris?"
-          body={<p>Aetheris stops what it is doing now and takes no new work until you press Resume. To end running agents too, use Stop all agents.</p>}
-          confirm="Stop Aetheris" reason busy={c.busy != null} error={err} onClose={close}
-          onConfirm={async (reason) => {
-            const r = await c.hold("stop", reason);
-            if (r.ok) close();
-            else setErr(r.error ?? "Couldn't stop Aetheris.");
-          }}
-        />
-      ) : null}
-      {dialog?.kind === "all" ? (
-        <ConfirmDialog
-          title={dialog.ids.length ? `Stop ${dialog.ids.length === 1 ? "1 agent" : `${dialog.ids.length} agents`}?` : "Stop all agents"}
-          body={<>
-            <p>{stopAllText(dialog.ids, (id) => agentTitle(threads, id))}</p>
-            {dialog.ids.length ? <ul className="ctl-dialog__list">{dialog.ids.map((id) => <li key={id}>{agentTitle(threads, id) ?? id}</li>)}</ul> : null}
-          </>}
-          confirm={dialog.ids.length ? "Stop them" : "Close"} busy={c.busy != null} error={err} onClose={close}
-          onConfirm={async () => {
-            if (!dialog.ids.length) return close();
-            const r = await c.stopAll();
-            if (r.ok) {
-              close();
-              setDone(r.text || "Stopped.");
-            } else setErr(r.error ?? "Couldn't stop the agents.");
-          }}
-        />
-      ) : null}
+      {a.note ? <span className="ctl-bar__note" role="status">{a.note}</span> : null}
+      {a.dialog}
     </div>
+  );
+}
+
+/** The desktop inspector's Aetheris section (the main thread's Thread tab): its state, Stop Aetheris, Stop all agents. */
+export function OwnerPanel({ threads }: { threads: ThreadInfo[] | null }) {
+  const c = useControls();
+  const a = useOwnerActions(c, threads);
+  if (!c?.available) return null;
+  const s = c.state;
+  const held = !!s?.hold.active;
+  const status = held ? "on hold" : s?.main.busy ? "working" : "idle";
+  return (
+    <div className="dk-sec ctl-panel" role="group" aria-label="Aetheris controls">
+      <div className="dk-sec__head"><span>Controls</span><span className="ctl-panel__state" data-state={held ? "held" : s?.main.busy ? "running" : "idle"}>{status}</span></div>
+      <dl className="dk-kv">
+        {s?.main.busy && s.main.activity ? <KV k="Doing">{s.main.activity}</KV> : null}
+        {held ? <KV k="Hold">{s?.hold.reason || "on"}{s?.hold.by ? <span className="dk-dim"> · by {s.hold.by}</span> : null}</KV> : null}
+        <KV k="Agents">{a.live} running{s?.agents.cap ? <span className="dk-dim"> · cap {s.agents.cap}</span> : null}</KV>
+        {s?.main.pending ? <KV k="Waiting">{waitingText(s)}</KV> : null}
+      </dl>
+      <div className="ctl-panel__act">
+        <button type="button" className="dk-btn ctl-danger ctl-panel__btn" data-tone="danger" disabled={c.busy != null} onClick={a.stopAetheris} title={STOP_TITLE}>
+          <StopIcon /> {c.busy === "hold:stop" ? "Stopping…" : "Stop Aetheris"}
+        </button>
+        <p className="ctl-panel__hint">Kills the current turn. Agents keep running; your next message starts it fresh.</p>
+      </div>
+      {held ? (
+        <div className="ctl-panel__act">
+          <button type="button" className="dk-btn ctl-panel__btn" disabled={c.busy != null} onClick={a.resume}><PlayIcon /> Resume</button>
+          <p className="ctl-panel__hint">Clear the hold now instead of on your next message.</p>
+        </div>
+      ) : null}
+      <div className="ctl-panel__act">
+        <button type="button" className="dk-btn ctl-danger ctl-panel__btn" data-tone="danger" disabled={c.busy != null || !a.live} onClick={a.askStopAll} title="End every running agent (asks first)">
+          <StopIcon /> {c.busy === "stop-agents" ? "Stopping…" : `Stop all agents${a.live ? ` (${a.live})` : ""}`}
+        </button>
+        <p className="ctl-panel__hint">{a.live ? "Ends every running agent. Asks first." : "No agent is running."}</p>
+      </div>
+      {a.note ? <p className="ctl-panel__note" role="status">{a.note}</p> : null}
+      {a.dialog}
+    </div>
+  );
+}
+
+/** The inspector's "Stop agent" for a project thread: its live state and a hard kill (POST threads/{id}/control stop). */
+export function AgentStop({ info, onStop }: { info: ThreadInfo; onStop: () => Promise<{ ok: boolean; text?: string; error?: string } | void> }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useNote();
+  const st = threadState(info);
+  const live = stoppable(info.worker);
+  return (
+    <div className="dk-sec ctl-panel" role="group" aria-label={`Stop ${info.title}`}>
+      <div className="dk-sec__head"><span>Agent</span><span className="ctl-panel__state" data-state={live ? st : "idle"}>{live ? stateWord(st) : info.worker ? stateWord(info.worker.state) : "not running"}</span></div>
+      <div className="ctl-panel__act">
+        <button type="button" className="dk-btn ctl-danger ctl-panel__btn" data-tone="danger" disabled={busy || !live} title={`Kill ${info.title}'s process now`} onClick={async () => {
+          setBusy(true);
+          setNote(null);
+          const r = await onStop();
+          setBusy(false);
+          if (r) setNote(r.ok ? r.text || "Stopped." : r.error ?? "That didn't work.");
+        }}>
+          <StopIcon /> {busy ? "Stopping…" : "Stop agent"}
+        </button>
+        <p className="ctl-panel__hint">{live ? "Kills its process tree now. A new message resumes it." : "Nothing to stop: a message here starts it."}</p>
+      </div>
+      {note ? <p className="ctl-panel__note" role="status">{note}</p> : null}
+    </div>
+  );
+}
+
+function KV({ k, children }: { k: string; children: React.ReactNode }) {
+  return (
+    <>
+      <dt>{k}</dt>
+      <dd>{children}</dd>
+    </>
   );
 }
 

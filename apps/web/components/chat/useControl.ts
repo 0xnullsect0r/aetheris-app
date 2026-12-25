@@ -4,7 +4,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { postJson } from "@/components/api";
-import { applyControlEvent, parseControl, type ControlState } from "@/lib/control";
+import { applyControlEvent, parseControl, stopResult, type ControlState } from "@/lib/control";
 import type { AeEvent } from "@/lib/timeline";
 
 /**
@@ -19,9 +19,10 @@ export interface Controls {
   /** The newest live acknowledgement ("Got it — …"), for a few seconds. */
   ack: string | null;
   busy: string | null;
-  hold: (action: "stop" | "resume", reason?: string) => Promise<{ ok: boolean; error?: string }>;
-  /** Asks which agents a bulk stop would end (the 409's would_stop), without stopping anything. */
-  previewStopAll: () => Promise<{ ok: boolean; ids: string[]; error?: string }>;
+  /** "stop" hard-kills Aetheris's running turn (the hold clears itself on the owner's next message); `text` is the
+   * short result ("Stopped." / "Nothing was running."). */
+  hold: (action: "stop" | "resume", reason?: string) => Promise<{ ok: boolean; text?: string; error?: string }>;
+  /** Stops every live agent (confirm: true; the caller has asked the owner first). */
   stopAll: () => Promise<{ ok: boolean; text?: string; error?: string }>;
   readNow: () => Promise<{ ok: boolean; text?: string; error?: string }>;
   refresh: () => Promise<void>;
@@ -87,15 +88,9 @@ export function useControl(subscribe: ((fn: (e: AeEvent) => void) => () => void)
     const r = await postJson("/api/a/control/hold", { action, ...(reason?.trim() ? { reason: reason.trim() } : {}) });
     if (r.ok && r.data.hold) setState((s) => applyControlEvent(s, { hold: r.data.hold }));
     void refresh();
-    return r.ok ? { ok: true } : { ok: false, error: err(r.data) };
+    if (!r.ok) return { ok: false, error: err(r.data) };
+    return { ok: true, text: action === "stop" ? stopResult(r.data) : "Resumed." };
   }), [run, refresh]);
-
-  const previewStopAll = useCallback(() => run("preview", async () => {
-    const r = await postJson("/api/a/control/stop-agents", {});
-    const ids = Array.isArray(r.data.would_stop) ? r.data.would_stop.filter((x): x is string => typeof x === "string") : [];
-    if (r.status === 409 || r.ok) return { ok: true, ids };
-    return { ok: false, ids: [], error: err(r.data) };
-  }), [run]);
 
   const stopAll = useCallback(() => run("stop-agents", async () => {
     const r = await postJson("/api/a/control/stop-agents", { confirm: true });
@@ -109,7 +104,7 @@ export function useControl(subscribe: ((fn: (e: AeEvent) => void) => () => void)
     return r.ok ? { ok: true, text: String(r.data.text ?? "") } : { ok: false, error: err(r.data) };
   }), [run, refresh]);
 
-  return { state, available: enabled && available, ack, busy, hold, previewStopAll, stopAll, readNow, refresh };
+  return { state, available: enabled && available, ack, busy, hold, stopAll, readNow, refresh };
 }
 
 export const ControlContext = createContext<Controls | null>(null);

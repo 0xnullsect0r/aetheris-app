@@ -12,7 +12,8 @@ import type { Attachment } from "@/lib/timeline";
  */
 export interface GuestMode {
   me: string;
-  groups: { id: string; name: string; parent_id: string | null; agents: string[] }[];
+  /** Each group: its agents, and its past conversations (agents that left it: read-only). */
+  groups: { id: string; name: string; parent_id: string | null; agents: string[]; past?: string[] }[];
   uploader: (file: File) => Promise<Attachment>;
 }
 export interface Mode {

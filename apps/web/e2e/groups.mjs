@@ -2,17 +2,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 // Guests end to end against the mock backend (docs/groups.md):
 //   MOCK_PORT=8797 node scripts/mock-backend.mjs; GUEST_RECHECK_MS=1000 pnpm dev -p 3100
-//   BASE=http://localhost:3100 OUT=/tmp node e2e/groups.mjs
+//   BASE=http://localhost:3100 OUT=/tmp node e2e/groups.mjs   (MOCK=http://localhost:8797: the mock, for its seed hook)
 // The owner makes a group with a subgroup and a guest in both. The guest signs in through the invite and sees the
 // owner's chat layout with a left-nav tree (Family > its agents, Family > LGI > its agents). Clicking an agent opens
 // a direct conversation: the guest writes, the agent answers, nothing is addressed by hand. A message to another
 // agent doesn't show in this conversation; the owner's message to this agent does, as the owner's. Everything that
-// isn't the guest's is refused, and suspending the guest closes the open stream within 5 s.
+// isn't the guest's is refused, and suspending the guest closes the open stream within 5 s. A 535-message conversation
+// pages back on scroll-up to its first message; an agent that leaves the group keeps its conversation, read-only.
 import { chromium, devices } from "@playwright/test";
 
 const BASE = process.env.BASE || "http://localhost:3000";
 const OUT = process.env.OUT || "/tmp";
 const PW = process.env.PW || "correct horse battery";
+const MOCK = process.env.MOCK || "http://localhost:8797";   // the mock backend itself (its test hooks)
+const MOCK_TOKEN = process.env.AETHERIS_APP_TOKEN || "dev-token";
 let failed = 0;
 const check = (ok, what) => {
   console.log(`${ok ? "PASS" : "FAIL"} ${what}`);
@@ -28,6 +31,8 @@ if (owner.url().includes("/setup")) {
   await owner.fill("#name", "Ari");
   await owner.fill("#password", PW);
   await owner.click("text=Create the owner");
+  await owner.waitForTimeout(800);
+  if (await owner.isVisible("text=Later")) await owner.click("text=Later");   // the passkey offer
 } else {
   await owner.fill("#password", PW);
   await owner.click("form button:has-text('Sign in')");
@@ -102,6 +107,41 @@ await famNode.locator(':scope > .g-tree__body > .g-tree__agent a.tlink:has-text(
 await ga.waitForURL(new RegExp(`/g/${fam}/aetheris-app$`));
 await ga.waitForTimeout(1000);
 check(!(await ga.isVisible("text=check the launcher build")), "another agent's conversation is separate");
+
+// a long conversation (535 messages: more than the backend's 500 a page) loads its older pages on scroll-up, all of it;
+// 5 of them were copied in later (high ids, old times) and still show first
+const seeded = await fetch(`${MOCK}/app/v1/mock/seed`, { method: "POST", headers: { authorization: `Bearer ${MOCK_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ thread: `group:${fam}/aetheris-app`, count: 530, copied: 5, guest: `Guest A ${run}` }) }).then((r) => r.ok).catch(() => false);
+check(seeded, "the mock seeds a 535-message conversation");
+await ga.reload();
+await ga.waitForSelector(".convo .msg:has-text('seed 530')", { timeout: 15000 });
+const shown = () => ga.evaluate(() => [...document.querySelectorAll(".convo .msg")].map((m) => m.textContent ?? ""));
+check(!(await shown()).some((t) => /seed 1(?!\d)/.test(t)), "first the newest page only");
+check(await ga.isVisible(".convo .notice:has-text('older messages')"), "it says there are older messages");
+for (let n = 0; n < 10 && !(await shown()).some((t) => /seed 1(?!\d)/.test(t)); n++) {
+  await ga.evaluate(() => { const el = document.querySelector(".g-main .scroll"); if (el) el.scrollTop = 0; });
+  await ga.waitForTimeout(700);
+}
+const all = await shown();
+check(all.filter((t) => /seed \d+/.test(t)).length === 530 && all.filter((t) => /copied \d+/.test(t)).length === 5, `scrolling up loads every older page (${all.length} messages)`);
+check(/copied 1(?!\d)/.test(all[0] ?? "") && /seed 530(?!\d)/.test(all.at(-1) ?? ""), "copied-in history renders first (by time), the newest last");
+check(!(await ga.isVisible(".convo .notice:has-text('older messages')")), "no more older messages once the backend has none");
+await ga.screenshot({ path: `${OUT}/guest-paged.png` });
+
+// an agent that leaves the group: its conversation stays, read-only, under the group
+await api("/api/groups", { action: "agents", gid: fam, projects: ["aetheris-app"] });
+await ga.goto(`${BASE}/g`);
+const pastRow = famNode.locator(':scope > .g-tree__body > .g-tree__agent a.tlink:has-text("lapboard")');
+await pastRow.waitFor({ timeout: 15000 }).catch(() => {});
+check(await pastRow.isVisible(), "a past agent's conversation is still in the tree");
+await pastRow.click();
+await ga.waitForURL(new RegExp(`/g/${fam}/lapboard$`));
+await ga.waitForSelector(".convo .msg--user:has-text('check the launcher build')", { timeout: 15000 }).catch(() => {});
+check(await ga.isVisible(".convo .msg--user:has-text('check the launcher build')"), "its history shows");
+check(await ga.isVisible(".g-readonly") && !(await ga.isVisible("textarea[aria-label=Message]")), "read-only: a note, no composer");
+const posted = await ga.evaluate(async (u) => (await fetch(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "still there?" }) })).status, `/api/g/groups/${fam}/agents/lapboard/messages`);
+check(posted === 404, `posting to a past agent is refused (${posted})`);
+await ga.screenshot({ path: `${OUT}/guest-past.png` });
+await ga.click("header.bar a.back");
 
 
 const probe = (url) => ga.evaluate(async (u) => (await fetch(u)).status, url);

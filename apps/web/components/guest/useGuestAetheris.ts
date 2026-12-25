@@ -4,14 +4,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ThreadInfo, useAetheris } from "@/components/chat/useAetheris";
-import { chatId, guestThreads, parseKey, threadKey, type GuestAgent, type GuestGroup } from "@/lib/guest-threads";
-import { addPending, apply, emptyThread, markFailed, type AeEvent, type Attachment, type ThreadState } from "@/lib/timeline";
+import { byTime, chatId, eventsUrl, guestKeys, guestThreads, parseKey, targetNamer, threadKey, type GuestAgent, type GuestGroup } from "@/lib/guest-threads";
+import { addPending, apply, emptyThread, labelTargets, markFailed, type AeEvent, type Attachment, type ThreadState } from "@/lib/timeline";
 
 /**
  * The guest's side of the app's connection (docs/groups.md), with the same shape as the owner's useAetheris, so the
  * owner's workspace (DesktopApp and its panes) runs unchanged for a guest. Threads are each group's shared room
  * (`<gid>`, backend thread group:<gid>) and the guest's conversations with each agent (`<gid>/<project>`, backend
  * thread group:<gid>/<project>; lib/guest-threads.ts); everything goes through the guest routes (/api/g/*).
+ * Each thread loads its newest page, then older pages as the guest scrolls up (loadOlder) until the backend has no
+ * more; a past agent's conversation (the group's `past`) loads too and reads as archived (no prompt).
  * Owner-only actions (controls, usage, answering questions, search) do nothing.
  */
 export type { GuestAgent, GuestGroup };
@@ -19,28 +21,45 @@ export { chatId };
 type Ev = AeEvent & { data: Record<string, unknown> };
 type App = ReturnType<typeof useAetheris>;
 type Pending = { text: string; clientId: string; attachments: Attachment[]; failed?: boolean };
+/** Older history, per thread: whether the backend has more, and whether a page is on its way. */
+type Paging = { more: boolean; loading: boolean };
 
 const NOPE = async () => ({ ok: false, status: 403, data: { error: "not available to guests" } as Record<string, unknown> });
+/** The backend's page size cap (groups.page). */
+const PAGE = 500;
 
 export function useGuestAetheris(groups: GuestGroup[]): App {
   const [events, setEvents] = useState<Record<string, Ev[]>>({});
   const [working, setWorking] = useState<Record<string, boolean>>({});
   const [pending, setPending] = useState<Record<string, Pending[]>>({});
+  const [paging, setPaging] = useState<Record<string, Paging>>({});
   const [connected, setConnected] = useState(false);
   const last = useRef(0);
   const seen = useRef(new Set<number>());
   const listeners = useRef(new Set<(e: AeEvent) => void>());
+  /** Threads whose newest page has loaded; the lowest event id of each (the `before` cursor for older pages). */
+  const loaded = useRef(new Set<string>());
+  const oldest = useRef<Record<string, number>>({});
+  const pages = useRef<Record<string, Paging>>({});
 
-  const add = useCallback((list: Ev[]) => {
+  const setPage = useCallback((id: string, p: Partial<Paging>) => {
+    pages.current = { ...pages.current, [id]: { ...(pages.current[id] ?? { more: false, loading: false }), ...p } };
+    setPaging(pages.current);
+  }, []);
+
+  /** Adds events (deduped by id). `quiet`: an older page, history only (no listener hears it as new). */
+  const add = useCallback((list: Ev[], quiet = false) => {
     const fresh: Ev[] = [];
     for (const e of list) {
-      for (const l of listeners.current) l(e);
+      if (!quiet) for (const l of listeners.current) l(e);
       if (e.kind === "working") {
         const d = e.data as { project?: string; working?: boolean };
         if (d.project) setWorking((w) => ({ ...w, [d.project!]: !!d.working }));
         continue;
       }
       if (e.id != null) {
+        const k = threadKey(e.thread);
+        if (k && (oldest.current[k] == null || e.id < oldest.current[k])) oldest.current[k] = e.id;
         if (seen.current.has(e.id)) continue;
         seen.current.add(e.id);
         last.current = Math.max(last.current, e.id);
@@ -58,18 +77,59 @@ export function useGuestAetheris(groups: GuestGroup[]): App {
     });
   }, []);
 
+  const page = useCallback(async (id: string, q: string) => {
+    const r = await fetch(`${eventsUrl(id)}?${q}`, { cache: "no-store" }).catch(() => null);
+    if (r?.status === 401) location.assign("/g/login");
+    return r?.ok ? ((await r.json().catch(() => null)) as { events: Ev[]; more?: boolean } | null) : null;
+  }, []);
+
+  const keys = useMemo(() => guestKeys(groups), [groups]);
   const backfill = useCallback(async () => {
-    const q = last.current ? `after=${last.current}&limit=500` : "limit=500";
-    const urls = groups.flatMap((g) => [
-      `/api/g/groups/${g.id}/events?${q}`,   // the shared room
-      ...g.agents.map((a) => `/api/g/groups/${g.id}/agents/${encodeURIComponent(a.project)}/events?${q}`),
-    ]);
-    await Promise.all(urls.map(async (u) => {
-      const r = await fetch(u, { cache: "no-store" }).catch(() => null);
-      if (r?.status === 401) location.assign("/g/login");
-      if (r?.ok) add(((await r.json()) as { events: Ev[] }).events);
+    const since = last.current;
+    await Promise.all(keys.map(async (id) => {
+      if (!loaded.current.has(id)) {
+        // first load: the newest page; whether there is older history comes with it
+        const r = await page(id, `limit=${PAGE}`);
+        if (!r) return;
+        loaded.current.add(id);
+        add(r.events ?? []);
+        setPage(id, { more: !!r.more && !!r.events?.length });
+        return;
+      }
+      // back from the background: everything newer, page by page while the backend has more
+      let after = since;
+      for (let n = 0; n < 50; n++) {
+        const r = await page(id, `after=${after}&limit=${PAGE}`);
+        if (!r) return;
+        add(r.events ?? []);
+        const top = Math.max(after, ...(r.events ?? []).map((e) => e.id ?? 0));
+        if (!r.more || top <= after) return;
+        after = top;
+      }
     }));
-  }, [groups, add]);
+  }, [keys, add, page, setPage]);
+
+  /** The page before the oldest event this thread has: scrolling up, until the backend has no more. */
+  const loadOlder = useCallback(async (id: string) => {
+    const p = pages.current[id];
+    const before = oldest.current[id];
+    if (!p?.more || p.loading || before == null) return;
+    setPage(id, { loading: true });
+    const r = await page(id, `before=${before}&limit=${PAGE}`);
+    if (!r) return setPage(id, { loading: false });
+    add(r.events ?? [], true);
+    setPage(id, { loading: false, more: !!r.more && !!r.events?.length });
+  }, [add, page, setPage]);
+
+  /** Loads a thread back far enough to hold event `eventId`, at most `max` pages. */
+  const loadUntil = useCallback(async (id: string, eventId: number, max = 25) => {
+    for (let n = 0; n < max; n++) {
+      const before = oldest.current[id];
+      if (!pages.current[id]?.more || before == null || before <= eventId) return;
+      await loadOlder(id);
+      if (oldest.current[id] === before) return;   // nothing came (offline): stop rather than spin
+    }
+  }, [loadOlder]);
 
   // The live stream; reopened with a backfill when the page shows again (iOS ends it in the background).
   useEffect(() => {
@@ -108,23 +168,29 @@ export function useGuestAetheris(groups: GuestGroup[]): App {
   const list = useMemo(() => guestThreads(groups, events, working), [groups, events, working]);
   const threads = useMemo((): ThreadInfo[] => list.map((t): ThreadInfo => ({
     id: t.id, kind: t.kind, title: t.title, paused: false, pending_questions: 0,
+    // a past agent's conversation reads as archived: listed (dimmed), no prompt
+    archived: t.readOnly || undefined,
     worker: t.busy ? { id: t.project ?? t.gid, kind: "agent", state: "running", turns: 0, steps: 0, activity: "", task: "" } : null,
     last: t.last,
-    group: { agents: t.agents, default_agent: groups.find((g) => g.id === t.gid)?.default_agent ?? null, members: [], parent_id: groups.find((g) => g.id === t.gid)?.parent_id ?? null, path: t.path },
+    group: { agents: t.agents, past: t.past, default_agent: groups.find((g) => g.id === t.gid)?.default_agent ?? null, members: [], parent_id: groups.find((g) => g.id === t.gid)?.parent_id ?? null, path: t.path },
   })), [list, groups]);
 
   const states = useMemo(() => {
     const out: Record<string, ThreadState> = {};
+    const namers = new Map<string, (id: string) => string | undefined>();
     for (const t of list) {
       const id = t.id;
       let s = emptyThread();
-      for (const e of events[id] ?? []) {
+      for (const e of byTime(events[id] ?? [])) {
         if (e.kind !== "message" && e.kind !== "notice") continue;
         const d = { ...e.data };
         if (Array.isArray(d.attachments)) d.attachments = (d.attachments as Attachment[]).map((x) => ({ ...x, url: `/api/g/groups/${t.gid}/files/${x.id}` }));
         s = apply(s, { ...e, data: d });
       }
-      s.more = false;
+      if (!namers.has(t.gid)) namers.set(t.gid, targetNamer(groups, t.gid));
+      labelTargets(s, namers.get(t.gid)!);
+      s.more = !!paging[id]?.more;
+      s.loadingOlder = !!paging[id]?.loading;
       for (const p of pending[id] ?? []) {
         if (s.items.some((i) => i.type === "message" && i.message.clientId === p.clientId)) continue;
         s = addPending(s, p.text, p.clientId, id, p.attachments);
@@ -133,7 +199,7 @@ export function useGuestAetheris(groups: GuestGroup[]): App {
       out[id] = s;
     }
     return out;
-  }, [list, events, pending]);
+  }, [list, events, pending, paging, groups]);
 
   const sentTo = useRef(new Map<string, string | undefined>());
   const post = useCallback(async (id: string, text: string, clientId: string, attachments: Attachment[]) => {
@@ -177,7 +243,7 @@ export function useGuestAetheris(groups: GuestGroup[]): App {
   const noop = useCallback(async () => {}, []);
   return {
     threads, states, connected, backendDown: false, settings: null, setSettings: () => {},
-    ensureLoaded: noop, loadOlder: noop, loadUntil: noop, searchAll: async () => null,
+    ensureLoaded: noop, loadOlder, loadUntil, searchAll: async () => null,
     send, retry, resend, askAetheris: () => Promise.resolve(undefined),
     control: NOPE, usageAction: NOPE, answer: NOPE, subscribe, reloadThreads: async () => threads,
   } as unknown as App;

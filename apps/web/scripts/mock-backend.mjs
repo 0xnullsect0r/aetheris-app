@@ -46,6 +46,8 @@ const threads = {
 const questions = {};
 const groups = {};
 const groupWorking = {};
+/** Agents that left group `gid` but have a conversation in it (backend `past_agents`). */
+const pastAgents = (gid) => [...new Set(events.filter((e) => e.thread.startsWith(`group:${gid}/`)).map((e) => e.thread.slice(`group:${gid}/`.length)))].filter((pr) => !(groups[gid]?.agents ?? []).includes(pr));
 const lastOf = (thread) => {
   const e = [...events].reverse().find((x) => x.thread === thread && x.kind === "message");
   return e ? { ts: e.ts, preview: String(e.data.text || "").slice(0, 120), event_id: e.id } : null;
@@ -426,7 +428,7 @@ http
     }
     // Group rooms (docs/groups.md): the web pushes snapshots; guests and the owner write with X-Aetheris-Actor.
     if (seg[0] === "groups" && seg.length === 1 && req.method === "GET") {
-      return json(res, 200, { groups: Object.entries(groups).map(([id, g]) => ({ id, name: g.name, default_agent: g.default_agent, agents: g.agents.map((pr) => ({ project: pr, title: threads[`project:${pr}`]?.title ?? pr, state: groupWorking[`${id}:${pr}`] ? "working" : threads[`project:${pr}`] ? "idle" : "unknown" })), last: lastOf(`group:${id}`) })) });
+      return json(res, 200, { groups: Object.entries(groups).map(([id, g]) => ({ id, name: g.name, default_agent: g.default_agent, agents: g.agents.map((pr) => ({ project: pr, title: threads[`project:${pr}`]?.title ?? pr, state: groupWorking[`${id}:${pr}`] ? "working" : threads[`project:${pr}`] ? "idle" : "unknown" })), past_agents: pastAgents(id).map((pr) => ({ project: pr, title: threads[`project:${pr}`]?.title ?? pr, thread: `group:${id}/${pr}`, last: lastOf(`group:${id}/${pr}`) })), last: lastOf(`group:${id}`) })) });
     }
     if (seg[0] === "groups" && seg.length === 2 && req.method === "PUT") {
       groups[seg[1]] = await body(req);
@@ -439,10 +441,12 @@ http
     // A guest's direct conversation with one agent (thread group:<gid>/<project>; the design since 2026-12-24).
     if (seg[0] === "groups" && seg[2] === "agents" && seg[4] === "events" && req.method === "GET") {
       const g = groups[seg[1]];
-      if (!g || !g.agents.includes(seg[3])) return json(res, 404, { error: "unknown agent" });
+      // a past agent (it left the group) keeps its conversation readable
+      if (!g || (!g.agents.includes(seg[3]) && !pastAgents(seg[1]).includes(seg[3]))) return json(res, 404, { error: "unknown agent" });
+      const before = Number(u.searchParams.get("before") || Infinity);
       const after = Number(u.searchParams.get("after") || 0);
       const limit = Math.min(500, Number(u.searchParams.get("limit") || 200));
-      const all = events.filter((e) => e.thread === `group:${seg[1]}/${seg[3]}` && ["message", "notice"].includes(e.kind) && e.id > after);
+      const all = events.filter((e) => e.thread === `group:${seg[1]}/${seg[3]}` && ["message", "notice"].includes(e.kind) && e.id < before && e.id > after);
       return json(res, 200, { events: after ? all.slice(0, limit) : all.slice(-limit), more: all.length > limit });
     }
     if (seg[0] === "groups" && seg[2] === "agents" && seg[4] === "messages" && req.method === "POST") {
@@ -565,7 +569,10 @@ http
       control.hold = b.action === "stop" ? { active: true, since: now(), by: "owner", reason: String(b.reason || ""), source: "flag" } : { active: false, since: null, by: "", reason: "", source: "" };
       emit("main", "control", { hold: control.hold }, undefined, false);
       emit("main", "notice", { text: b.action === "stop" ? "Got it — Aetheris is on hold." : "Got it — Aetheris is back.", level: "info" }, undefined, false);
-      return json(res, 200, { ok: true, hold: control.hold });
+      // "stop" hard-kills the main turn (docs/protocol.md): report whether one was running
+      const killed = b.action === "stop" && !!live.main;
+      if (killed) live.main.stop = true;
+      return json(res, 200, { ok: true, hold: control.hold, ...(b.action === "stop" ? { killed, tools: 0, dropped: 0 } : {}) });
     }
     if (p === "control/stop-agents" && req.method === "POST") {
       const b = await body(req);
@@ -618,6 +625,16 @@ http
       return json(res, 200, { queued: sttQueue.length });
     }
     if (p === "mock/device-results") return json(res, 200, { results: deviceResults });
+    // A long conversation for paging tests: `count` messages in `thread` (oldest first, a second apart); `copied` more
+    // appended after them with old times (a history copy-in: high ids, the oldest times).
+    if (p === "mock/seed" && req.method === "POST") {
+      const b = await body(req);
+      const t0 = now() - 86400;
+      const add = (i, ts, text) => events.push({ id: nextId++, ts, thread: b.thread, kind: "message", data: { role: i % 2 ? "assistant" : "user", text, ...(i % 2 ? {} : { actor: { type: "guest", name: b.guest || "Guest" }, sender_tag: b.guest || "Guest" }) } });
+      for (let i = 0; i < Number(b.count || 0); i++) add(i, t0 + i, `seed ${i + 1}`);
+      for (let i = 0; i < Number(b.copied || 0); i++) add(i, t0 - 3600 + i, `copied ${i + 1}`);
+      return json(res, 200, { ok: true, last: nextId - 1 });
+    }
     if (p === "usage" && req.method === "GET") return json(res, 200, { ...usage, candidates: Object.keys(threads).filter((t) => t !== "main").map((t) => t.slice(8)) });
     if (p === "usage/priority" && req.method === "PUT") {
       const b = await body(req);

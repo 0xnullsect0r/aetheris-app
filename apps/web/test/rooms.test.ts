@@ -125,6 +125,33 @@ describe("guest rooms", () => {
     const a = await (await import("@/app/api/a/[...path]/route")).GET(req("/api/a/threads", undefined, auth), { params: Promise.resolve({ path: ["threads"] }) });
     expect(a.status).toBe(401);
   });
+
+  it("an agent token signs with its own agent's name, next to the token's; a person can't sign; the body never carries it", async () => {
+    const { g, groups } = await import("@/lib/groups").then(async (m) => ({ groups: m, g: (await import("@/lib/guests")).listGuests()[0] }));
+    const { token } = groups.createToken(g.id, "Guest A's Claude", ["dad"]);
+    const cookie = jar.cookies;
+    jar.cookies = {};
+    const auth = { authorization: `Bearer ${token}` };
+    expect((await post("dad", { text: "status?", to: "room", sign: "  Report   helper " }, auth)).status).toBe(202);
+    expect(seen.at(-1)!.actor).toEqual({ type: "guest_agent", id: expect.any(String), name: "Guest A's Claude", guest_id: String(g.id), sign: "Report helper" });
+    expect(seen.at(-1)!.body).toEqual({ text: "status?", to: "room" });
+    const agent = await (await import("@/app/api/g/groups/[gid]/agents/[agent]/messages/route")).POST(
+      req("/api/g/groups/dad/agents/launcher/messages", { text: "hi", sign: "Report helper" }, auth), { params: Promise.resolve({ gid: "dad", agent: "launcher" }) });
+    expect(agent.status).toBe(202);
+    expect(seen.at(-1)!.actor).toMatchObject({ type: "guest_agent", sign: "Report helper" });
+    expect((await post("dad", { text: "x", to: "room", sign: "y".repeat(61) }, auth)).status).toBe(422);
+    expect((await post("dad", { text: "no sign", to: "room" }, auth)).status).toBe(202);
+    expect(seen.at(-1)!.actor).not.toHaveProperty("sign");
+    jar.cookies = cookie;
+    expect((await post("dad", { text: "x", to: "room", sign: "Ari" })).status).toBe(202);
+    expect(seen.at(-1)!.actor).toEqual({ type: "guest", id: String(g.id), name: "Guest A" });
+  });
+
+  it("history keeps the addressees' display names (to_names)", async () => {
+    const { scrub } = await import("@/lib/guest-rooms");
+    const e = scrub({ id: 1, ts: 1, thread: "group:dad", kind: "message", data: { text: "ready?", addresses: ["guest-a", "guest-a-claude"], to_names: ["Guest A", "Guest A's Claude"], sender_tag: "Launcher (agent)", internal: 1 } })!;
+    expect(e.data).toEqual({ text: "ready?", addresses: ["guest-a", "guest-a-claude"], to_names: ["Guest A", "Guest A's Claude"], sender_tag: "Launcher (agent)" });
+  });
 });
 
 describe("the guest stream filter", () => {

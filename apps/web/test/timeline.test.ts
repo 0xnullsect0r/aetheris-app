@@ -1,7 +1,7 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { describe, expect, it } from "vitest";
-import { addPending, apply, emptyThread, fmtSeconds, fromOthers, gerundAt, nestSteps, senderLabel, toTag, turnSummary, type AeEvent, type ThreadState } from "@/lib/timeline";
+import { addPending, apply, emptyThread, fmtSeconds, fromOthers, gerundAt, labelTargets, nestSteps, senderLabel, targetNames, toTag, turnSummary, type AeEvent, type ThreadState } from "@/lib/timeline";
 
 let id = 0;
 const ev = (kind: string, data: Record<string, unknown>, turn?: string, persisted = true, ts = 1000 + id): AeEvent => ({ ...(persisted ? { id: ++id } : {}), ts, thread: "main", kind, turn, data });
@@ -159,6 +159,35 @@ describe("rooms: who a message is from and to (docs/groups.md)", () => {
     expect(toTag(msg({ role: "user", text: "x", actor: { type: "guest", name: "Sam" }, to: "lgi" }))).toBe("to lgi");
     expect(toTag(msg({ role: "user", text: "x", actor: { type: "guest", name: "Sam" }, to: "room" }))).toBeNull();
     expect(toTag(msg({ role: "user", text: "x", actor: { type: "guest", name: "Sam" }, to_all: true }))).toBe("to everyone");
+  });
+
+  it("names whom a message went to: the backend's to_names first, else ids mapped to display names", () => {
+    const names: Record<string, string> = { "soc2-tenancy": "SOC2 tenancy", andrew: "Andrew", "andrew-claude": "Andrew's Claude" };
+    const nameOf = (id: string) => names[id];
+    const guest = { type: "guest", name: "Andrew" };
+    // an agent addressed by its project id
+    const toAgent = msg({ role: "user", text: "x", actor: guest, to: "soc2-tenancy" });
+    expect(targetNames(toAgent, nameOf)).toEqual(["SOC2 tenancy"]);
+    // members' addresses
+    const toPeople = msg({ role: "user", text: "x", actor: { type: "owner", name: "Ari" }, to: "andrew,andrew-claude", addresses: ["andrew", "andrew-claude"] });
+    expect(targetNames(toPeople, nameOf)).toEqual(["Andrew", "Andrew's Claude"]);
+    // unknown ids stay as they are; aetheris reads as Aetheris; the room and the worker name nobody
+    expect(targetNames(msg({ role: "user", text: "x", actor: guest, to: "gone,aetheris" }), nameOf)).toEqual(["gone", "Aetheris"]);
+    expect(targetNames(msg({ role: "user", text: "x", actor: guest, to: "room" }), nameOf)).toBeUndefined();
+    expect(targetNames(msg({ role: "user", text: "x", actor: guest, to: "worker" }), nameOf)).toBeUndefined();
+
+    const s = emptyThread();
+    for (const [i, d] of [{ to: "soc2-tenancy" }, { to: "andrew,andrew-claude", addresses: ["andrew", "andrew-claude"] }, { to: "lgi", to_names: ["LGI (backend)"] }].entries()) {
+      apply(s, { id: 100 + i, ts: 100 + i, thread: "group:g", kind: "message", data: { role: "user", text: "x", actor: guest, ...d } });
+    }
+    labelTargets(s, nameOf);
+    const tags = s.items.map((it) => (it.type === "message" ? toTag(it.message, { guest: "Andrew" }) : null));
+    expect(tags).toEqual(["to SOC2 tenancy", "to Andrew, Andrew's Claude", "to LGI (backend)"]);
+    // without a mapping, the raw ids still show (as before)
+    expect(toTag(msg({ role: "user", text: "x", actor: guest, addresses: ["andrew"] }))).toBe("to andrew");
+    // to_names wins over addresses, and to_all over both
+    expect(toTag(msg({ role: "user", text: "x", actor: guest, addresses: ["andrew"], to_names: ["Andrew"] }))).toBe("to Andrew");
+    expect(toTag(msg({ role: "user", text: "x", actor: guest, to_all: true, to_names: ["Andrew"] }))).toBe("to everyone");
   });
 
   it("a guest's message relayed into the owner's project thread is theirs, labelled with the sender", () => {

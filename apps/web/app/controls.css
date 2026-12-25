@@ -72,3 +72,14 @@
 .ctl-bar--inline { padding: 0; flex-wrap: nowrap; }
 .ctl-bar--inline .ctl-bar__note { display: none; }
 .dk-status__hold { color: var(--danger); font-weight: 600; text-transform: uppercase; }
+
+/* the inspector's Thread tab: Aetheris's controls (main) and an agent's Stop (components/chat/Controls.tsx) */
+.ctl-panel { gap: var(--space-2); }
+.ctl-panel__state { font-family: var(--mono); font-size: 0.6875rem; letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--label); }
+.ctl-panel__state[data-state="running"] { color: var(--accent-bright); }
+.ctl-panel__state[data-state="background"] { color: var(--paper); }
+.ctl-panel__state[data-state="held"] { color: var(--danger); }
+.ctl-panel__act { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.ctl-panel__btn { justify-content: center; width: 100%; }
+.ctl-panel__hint { margin: 0; font-family: var(--mono); font-size: 0.6875rem; line-height: 1.4; color: var(--label); }
+.ctl-panel__note { margin: 0; padding: 6px var(--space-2); border-left: 2px solid var(--line-strong); font-family: var(--mono); font-size: 0.75rem; color: var(--bone); }

@@ -75,4 +75,11 @@ class ControlTest {
         assertFalse(Control.stoppable("stopped"))
         assertFalse(Control.stoppable(null))
     }
+
+    @Test fun saysWhatStopAetherisDid() {
+        assertEquals("Stopped.", Control.stopResult(j("""{"ok": true, "killed": true, "tools": 0, "dropped": 0}""")))
+        assertEquals("Stopped. 2 tool calls aborted. 1 queued message dropped.", Control.stopResult(j("""{"ok": true, "killed": true, "tools": 2, "dropped": 1}""")))
+        assertEquals("Nothing was running.", Control.stopResult(j("""{"ok": true, "killed": false, "tools": 0, "dropped": 0}""")))
+        assertEquals("Stopped.", Control.stopResult(j("""{"ok": true, "hold": {}}""")))
+    }
 }

@@ -183,7 +183,7 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
       {info?.kind === "main" ? <HoldBanner c={controls} variant="desk" /> : null}
       <div className="dk-scroll" ref={scroller} onScroll={onScroll}>
         <div className="dt">
-          {state?.more && items.length ? <p className="dt-notice">↑ scroll up for older messages</p> : null}
+          {state?.loadingOlder ? <p className="dt-notice" role="status">Loading older messages…</p> : state?.more && items.length ? <p className="dt-notice">↑ scroll up for older messages</p> : null}
           {!state ? <p className="dt-notice">Loading…</p> : null}
           {state && !items.length && !liveRow ? (
             <div className="dt-empty">
@@ -201,7 +201,9 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
         </div>
       </div>
       {info?.kind === "main" ? <InboxBar c={controls} variant="desk" /> : null}
-      <Prompt
+      {agentChat && info.archived ? (
+        <p className="g-readonly" role="note">{info.title} has left {info.group?.path || "this group"}: this past conversation is read-only.</p>
+      ) : <Prompt
         ref={prompt}
         thread={id}
         project={project ? info?.title ?? "project" : null}
@@ -216,7 +218,7 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
           if (name === "ask") atBottom.current = true;
           onCommand(id, name, arg);
         }}
-      />
+      />}
     </section>
   );
 });

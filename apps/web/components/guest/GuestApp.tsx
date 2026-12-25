@@ -53,6 +53,8 @@ export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
   const tree = useMemo(() => groups.map((g) => ({
     id: g.id, name: g.name, parent_id: g.parent_id,
     agents: app.threads?.find((t) => t.id === g.id)?.group?.agents ?? g.agents.map((a) => a.project),
+    // conversations with agents that left the group: listed under it, read-only
+    past: app.threads?.find((t) => t.id === g.id)?.group?.past ?? [],
   })), [groups, app.threads]);
   const mode = useMemo((): Mode => ({
     guest: { me, groups: tree, uploader: (f) => guestUpload(curGid, f) },
@@ -102,7 +104,7 @@ export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
         </nav>
         {known ? (
           <Conversation key={known.id} me={me} info={known} state={app.states[known.id]} gid={parts[1]}
-            onSend={(t, atts) => void app.send(known.id, t, undefined, atts)} />
+            onSend={(t, atts) => void app.send(known.id, t, undefined, atts)} onOlder={() => void app.loadOlder(known.id)} />
         ) : (
           <section className="main">
             {current ? (
@@ -117,15 +119,21 @@ export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
   );
 }
 
-function Conversation({ me, info, state, gid, onSend }: { me: string; info: ThreadInfo; state: ThreadState | undefined; gid: string; onSend: (text: string, attachments: Attachment[]) => void }) {
+function Conversation({ me, info, state, gid, onSend, onOlder }: { me: string; info: ThreadInfo; state: ThreadState | undefined; gid: string; onSend: (text: string, attachments: Attachment[]) => void; onOlder: () => void }) {
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  const prevHeight = useRef(0);
   const items = state?.items ?? [];
   const working = !!info.worker;
+  const readOnly = info.kind === "agent" && !!info.archived;
   const sig = `${items.length}:${items.at(-1)?.key ?? ""}:${working}`;
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    if (atBottom.current) el.scrollTop = el.scrollHeight;
+    // an older page went in above: keep what the guest was reading where it was
+    else if (prevHeight.current && el.scrollHeight > prevHeight.current && el.scrollTop < 200) el.scrollTop += el.scrollHeight - prevHeight.current;
+    prevHeight.current = el.scrollHeight;
   }, [sig]);
   // iOS: keep the composer above the on-screen keyboard.
   useEffect(() => {
@@ -143,15 +151,17 @@ function Conversation({ me, info, state, gid, onSend }: { me: string; info: Thre
           <p className="bar__title">{info.title}</p>
           <p className="bar__sub">
             {working ? <span className="state" data-state="running">running</span> : null}
-            <span>{info.group?.path ?? ""} · {info.kind === "group" ? `shared room · agents: ${info.group?.agents.join(", ") || "none yet"}` : "agent"}</span>
+            <span>{info.group?.path ?? ""} · {info.kind === "group" ? `shared room · agents: ${info.group?.agents.join(", ") || "none yet"}` : readOnly ? "past conversation" : "agent"}</span>
           </p>
         </div>
       </header>
       <div className="scroll" ref={scroller} onScroll={(e) => {
         const el = e.currentTarget;
         atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        if (el.scrollTop < 120 && state?.more && !state.loadingOlder) onOlder();
       }}>
         <div className="convo">
+          {state?.loadingOlder ? <p className="notice" role="status">Loading older messages…</p> : state?.more && items.length ? <p className="notice">Scroll up for older messages</p> : null}
           {!items.length && !working ? (
             <div className="empty">
               <p className="eyebrow">{info.title}</p>
@@ -166,11 +176,11 @@ function Conversation({ me, info, state, gid, onSend }: { me: string; info: Thre
           {working ? <LiveWorkingRow activity="" label={info.title} /> : null}
         </div>
       </div>
-      <Composer project={false} dictation={false} draftKey={`guest:${info.id}`} placeholder={`Message ${info.title}`} uploader={(f) => guestUpload(gid, f)}
+      {readOnly ? <p className="g-readonly" role="note">{info.title} has left {info.group?.path || "this group"}: this past conversation is read-only.</p> : <Composer project={false} dictation={false} draftKey={`guest:${info.id}`} placeholder={`Message ${info.title}`} uploader={(f) => guestUpload(gid, f)}
         onSend={(text, _to, attachments) => {
           atBottom.current = true;
           onSend(text, attachments ?? []);
-        }} />
+        }} />}
     </section>
   );
 }

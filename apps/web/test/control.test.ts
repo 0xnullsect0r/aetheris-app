@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { describe, expect, it } from "vitest";
 import { forwardRoute } from "@/lib/backend";
-import { agentTitle, applyControlEvent, holdText, parseControl, stopAllText, stoppable, waitingText } from "@/lib/control";
+import { agentTitle, applyControlEvent, holdText, parseControl, runningAgents, stopAllText, stoppable, stopResult, waitingText } from "@/lib/control";
 
 describe("the owner's controls are forwarded (docs/protocol.md, \"Owner controls\")", () => {
   it("allows exactly the control routes, with the owner's scopes", () => {
@@ -82,5 +82,24 @@ describe("control state", () => {
     expect(stoppable({ state: "suspended" })).toBe(false);
     expect(stoppable({ state: "stopped" })).toBe(false);
     expect(stoppable(null)).toBe(false);
+  });
+
+  it("lists the agents a Stop all would end: live, unarchived project workers", () => {
+    const threads = [
+      { id: "main", kind: "main", worker: null },
+      { id: "project:a", kind: "project", worker: { state: "running" } },
+      { id: "project:b", kind: "project", worker: { state: "stopped" } },
+      { id: "project:c", kind: "project", archived: true, worker: { state: "idle" } },
+      { id: "project:d", kind: "project", worker: { state: "background" } },
+    ];
+    expect(runningAgents(threads).map((t) => t.id)).toEqual(["project:a", "project:d"]);
+    expect(runningAgents(null)).toEqual([]);
+  });
+
+  it("says what Stop Aetheris did, briefly", () => {
+    expect(stopResult({ ok: true, killed: true, tools: 0, dropped: 0 })).toBe("Stopped.");
+    expect(stopResult({ ok: true, killed: true, tools: 2, dropped: 1 })).toBe("Stopped. 2 tool calls aborted. 1 queued message dropped.");
+    expect(stopResult({ ok: true, killed: false, tools: 0, dropped: 0 })).toBe("Nothing was running.");
+    expect(stopResult({ ok: true, hold: {} })).toBe("Stopped.");
   });
 });

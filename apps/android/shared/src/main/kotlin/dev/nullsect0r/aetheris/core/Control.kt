@@ -31,6 +31,9 @@ data class ControlState(
     val cap: Int = 0,
 )
 
+/** POST control/hold: the new hold and, for "stop" (a hard kill of Aetheris's running turn), the short result. */
+data class HoldReply(val hold: HoldState, val text: String = "")
+
 /** POST control/stop-agents: [done] false is the preview (the 409 without confirm), [ids] who would stop / stopped. */
 data class StopAgents(val done: Boolean, val ids: List<String>, val text: String = "")
 
@@ -92,6 +95,19 @@ object Control {
 
     /** The 409's `would_stop`. */
     fun wouldStop(body: JsonObject): List<String> = (body["would_stop"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull } ?: emptyList()
+
+    /** The short result of Stop Aetheris (POST control/hold stop → {killed, tools, dropped}); an older backend: "Stopped." */
+    fun stopResult(o: JsonObject): String {
+        val k = (o["killed"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: return "Stopped."
+        if (!k) return "Nothing was running."
+        val tools = count(o, "tools")
+        val dropped = count(o, "dropped")
+        return listOfNotNull(
+            "Stopped.",
+            if (tools > 0) "$tools tool call${if (tools == 1) "" else "s"} aborted." else null,
+            if (dropped > 0) "$dropped queued message${if (dropped == 1) "" else "s"} dropped." else null,
+        ).joinToString(" ")
+    }
 
     /** A worker a list row may offer Stop for: it has a live process. */
     fun stoppable(state: String?) = state == "running" || state == "background" || state == "idle"

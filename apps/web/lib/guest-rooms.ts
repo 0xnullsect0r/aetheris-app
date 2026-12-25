@@ -41,11 +41,11 @@ export function readLimit(c: GuestCaller): NextResponse | null {
 
 export const actorId = (c: GuestCaller) => (c.kind === "guest" ? `guest:${c.guest.id}` : `token:${c.token.id}`);
 
-async function call(path: string, init: RequestInit & { signal?: AbortSignal }, c?: GuestCaller): Promise<Response> {
+async function call(path: string, init: RequestInit & { signal?: AbortSignal }, c?: GuestCaller, sign?: string): Promise<Response> {
   const token = backendToken();
   if (!token) return Response.json({ error: "AETHERIS_APP_TOKEN is not set on the web server" }, { status: 503 });
   const headers: Record<string, string> = { authorization: `Bearer ${token}`, ...(init.headers as Record<string, string> | undefined) };
-  if (c) headers["x-aetheris-actor"] = actorHeader(actorOf(c));
+  if (c) headers["x-aetheris-actor"] = actorHeader(actorOf(c, sign));
   try {
     return await fetch(`${backendUrl()}/app/v1/${path}`, { ...init, headers, cache: "no-store" });
   } catch {
@@ -61,7 +61,7 @@ export async function agentEvents(gid: string, project: string, q: URLSearchPara
   return roomEvents(gid, q, signal, project);
 }
 
-export async function postToAgent(c: GuestCaller, g: Group, project: string, b: { text: string; client_id?: string; attachments?: string[] }, ip: string): Promise<Response> {
+export async function postToAgent(c: GuestCaller, g: Group, project: string, b: { text: string; client_id?: string; attachments?: string[]; sign?: string }, ip: string): Promise<Response> {
   if (!g.agents.includes(project)) return NextResponse.json({ error: "not one of the group's agents" }, { status: 404 });
   const limited = postLimit(c, g.id, ip);
   if (limited) return limited;
@@ -69,7 +69,7 @@ export async function postToAgent(c: GuestCaller, g: Group, project: string, b: 
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ text: b.text, ...(b.client_id ? { client_id: b.client_id } : {}), ...(b.attachments?.length ? { attachments: b.attachments } : {}) }),
-  }, c);
+  }, c, b.sign);
   audit("guest.message", `${b.text.length} chars to ${project}${r.ok ? "" : ` (backend ${r.status})`}`, ip, { actor: actorId(c), group: g.id });
   return new Response(r.body, { status: r.status, headers: { "content-type": "application/json" } });
 }
@@ -95,14 +95,14 @@ export const ROOM_KINDS = new Set(["message", "notice", "working"]);
 export function scrub(e: RoomEvent): RoomEvent | null {
   if (!e || !e.kind || !ROOM_KINDS.has(e.kind) || !e.thread?.startsWith("group:")) return null;
   const d = e.data ?? {};
-  const keep = ["role", "text", "actor", "sender_tag", "to", "to_all", "addresses", "reply_to", "client_id", "attachments", "level", "project", "working", "imported"];
+  const keep = ["role", "text", "actor", "sender_tag", "to", "to_all", "addresses", "reply_to", "to_names", "client_id", "attachments", "level", "project", "working", "imported"];
   const data: Record<string, unknown> = {};
   for (const k of keep) if (k in d) data[k] = d[k];
   return { id: e.id, ts: e.ts, thread: e.thread, kind: e.kind, data };
 }
 
 /** A message from a guest or their agent. `to` must be one of the group's agents, "aetheris" or "room". */
-export async function postToRoom(c: GuestCaller, g: Group, b: { text: string; to?: string; client_id?: string; attachments?: string[] }, ip: string): Promise<Response> {
+export async function postToRoom(c: GuestCaller, g: Group, b: { text: string; to?: string; client_id?: string; attachments?: string[]; sign?: string }, ip: string): Promise<Response> {
   // `to`: an agent, aetheris, room, or a member's address(es) ("andrew", "andrew-claude", "andrew,andrew-claude")
   const addrs = new Set(groupAddresses(g.id).map((a) => a.id));
   const list = (b.to ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -115,7 +115,7 @@ export async function postToRoom(c: GuestCaller, g: Group, b: { text: string; to
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ text: b.text, ...(b.to ? { to: b.to } : {}), ...(b.client_id ? { client_id: b.client_id } : {}), ...(b.attachments?.length ? { attachments: b.attachments } : {}) }),
-  }, c);
+  }, c, b.sign);
   audit("guest.message", `${b.text.length} chars${b.to ? ` to ${b.to}` : ""}${r.ok ? "" : ` (backend ${r.status})`}`, ip, { actor: actorId(c), group: g.id });
   return new Response(r.body, { status: r.status, headers: { "content-type": "application/json" } });
 }

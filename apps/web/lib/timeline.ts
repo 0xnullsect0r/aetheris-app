@@ -108,6 +108,9 @@ export interface Message {
   to?: string;
   addresses?: string[];
   toAll?: boolean;
+  /** Display names of whom it was addressed to: the backend's `to_names` when sent, else what the client resolved from
+   *  `to` / `addresses` (labelTargets). toTag prefers these to the raw ids. */
+  toNames?: string[];
   /** Whom this answers (`reply_to`): "to Sam", "to Sam's Claude", "to you". */
   replyTo?: Party;
 }
@@ -150,6 +153,8 @@ export interface ThreadState {
   oldestId: number | null;
   newestId: number | null;
   more: boolean;
+  /** An older page is on its way (scroll-up paging). */
+  loadingOlder?: boolean;
 }
 
 export const emptyThread = (): ThreadState => ({ items: [], turns: {}, questions: {}, seen: new Set(), oldestId: null, newestId: null, more: true });
@@ -233,6 +238,7 @@ function applyOne(s: ThreadState, e: AeEvent): ThreadState {
         to: str(d.to) || undefined,
         addresses: namesOf(d.addresses),
         toAll: d.to_all === true || undefined,
+        toNames: namesOf(d.to_names),
         replyTo: partyOf(d.reply_to) ?? undefined,
       };
       // The echo of an optimistic message replaces it.
@@ -483,12 +489,36 @@ export function senderLabel(m: Pick<Message, "senderTag" | "actorName" | "actorT
  * The small "to …" tag on a message: "to Sam", "to Sam's Claude", or "to you" when it names the viewer (the
  * owner, or a guest by name). From `reply_to`; for a room message without it, from `to_all` / `addresses` / `to`.
  */
-export function toTag(m: Pick<Message, "replyTo" | "to" | "addresses" | "toAll" | "actorType">, viewer?: { guest?: string } | null): string | null {
+export function toTag(m: Pick<Message, "replyTo" | "to" | "addresses" | "toAll" | "actorType"> & Partial<Pick<Message, "toNames">>, viewer?: { guest?: string } | null): string | null {
   const isViewer = (p: Party) => (viewer?.guest ? p.type === "guest" && p.name === viewer.guest : p.type === "owner");
   if (m.replyTo?.name || m.replyTo?.type === "owner") return isViewer(m.replyTo) ? "to you" : `to ${m.replyTo.name || "the owner"}`;
   if (!m.actorType) return null;   // a plain thread message: no addressing to show
   if (m.toAll) return "to everyone";
+  if (m.toNames?.length) return `to ${m.toNames.join(", ")}`;
   if (m.addresses?.length) return `to ${m.addresses.join(", ")}`;
   if (m.to && m.to !== "room" && m.to !== "worker") return `to ${m.to === "aetheris" ? "Aetheris" : m.to}`;
   return null;
+}
+
+/**
+ * The display names of whom a message was addressed to, from its raw ids (`addresses`, else `to`): an agent's project id
+ * → its title, a member's address ("andrew", "andrew-claude") → "Andrew", "Andrew's Claude". `nameOf` answers what the
+ * app knows; an id it doesn't know stays as it is. Undefined when there is nothing to name (no addressing, the room).
+ */
+export function targetNames(m: Pick<Message, "to" | "addresses">, nameOf: (id: string) => string | undefined): string[] | undefined {
+  const ids = m.addresses?.length ? m.addresses : m.to && m.to !== "room" && m.to !== "worker" ? m.to.split(",").map((x) => x.trim()).filter(Boolean) : [];
+  if (!ids.length) return undefined;
+  return ids.map((id) => nameOf(id) ?? (id === "aetheris" ? "Aetheris" : id));
+}
+
+/** Sets `toNames` on every message of a thread that the backend sent without them (mutates `s`'s messages). */
+export function labelTargets(s: ThreadState, nameOf: (id: string) => string | undefined): ThreadState {
+  const label = (m: Message) => {
+    if (!m.toNames?.length) m.toNames = targetNames(m, nameOf);
+  };
+  for (const i of s.items) {
+    if (i.type === "message") label(i.message);
+    else if (i.type === "turn") i.messages.forEach(label);
+  }
+  return s;
 }

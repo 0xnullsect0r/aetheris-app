@@ -88,3 +88,17 @@ export function agentTitle(threads: { kind: string; title: string; project?: str
 
 /** Whether a thread's worker can be stopped from a list row: it has a live process. */
 export const stoppable = (w: { state: string } | null | undefined) => !!w && ["running", "background", "idle"].includes(w.state);
+
+/** The agents a "Stop all agents" would end, from the thread list: live project workers, not archived. */
+export function runningAgents<T extends { kind: string; archived?: boolean; worker: { state: string } | null }>(threads: T[] | null): T[] {
+  return (threads ?? []).filter((t) => t.kind === "project" && !t.archived && stoppable(t.worker));
+}
+
+/** The short result of "Stop Aetheris" (POST control/hold {action: "stop"} → {killed, tools, dropped}). */
+export function stopResult(d: Record<string, unknown>): string {
+  if (typeof d.killed !== "boolean") return "Stopped.";   // an older backend: a hold, no kill report
+  if (!d.killed) return "Nothing was running.";
+  const tools = num(d.tools);
+  const dropped = num(d.dropped);
+  return ["Stopped.", tools ? `${tools} tool call${tools === 1 ? "" : "s"} aborted.` : "", dropped ? `${dropped} queued message${dropped === 1 ? "" : "s"} dropped.` : ""].filter(Boolean).join(" ");
+}

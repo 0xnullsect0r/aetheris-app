@@ -176,11 +176,12 @@ class Api(private val server: String, private val token: String = "", private va
     override fun controlState(): dev.nullsect0r.aetheris.core.ControlState =
         dev.nullsect0r.aetheris.core.Control.parse(json.parseToJsonElement(text(req(url("api", "a", "control")).get().build())).jsonObject)
 
-    override fun hold(action: String, reason: String?): dev.nullsect0r.aetheris.core.HoldState {
+    override fun hold(action: String, reason: String?): dev.nullsect0r.aetheris.core.HoldReply {
         val o = json.parseToJsonElement(text(req(url("api", "a", "control", "hold")).post(body(buildJsonObject {
             put("action", action); if (!reason.isNullOrBlank()) put("reason", reason.trim())
         })).build())).jsonObject
-        return dev.nullsect0r.aetheris.core.Control.hold(o["hold"])
+        val text = if (action == "stop") dev.nullsect0r.aetheris.core.Control.stopResult(o) else "Resumed."
+        return dev.nullsect0r.aetheris.core.HoldReply(dev.nullsect0r.aetheris.core.Control.hold(o["hold"]), text)
     }
 
     override fun stopAgents(confirm: Boolean): dev.nullsect0r.aetheris.core.StopAgents {

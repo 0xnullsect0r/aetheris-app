@@ -62,37 +62,45 @@ fun HoldBanner(modifier: Modifier = Modifier, onResult: (String) -> Unit = {}) {
         Icon(AeIcons.Stop, null, Modifier.size(14.dp), tint = Ae.c.danger)
         Spacer(Modifier.width(10.dp))
         Text(Control.holdText(hold), style = AeType.smallStrong, color = Ae.c.bone, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
-        TextAction("Resume", { scope.launch { Repo.hold("resume").onFailure { onResult(Repo.describe(it)) } } })
+        TextAction("Resume", { scope.launch { Repo.hold("resume").onSuccess(onResult).onFailure { onResult(Repo.describe(it)) } } })
     }
 }
 
-/** Stop Aetheris and Stop all agents, each behind a confirmation. [onResult]: a line for a snackbar. */
+/** The confirmation before Stop Aetheris (a hard kill of its running turn), shared by the list and the main thread. */
+const val STOP_AETHERIS_TEXT = "Kills Aetheris's current turn now, its tool calls too. Agents keep running; your next message starts it fresh."
+
+/** The agents Stop all agents would end, from the thread list: live project workers, not archived. */
+fun runningAgents(threads: List<ThreadInfo>): List<ThreadInfo> = threads.filter { !it.isMain && it.kind == "project" && !it.archived && Control.stoppable(it.worker?.state) }
+
+/**
+ * Stop Aetheris and Stop all agents. Stop all agents asks first, listing the running agents from the thread list,
+ * then sends confirm: true (asking the server without confirm would stop up to two agents unasked). [onResult]: a
+ * line for a snackbar.
+ */
 @Composable
 fun OwnerControls(threads: List<ThreadInfo>, modifier: Modifier = Modifier, onResult: (String) -> Unit = {}) {
     val available by Repo.controlAvailable.collectAsState()
     val state by Repo.control.collectAsState()
     val scope = rememberCoroutineScope()
     var askHold by remember { mutableStateOf(false) }
-    var wouldStop by remember { mutableStateOf<List<String>?>(null) }
+    var askAll by remember { mutableStateOf(false) }
     if (!available) return
-    val held = state?.hold?.active == true
-    val live = state?.live ?: 0
+    val agents = runningAgents(threads)
+    val live = maxOf(agents.size, state?.live ?: 0)
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!held) SecondaryButton("Stop Aetheris", { askHold = true }, Modifier.weight(1f), danger = true, icon = AeIcons.StopOutline)
-        SecondaryButton(if (live > 0) "Stop all agents ($live)" else "Stop all agents", {
-            scope.launch { Repo.previewStopAgents().onSuccess { wouldStop = it }.onFailure { onResult(Repo.describe(it)) } }
-        }, Modifier.weight(1f), danger = true, icon = AeIcons.StopOutline)
+        SecondaryButton("Stop Aetheris", { askHold = true }, Modifier.weight(1f), danger = true, icon = AeIcons.StopOutline)
+        SecondaryButton(if (live > 0) "Stop all agents ($live)" else "Stop all agents", { askAll = true }, Modifier.weight(1f), danger = true, icon = AeIcons.StopOutline)
     }
     if (askHold) ConfirmDialog(
-        "Stop Aetheris?", "Aetheris stops what it is doing now and takes no new work until you press Resume. To end running agents too, use Stop all agents.",
-        "Stop Aetheris", { scope.launch { Repo.hold("stop").onFailure { onResult(Repo.describe(it)) } } }, { askHold = false },
+        "Stop Aetheris?", STOP_AETHERIS_TEXT,
+        "Stop Aetheris", { scope.launch { Repo.hold("stop").onSuccess(onResult).onFailure { onResult(Repo.describe(it)) } } }, { askHold = false },
     )
-    wouldStop?.let { ids ->
-        val text = Control.stopAllText(ids) { id -> agentTitle(threads, id) }
-        if (ids.isEmpty()) ConfirmDialog("Stop all agents", text, "OK", {}, { wouldStop = null }, danger = false)
-        else ConfirmDialog(
-            if (ids.size == 1) "Stop 1 agent?" else "Stop ${ids.size} agents?", text, "Stop them",
-            { scope.launch { Repo.stopAgents().onSuccess(onResult).onFailure { onResult(Repo.describe(it)) } } }, { wouldStop = null },
+    if (askAll) {
+        val text = if (agents.isEmpty()) "No agent shows as running here; the server stops any it still has."
+        else Control.stopAllText(agents.map { it.id }) { id -> agents.firstOrNull { it.id == id }?.let { it.title.ifBlank { it.project ?: it.id } } }
+        ConfirmDialog(
+            when (agents.size) { 0 -> "Stop all agents?"; 1 -> "Stop 1 agent?"; else -> "Stop ${agents.size} agents?" }, text, "Stop them",
+            { scope.launch { Repo.stopAgents().onSuccess(onResult).onFailure { onResult(Repo.describe(it)) } } }, { askAll = false },
         )
     }
 }
@@ -114,11 +122,4 @@ fun InboxBar(modifier: Modifier = Modifier, onResult: (String) -> Unit = {}) {
         }
         ack?.let { Text(it, style = AeType.label, color = Ae.c.label) }
     }
-}
-
-/** would_stop entries may be worker ids or project names: the title of their thread. */
-fun agentTitle(threads: List<ThreadInfo>, id: String): String? {
-    val t = threads.firstOrNull { !it.isMain && (it.worker?.id == id || it.project == id) } ?: return null
-    val name = t.title.ifBlank { t.project ?: t.id }
-    return if (t.worker?.id == id) "$name ($id)" else name
 }

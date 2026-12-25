@@ -414,14 +414,10 @@ object Repo {
         } catch (_: Exception) { /* offline: keep the last state */ }
     }
 
-    suspend fun hold(action: String, reason: String? = null): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching { val h = api().hold(action, reason); control.value = (control.value ?: dev.nullsect0r.aetheris.core.ControlState()).copy(hold = h); Unit }
+    /** "stop" hard-kills Aetheris's running turn (it starts fresh on the owner's next message) → the short result. */
+    suspend fun hold(action: String, reason: String? = null): Result<String> = withContext(Dispatchers.IO) {
+        runCatching { val r = api().hold(action, reason); control.value = (control.value ?: dev.nullsect0r.aetheris.core.ControlState()).copy(hold = r.hold); r.text }
             .onFailure(::noteError).also { refreshControl() }
-    }
-
-    /** Who Stop all agents would end (the 409's would_stop), without stopping anything. */
-    suspend fun previewStopAgents(): Result<List<String>> = withContext(Dispatchers.IO) {
-        runCatching { api().stopAgents(confirm = false).ids }.onFailure(::noteError)
     }
 
     suspend fun stopAgents(): Result<String> = withContext(Dispatchers.IO) {

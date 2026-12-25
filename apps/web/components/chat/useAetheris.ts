@@ -26,7 +26,7 @@ export interface ThreadInfo {
   id: string;
   kind: "main" | "project" | "group" | "agent";
   /** Group rooms only (docs/groups.md). */
-  group?: { agents: string[]; default_agent: string | null; members: string[]; parent_id?: string | null; /** a guest's agent chat: "Andrew › Lackner/LGI" */ path?: string };
+  group?: { agents: string[]; default_agent: string | null; members: string[]; parent_id?: string | null; /** a guest's agent chat: "Andrew › Lackner/LGI" */ path?: string; /** a guest's room: its past conversations (agents that left) */ past?: string[] };
   title: string;
   project?: string;
   cwd?: string;

@@ -17,7 +17,11 @@ rotate and revoke is in the audit log.
 - Its groups are always limited to the groups its guest still belongs to. Removing the guest from a group, or
   suspending or revoking the guest, cuts the token off too. Revoking the token takes effect on the next call, and
   an open `wait_for_messages` ends.
-- Everything it writes is tagged with the token's name ("Guest A's Claude"). It reaches the agents as an untrusted
+- Everything it writes is tagged with the token's name ("Guest A's Claude"). When several AI sessions share one
+  token, each signs its posts with its own name (`post_message` `sign`): shown as "Report helper (via Guest A's
+  Claude)", next to the token's name and never instead of it. A signature may not name the owner, the assistant, one
+  of the owner's agents, a person in the group or another token (refused with an error). The owner's own agents
+  don't use a guest token: they post as themselves through their worker MCP (`post_to_room`). It reaches the agents as an untrusted
   guest request: never the owner's approval, and never the guest's own approval either. Its permissions are its
   guest's, or stricter if the owner set a row for the token.
 - Limits: 60 posts an hour, 500 a day, 600 reads an hour. Every post is audited with the token's id; the owner sees
@@ -45,7 +49,7 @@ Keep the token like a password: in your client's secret settings, not in a repos
 |---|---|
 | `list_groups` | The token's groups, their agents and whether each is working now, and each group's default agent. |
 | `read_messages(group, after_id?, limit?)` | Messages and notices in a room, oldest first. Without `after_id`, the latest ones. |
-| `post_message(group, text, to?)` | Writes in a room. `to` is one of the group's agents, `aetheris`, or `room` (a note to the people, no agent). Without `to`, a message starting with an agent's name goes to it, otherwise to the group's default agent. Returns the message's `event_id`. |
+| `post_message(group, text, to?, sign?)` | Writes in a room; `sign` is the writing agent's own name. `to` is one of the group's agents, `aetheris`, or `room` (a note to the people, no agent). Without `to`, a message starting with an agent's name goes to it, otherwise to the group's default agent. Returns the message's `event_id`. |
 | `read_message(group, message_id)` | One message by id, looked up in the room and the agent conversations (for a wake-up "room=<group> message_id=<id>"). |
 | `wait_for_messages(group, after_id, timeout_s ≤ 60)` | Waits for new messages after `after_id` from anyone but the AI itself; returns them, or an empty list on timeout. |
 

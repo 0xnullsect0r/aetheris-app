@@ -1,7 +1,9 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { describe, expect, it } from "vitest";
-import { guestThreads, parseKey, threadKey, type GuestEvent, type GuestGroup } from "@/lib/guest-threads";
+import { byTime, eventsUrl, guestKeys, guestThreads, parseKey, targetNamer, threadKey, type GuestEvent, type GuestGroup } from "@/lib/guest-threads";
+import { shownAgents, homeGroups } from "@/lib/group-tree";
+import { apply, emptyThread } from "@/lib/timeline";
 
 const groups: GuestGroup[] = [
   { id: "lgi", name: "LGI", parent_id: null, agents: [{ project: "docs", title: "Docs", state: "idle" }] },
@@ -57,5 +59,74 @@ describe("a guest's threads (docs/groups.md)", () => {
     const ids = guestThreads(g2, {}).map((x) => x.id);
     expect(ids).toContain("web/docs");
     expect(ids).not.toContain("lgi/docs");
+  });
+
+  it("a past agent's conversation (backend past_agents) shows read-only under its old group, even if the agent is now elsewhere", () => {
+    const g2: GuestGroup[] = [
+      { id: "andrew", name: "Andrew", parent_id: null, agents: [], past: [{ project: "sixinone-docker", title: "Sixinone Docker" }] },
+      { id: "lackner", name: "Lackner", parent_id: null, agents: [{ project: "sixinone-docker", title: "Sixinone Docker", state: "idle" }] },
+    ];
+    const t = guestThreads(g2, { "andrew/sixinone-docker": [msg(1, "group:andrew/sixinone-docker", "old")] });
+    const past = t.find((x) => x.id === "andrew/sixinone-docker")!;
+    expect(past.readOnly).toBe(true);
+    expect(past.title).toBe("Sixinone Docker");
+    expect(past.last?.preview).toBe("old");
+    expect(t.find((x) => x.id === "lackner/sixinone-docker")!.readOnly).toBe(false);
+    const room = t.find((x) => x.id === "andrew")!;
+    expect(room.agents).toEqual([]);
+    expect(room.past).toEqual(["sixinone-docker"]);
+    // the tree lists it under its old group too (past conversations aren't folded into the agent's home group)
+    const tree = g2.map((g) => ({ id: g.id, name: g.name, parent_id: g.parent_id, agents: g.agents.map((a) => a.project), past: (g.past ?? []).map((a) => a.project) }));
+    const home = homeGroups(tree);
+    expect(shownAgents(tree[0], home)).toEqual(["sixinone-docker"]);
+    expect(shownAgents(tree[1], home)).toEqual(["sixinone-docker"]);
+    // and its history loads like any other conversation
+    expect(guestKeys(g2)).toEqual(["andrew", "andrew/sixinone-docker", "lackner", "lackner/sixinone-docker"]);
+    expect(eventsUrl("andrew/sixinone-docker")).toBe("/api/g/groups/andrew/agents/sixinone-docker/events");
+    expect(eventsUrl("andrew")).toBe("/api/g/groups/andrew/events");
+  });
+
+  it("a past agent that is back in the group is a current one again", () => {
+    const g2: GuestGroup[] = [{ id: "a", name: "A", parent_id: null, agents: [{ project: "x", title: "X", state: "idle" }], past: [{ project: "x", title: "X" }] }];
+    const t = guestThreads(g2, {});
+    expect(t.filter((x) => x.id === "a/x")).toHaveLength(1);
+    expect(t.find((x) => x.id === "a/x")!.readOnly).toBe(false);
+  });
+
+  it("names message targets from the group's agents and members' addresses", () => {
+    const g2: GuestGroup[] = [
+      { id: "lgi", name: "LGI", parent_id: null, agents: [{ project: "soc2-tenancy", title: "SOC2 Tenancy", state: "idle" }], past: [{ project: "old", title: "Old Agent" }], addresses: [{ id: "andrew", name: "Andrew" }, { id: "andrew-claude", name: "Andrew's Claude" }] },
+      { id: "web", name: "Web", parent_id: null, agents: [{ project: "site", title: "Site", state: "idle" }] },
+    ];
+    const n = targetNamer(g2, "lgi");
+    expect(n("soc2-tenancy")).toBe("SOC2 Tenancy");
+    expect(n("old")).toBe("Old Agent");
+    expect(n("andrew")).toBe("Andrew");
+    expect(n("andrew-claude")).toBe("Andrew's Claude");
+    expect(n("aetheris")).toBe("Aetheris");
+    expect(n("site")).toBe("Site");   // an agent of another of the guest's groups
+    expect(n("nobody")).toBeUndefined();
+  });
+
+  it("history pages come by id but render by time: a copied-in page (high ids, old times) lands at the top, deduped", () => {
+    const thread = "group:lgi/docs";
+    // the newest page by id: 3 live messages then 2 rows copied in later (higher ids, older times)
+    const newest: GuestEvent[] = [
+      { id: 10, ts: 500, thread, kind: "message", data: { role: "user", text: "live 1" } },
+      { id: 11, ts: 600, thread, kind: "message", data: { role: "assistant", text: "live 2" } },
+      { id: 20, ts: 100, thread, kind: "message", data: { role: "user", text: "copied 1" } },
+      { id: 21, ts: 200, thread, kind: "message", data: { role: "assistant", text: "copied 2" } },
+    ];
+    // the page before id 10 (older by id), overlapping one already seen
+    const older: GuestEvent[] = [
+      { id: 5, ts: 300, thread, kind: "message", data: { role: "user", text: "older 1" } },
+      { id: 6, ts: 400, thread, kind: "message", data: { role: "assistant", text: "older 2" } },
+      newest[0],
+    ];
+    let s = emptyThread();
+    for (const e of byTime([...newest, ...older])) s = apply(s, e);
+    const texts = s.items.map((i) => (i.type === "message" ? i.message.text : ""));
+    expect(texts).toEqual(["copied 1", "copied 2", "older 1", "older 2", "live 1", "live 2"]);
+    expect(s.oldestId).toBe(5);   // the next `before` cursor is the lowest id, not the oldest time
   });
 });

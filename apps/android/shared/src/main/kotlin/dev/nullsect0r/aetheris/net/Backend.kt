@@ -45,8 +45,8 @@ interface Backend {
     /** The owner's controls (docs/protocol.md, "Owner controls"): GET control. 404 on a backend without them. */
     fun controlState(): dev.nullsect0r.aetheris.core.ControlState = throw ApiError(404, "Not available")
 
-    /** POST control/hold {action: stop | resume, reason?} → the new hold. */
-    fun hold(action: String, reason: String?): dev.nullsect0r.aetheris.core.HoldState = throw ApiError(404, "Not available")
+    /** POST control/hold {action: stop | resume, reason?} → the new hold ("stop" hard-kills the running turn). */
+    fun hold(action: String, reason: String?): dev.nullsect0r.aetheris.core.HoldReply = throw ApiError(404, "Not available")
 
     /** POST control/stop-agents: without [confirm] only asks who would stop (the 409's would_stop). */
     fun stopAgents(confirm: Boolean): dev.nullsect0r.aetheris.core.StopAgents = throw ApiError(404, "Not available")

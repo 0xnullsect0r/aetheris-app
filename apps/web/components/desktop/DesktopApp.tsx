@@ -15,7 +15,6 @@ import { interruptible, Pane, titleOf } from "@/components/desktop/Pane";
 import { Rail } from "@/components/desktop/Rail";
 import { Splitter } from "@/components/desktop/Splitter";
 import { PriorityPicker, PriorityPrompt, UsagePanel, UsageWidget } from "@/components/usage/Usage";
-import { HoldBanner, OwnerControls } from "@/components/chat/Controls";
 import { useControls } from "@/components/chat/useControl";
 import type { AeEvent } from "@/lib/timeline";
 import { shownUsage } from "@/lib/usage";
@@ -431,7 +430,7 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
   return (
     <WorkspaceContext.Provider value={ws}>
       <div className="dk" style={{ gridTemplateColumns: cols }}>
-        <Rail top={<><HoldBanner c={controls} variant="desk" /><OwnerControls c={controls} threads={threads} variant="desk" /><PriorityPrompt u={usage} onChoose={() => setPicker("first")} /></>} threads={threads} current={current} split={shownSplit} unread={unread} open={prefs.rail} onToggle={() => setPref({ rail: !prefs.rail })} onPalette={() => setPalette("go")} />
+        <Rail top={<PriorityPrompt u={usage} onChoose={() => setPicker("first")} />} threads={threads} current={current} split={shownSplit} unread={unread} open={prefs.rail} onToggle={() => setPref({ rail: !prefs.rail })} onPalette={() => setPalette("go")} />
         <main className="dk-center" data-split={shownSplit ? "" : undefined}>
           {app.backendDown && !threads ? (
             <div className="dt-empty">

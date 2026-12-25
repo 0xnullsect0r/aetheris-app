@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 "use client";
 
-import { buildTree, homeGroups, type TreeGroup, type TreeNode } from "@/lib/group-tree";
+import { buildTree, homeGroups, shownAgents, type TreeGroup, type TreeNode } from "@/lib/group-tree";
 
 /**
  * Groups as a collapsible tree in a sidebar: each group, its subgroups nested inside, and its agents (docs/groups.md).
@@ -20,7 +20,7 @@ export function GroupTree<G extends TreeGroup>({ groups, agent, room, empty, lab
   // order), even if the data still has it in two groups.
   const roots = buildTree(groups);
   const home = homeGroups(groups);
-  const shown = (g: G) => g.agents.filter((p) => home.get(p) === g.id);
+  const shown = (g: G) => shownAgents(g, home);
   const Node = ({ n, depth }: { n: TreeNode<G>; depth: number }) => (
     <details className="g-tree" open data-depth={depth} data-group={n.group.id}>
       <summary className={label}>

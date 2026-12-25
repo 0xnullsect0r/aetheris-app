@@ -289,8 +289,8 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
     val controlState by Repo.control.collectAsState()
     var confirmHold by remember { mutableStateOf(false) }
     if (confirmHold) ConfirmDialog(
-        "Stop Aetheris?", "Aetheris stops what it is doing now and takes no new work until you press Resume. To end running agents too, use Stop all agents in the thread list.",
-        "Stop Aetheris", { scope.launch { Repo.hold("stop").onFailure { say(Repo.describe(it)) } } }, { confirmHold = false },
+        "Stop Aetheris?", dev.nullsect0r.aetheris.ui.STOP_AETHERIS_TEXT,
+        "Stop Aetheris", { scope.launch { Repo.hold("stop").onSuccess(say).onFailure { say(Repo.describe(it)) } } }, { confirmHold = false },
     )
     val canHold = isMain && controlAvailable && controlState?.hold?.active != true
 

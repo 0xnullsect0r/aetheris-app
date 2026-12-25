@@ -64,3 +64,6 @@
 .g-tree .g-tree { margin-left: var(--space-3); border-left: var(--border) solid var(--line); }
 .g-tree .g-tree > summary { padding-top: var(--space-2); }
 .g-main .composer { margin-bottom: var(--g-kb, 0px); }
+
+/* ---- a past agent's conversation (it left the group): readable, no composer */
+.g-readonly { flex: none; border-top: var(--border) solid var(--line-strong); padding: var(--space-3) var(--space-4); padding-bottom: max(var(--space-3), env(safe-area-inset-bottom)); font-size: 0.8125rem; color: var(--label); }

@@ -12,7 +12,8 @@ import type { ThreadInfo } from "@/components/chat/useAetheris";
 import { useWorkspace, type App } from "@/components/desktop/context";
 import { interruptible, titleOf } from "@/components/desktop/Pane";
 import { OutputLines } from "@/components/desktop/Transcript";
-import { ArchiveIcon, CopyIcon, InterruptIcon, PauseIcon, PlayIcon, StopIcon, XIcon } from "@/components/icons";
+import { AgentStop, OwnerPanel } from "@/components/chat/Controls";
+import { ArchiveIcon, CopyIcon, InterruptIcon, PauseIcon, PlayIcon, XIcon } from "@/components/icons";
 import { bashCommand } from "@/lib/timeline";
 import { backgroundLine, plainActivity, waitingOn } from "@/lib/worker-status";
 import { findStep, openQuestions, threadImages, toolTitle } from "@/lib/workspace";
@@ -127,7 +128,6 @@ function Controls({ info, app }: { info: ThreadInfo; app: App }) {
         <button type="button" className="dk-btn" onClick={() => void ws.control(id, "pause")}><PauseIcon /> Pause</button>
       )}
       <button type="button" className="dk-btn" onClick={() => void ws.control(id, "archive")}><ArchiveIcon /> Archive</button>
-      <button type="button" className="dk-btn" data-tone="danger" disabled={!info.worker} onClick={() => void ws.control(id, "stop")}><StopIcon /> Stop</button>
     </div>
   );
 }
@@ -152,7 +152,8 @@ function Questions({ app, items }: { app: App; items: ReturnType<typeof openQues
 
 /** The right panel: the selected thread's worker, controls, questions and images, or a tool call's full input and output. */
 export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: { app: App; thread: string; info: ThreadInfo | null; tab: "thread" | "tool"; setTab: (t: "thread" | "tool") => void; onClose: () => void; corner?: ReactNode }) {
-  const href = useMode().href;
+  const mode = useMode();
+  const href = mode.href;
   const ws = useWorkspace();
   const items = app.states[thread]?.items ?? [];
   const w = info?.worker ?? null;
@@ -196,8 +197,11 @@ export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: {
                   {info.paused ? <KV k="Project">paused</KV> : null}
                 </dl>
                 <Controls info={info} app={app} />
+                {!info.archived && !mode.guest ? <AgentStop info={info} onStop={() => ws.control(info.id, "stop")} /> : null}
               </>
             ) : info?.kind === "main" ? (
+              <>
+              <OwnerPanel threads={app.threads} />
               <div className="dk-sec">
                 <div className="dk-sec__head"><span>Workers</span></div>
                 <ul className="dk-workers">
@@ -215,6 +219,7 @@ export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: {
                   })}
                 </ul>
               </div>
+              </>
             ) : null}
             <div className="dk-sec">
               <div className="dk-sec__head"><span>Open questions · {qs.length}</span></div>

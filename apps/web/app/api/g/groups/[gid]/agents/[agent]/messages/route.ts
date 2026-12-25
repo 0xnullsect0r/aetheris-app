@@ -11,6 +11,8 @@ export const runtime = "nodejs";
 const Body = z.object({
   text: z.string().min(1).max(20_000),
   client_id: z.string().max(200).optional(),
+  /** An agent token: the writing agent's own name, shown next to the token's (checked by the backend). */
+  sign: z.string().max(60).optional(),
   attachments: z.array(z.string().regex(/^att_[0-9a-f]{8,64}$/)).max(10).optional(),
 });
 

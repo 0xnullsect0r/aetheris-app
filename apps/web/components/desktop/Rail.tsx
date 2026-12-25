@@ -6,9 +6,7 @@ import Link from "next/link";
 import { ago, plain, stateWord, threadState } from "@/components/chat/ChatApp";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
 import { modKey } from "@/components/desktop/context";
-import { GearIcon, StopIcon } from "@/components/icons";
-import { useWorkspace } from "@/components/desktop/context";
-import { stoppable } from "@/lib/control";
+import { GearIcon } from "@/components/icons";
 import { Mark } from "@/components/Mark";
 import { rowLine } from "@/lib/worker-status";
 import { groupedProjects } from "@/lib/group-tree";
@@ -18,7 +16,6 @@ import { useMode } from "@/components/desktop/mode";
 function Row({ t, current, split, unread, compact, label }: { t: ThreadInfo; current: string; split: string | null; unread: boolean; compact: boolean; label?: string }) {
   const mode = useMode();
   const href = mode.href;
-  const ws = useWorkspace();
   const st = threadState(t);
   const line = st === "running" || st === "background" ? rowLine(t.worker, Date.now() / 1000) : null;
   const name = label ?? (t.kind === "main" ? "Aetheris" : t.title);
@@ -46,14 +43,8 @@ function Row({ t, current, split, unread, compact, label }: { t: ThreadInfo; cur
       </span>
     </Link>
   );
-  // a running agent: its own Stop beside the row (the owner's; a button can't sit inside the link)
-  if (mode.guest || t.kind !== "project" || t.archived || !stoppable(t.worker)) return row;
-  return (
-    <div className="row-ctl">
-      {row}
-      <button type="button" className="row-stop" onClick={() => void ws.control(t.id, "stop")} aria-label={`Stop ${name}`} title={`Stop ${name}`}><StopIcon /></button>
-    </div>
-  );
+  // a running agent's Stop lives in the inspector's Thread tab and the pane header, not on the row
+  return row;
 }
 
 /** The left rail: main, the projects with live state, archived ones folded away. */
