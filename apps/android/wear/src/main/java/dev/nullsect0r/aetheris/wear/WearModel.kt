@@ -96,14 +96,7 @@ object WearModel {
         items.filterIsInstance<MessageItem>().filter { it.role != "system" }.takeLast(n).map(::bubble)
 
     private fun bubble(m: MessageItem): Bubble {
-        val who = when {
-            m.role == "user" && m.source == "aetheris" -> "Aetheris → worker"
-            m.role == "user" && Sender.fromOthers(m) -> Sender.label(m)
-            m.role == "user" -> "You"
-            m.source == "worker" -> "Worker"
-            else -> "Aetheris"
-        }
-        return Bubble(m.key, m.mine && m.source != "aetheris", who, plain(m.text), m.ts, m.attachments)
+        return Bubble(m.key, m.mine && m.source != "aetheris", Sender.who(m), plain(m.text), m.ts, m.attachments)
     }
 
     /** A finished turn in one short line: "Worked 2 min · 5 steps". */
