@@ -341,7 +341,9 @@ describe("the MCP server for a guest's AI", () => {
       expect(r).toMatchObject({ error: true, text: ROOMS });
     }
     expect((await tool(token, "post_message", { to: "old-room", text: "x" })).text).toContain(ROOMS);
-    expect((await tool(token, "post_message", { agent: "launcher", to: "nobody", text: "x" })).text).toBe(`to: unknown nobody (the agent, or people's addresses here: guest-a, guest-a-claude) ${ROOMS}`);
+    expect((await tool(token, "post_message", { agent: "launcher", to: "nobody", text: "x" })).text).toBe(`Not an address in launcher's thread: nobody. Addresses there: guest-a, guest-a-claude. ${ROOMS}`);
+    // another agent's key in `to` is not a way around the token's agents
+    expect((await tool(token, "post_message", { agent: "launcher", to: "infra", text: "x" })).error).toBe(true);
     expect((await tool(token, "read_messages", { agent: "old-room" })).text).toBe(ROOMS);
     expect((await tool(token, "wait_for_messages", { agent: "old-room", after_id: 1 })).text).toBe(ROOMS);
     expect((await tool(token, "post_message", { text: "to whom?" })).text).toContain("Say which agent");

@@ -262,6 +262,12 @@ export function guestAddresses(g: Pick<Guest, "id" | "name">, slugs: Map<number,
   ];
 }
 
+/** The addresses that can be named in an agent's thread: every active guest granted that agent (as the orchestrator's). */
+export function agentAddresses(project: string): string[] {
+  const slugs = addressSlugs();
+  return listGuests().filter((g) => g.status === "active" && isGranted(g.id, project)).flatMap((g) => guestAddresses(g, slugs).map((a) => a.id));
+}
+
 /* ---------------------------------------------------------------- snapshot to the orchestrator */
 
 /**

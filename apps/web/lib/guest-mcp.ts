@@ -3,7 +3,7 @@
 import "server-only";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { guestAddresses, tokenAgentsNow } from "@/lib/grants";
+import { agentAddresses, guestAddresses, tokenAgentsNow } from "@/lib/grants";
 import { agentEvents, guestThreadsFromBackend, isRoomTarget, messageById, postToAgent, readLimit, roomsRemoved, toList, type GuestApiEvent } from "@/lib/guest-api";
 import type { GuestCaller } from "@/lib/guest-auth";
 
@@ -109,6 +109,10 @@ export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): Mcp
     if (!agent && names.length && a.length > 1) return fail(`${roomsRemoved(a)} Name the agent in \`agent\`; \`to\` is only for people's addresses.`);
     const p = pick(agent);
     if (typeof p !== "string") return fail(p.error);
+    // `to` names people in that thread only (never another agent: that would be a way around the token's agents)
+    const people = agentAddresses(p);
+    const unknown = names.filter((n) => !people.includes(n.toLowerCase()));
+    if (unknown.length) return fail(`Not an address in ${p}'s thread: ${unknown.join(", ")}. ${people.length ? `Addresses there: ${people.join(", ")}.` : ""} ${roomsRemoved(a)}`.replace(/\s+/g, " ").trim());
     const r = await postToAgent(c, p, { text: t, sign, ...(names.length ? { to: names } : {}) }, ip);
     const d = (await r.json().catch(() => ({}))) as { event_id?: number; error?: string };
     if (r.ok) return text({ ok: true, agent: p, ...(names.length ? { to: names } : {}), event_id: d.event_id, hint: "Call wait_for_messages with the same agent and after_id = event_id to wait for the reply." });
