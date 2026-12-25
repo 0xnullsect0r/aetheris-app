@@ -104,6 +104,8 @@ export interface Message {
   /** The sender's id and name (`actor`), when the backend sends them. */
   actorId?: string;
   actorName?: string;
+  /** The guest a guest's or their AI's message belongs to (`guest_id`, else `actor.guest_id`, else a guest actor's id). */
+  guestId?: string;
   /** Whom it was addressed to (`to`; `addresses`: guests' addresses a ping names; `to_all` from the rooms era). */
   to?: string;
   addresses?: string[];
@@ -116,7 +118,16 @@ export interface Message {
 }
 
 /** A person or agent named on a message (`actor`, `reply_to`). */
-export interface Party { type: string; id?: string; name: string }
+export interface Party {
+  type: string;
+  id?: string;
+  name: string;
+  /** For a guest or a guest's AI: whose (`guest_id`, a guest's own `id`, or the message's `guest_turn.guest_id`). */
+  guestId?: string;
+}
+
+/** A guest reading their agent's thread: their name, their guest id (/api/g/me `guest.id`) and their own addresses. */
+export interface GuestViewer { guest: string; id?: string | number; addresses?: string[] }
 
 export interface Question {
   qid: string;
@@ -239,7 +250,8 @@ function applyOne(s: ThreadState, e: AeEvent): ThreadState {
         addresses: namesOf(d.addresses),
         toAll: d.to_all === true || undefined,
         toNames: namesOf(d.to_names),
-        replyTo: partyOf(d.reply_to) ?? undefined,
+        guestId: guestIdOf(d),
+        replyTo: replyToOf(d),
       };
       // The echo of an optimistic message replaces it.
       if (m.clientId) {
@@ -466,6 +478,27 @@ function partyOf(v: unknown): Party | null {
   return { type, name, ...(typeof o.id === "string" || typeof o.id === "number" ? { id: String(o.id) } : {}) };
 }
 
+const idStr = (v: unknown): string | undefined => (typeof v === "string" && v ? v : typeof v === "number" ? String(v) : undefined);
+const rec = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+
+/** Whose guest message this is: `guest_id`, else `actor.guest_id` (a guest's AI), else a guest actor's own id. */
+function guestIdOf(d: Record<string, unknown>): string | undefined {
+  const a = rec(d.actor);
+  return idStr(d.guest_id) ?? idStr(a.guest_id) ?? (a.type === "guest" ? idStr(a.id) : undefined);
+}
+
+/** `reply_to`, with the guest it belongs to for a guest or a guest's AI (its `guest_id` / id, or `guest_turn.guest_id`). */
+function replyToOf(d: Record<string, unknown>): Party | undefined {
+  const p = partyOf(d.reply_to);
+  if (!p) return undefined;
+  if (p.type === "guest" || p.type === "guest_agent") {
+    const r = rec(d.reply_to);
+    const g = idStr(r.guest_id) ?? (p.type === "guest" ? p.id : undefined) ?? idStr(rec(d.guest_turn).guest_id) ?? p.id;
+    if (g) p.guestId = g;
+  }
+  return p;
+}
+
 function namesOf(v: unknown): string[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out = v.map((x) => (typeof x === "string" ? x : partyOf(x)?.name ?? "")).filter(Boolean).slice(0, 20);
@@ -478,6 +511,23 @@ function namesOf(v: unknown): string[] | undefined {
  */
 export const fromOthers = (m: Pick<Message, "actorType"> & Partial<Pick<Message, "source">>) =>
   m.actorType === "guest" || m.actorType === "guest_agent" || (m.source === "group" && !!m.actorType && m.actorType !== "owner");
+
+/**
+ * A guest's own message (or their AI's) in their view of the thread: by guest id when both sides have one, else by name
+ * (an older backend without `guest_id`). A guest's AI's sender tag is "<sign> (via Sam's Claude)", never their name.
+ */
+export function isGuestOwn(m: Pick<Message, "actorType" | "senderTag"> & Partial<Pick<Message, "guestId">>, viewer: GuestViewer): boolean {
+  if (m.actorType !== "guest" && m.actorType !== "guest_agent") return false;
+  if (viewer.id != null && viewer.id !== "" && m.guestId) return m.guestId === String(viewer.id);
+  return m.actorType === "guest" && m.senderTag === viewer.guest;
+}
+
+/** Shown on the other side of the thread: for a guest, everything but their own (and their AI's) and their pending sends. */
+export const fromOthersFor = (m: Pick<Message, "actorType" | "senderTag"> & Partial<Pick<Message, "guestId" | "pending" | "source">>, viewer?: GuestViewer | null) =>
+  viewer ? !m.pending && !isGuestOwn(m, viewer) : fromOthers(m);
+
+/** Who wrote it, for one of the viewer's own messages: "You", or their AI's label ("Doorbell helper (via Sam's Claude) · AI"). */
+export const ownLabel = (m: Pick<Message, "senderTag" | "actorName" | "actorType">) => (m.actorType === "guest_agent" ? senderLabel(m) : "You");
 
 /** Who wrote it, for a message from someone else: "Sam", "Sam's Claude · AI". */
 export function senderLabel(m: Pick<Message, "senderTag" | "actorName" | "actorType">): string {
@@ -497,9 +547,16 @@ const NO_TARGET = new Set(["room", "worker", "agent", "people"]);
  * From `reply_to`; without it, from `to_all` / `addresses` (a ping) / `to`. A message without an actor (a plain thread
  * message, e.g. the owner's or an agent's) is tagged only when it names people (`addresses` / `to_names`).
  */
-export function toTag(m: Pick<Message, "replyTo" | "to" | "addresses" | "toAll" | "actorType"> & Partial<Pick<Message, "toNames">>, viewer?: { guest?: string; addresses?: string[] } | null): string | null {
-  const isViewer = (p: Party) => (viewer?.guest ? p.type === "guest" && p.name === viewer.guest : p.type === "owner");
-  if (m.replyTo?.name || m.replyTo?.type === "owner") return isViewer(m.replyTo) ? "to you" : `to ${m.replyTo.name || "the owner"}`;
+export function toTag(m: Pick<Message, "replyTo" | "to" | "addresses" | "toAll" | "actorType"> & Partial<Pick<Message, "toNames">>, viewer?: { guest?: string; id?: string | number; addresses?: string[] } | null): string | null {
+  const vid = viewer?.id != null && viewer.id !== "" ? String(viewer.id) : undefined;
+  // the guest's: by guest id when both sides have one, else (a guest, not their AI) by name
+  const viewerGuests = (p: Party) => (vid && p.guestId ? p.guestId === vid : p.type === "guest" && p.name === viewer?.guest);
+  const isViewer = (p: Party) => (viewer?.guest ? p.type === "guest" && viewerGuests(p) : p.type === "owner");
+  if (m.replyTo?.name || m.replyTo?.type === "owner") {
+    if (isViewer(m.replyTo)) return "to you";
+    if (viewer?.guest && m.replyTo.type === "guest_agent" && vid && m.replyTo.guestId === vid) return "to your AI";
+    return `to ${m.replyTo.name || "the owner"}`;
+  }
   const addrs = m.addresses ?? [];
   if (!m.actorType && !addrs.length && !m.toNames?.length) return null;   // a plain thread message: no addressing to show
   if (m.toAll) return "to everyone";

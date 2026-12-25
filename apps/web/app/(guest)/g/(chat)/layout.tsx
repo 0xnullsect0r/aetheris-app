@@ -15,7 +15,7 @@ export default async function GuestChatLayout({ children }: { children: React.Re
   const { agents, backend } = await guestAgentList({ kind: "guest", guest: s.guest, session: s, agents: guestAgents(s.guest.id) });
   return (
     <>
-      <GuestApp me={s.guest.name} addresses={guestAddresses(s.guest).filter((a) => a.kind === "person").map((a) => a.id)} agents={agents} backend={backend} />
+      <GuestApp me={s.guest.name} meId={s.guest.id} addresses={guestAddresses(s.guest).filter((a) => a.kind === "person").map((a) => a.id)} agents={agents} backend={backend} />
       {children}
     </>
   );

@@ -134,7 +134,7 @@ describe("rooms: who a message is from and to (docs/guests.md)", () => {
     expect(m.to).toBe("room");
     expect(m.addresses).toEqual(["sam", "sam-claude"]);
     expect(m.toAll).toBe(true);
-    expect(m.replyTo).toEqual({ type: "guest", id: "7", name: "Sam" });
+    expect(m.replyTo).toEqual({ type: "guest", id: "7", name: "Sam", guestId: "7" });
     expect(m.actorType).toBe("agent");
     expect(m.actorName).toBe("Lgi");
     expect(m.actorId).toBe("lgi");
