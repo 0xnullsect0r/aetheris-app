@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.27 (2026-12-24)
+
+- Guests make, rotate and revoke their own Claude (MCP) token in Settings, shown once inside the ready-to-paste `claude mcp add` command; audited, and the owner can still revoke it
+
 ## v0.5.26 (2026-12-24)
 
 - Guests get the owner's app layout: a left-nav tree of their groups (subgroups nested in their parent) and agents; each agent is a direct conversation, no addressing

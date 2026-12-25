@@ -25,11 +25,12 @@ export function GuestAccount({ name, passkeys, hasPassword }: { name: string; pa
         </label>
         <button className="btn btn-secondary" disabled={password.length < 10}>Save password</button>
       </form>
+      <ClaudeTokens say={say} />
       <Notifications say={say} />
       <button type="button" className="btn btn-secondary" onClick={async () => { await postJson("/api/g/auth/logout", {}); location.assign("/g/login"); }}>Sign out</button>
       {msg ? <p className="ok-text" role="status">{msg}</p> : null}
       {err ? <p className="err" role="alert">{err}</p> : null}
-      <a className="text-paper text-sm" href="/g">Back to your rooms</a>
+      <a className="text-paper text-sm" href="/g">Back to your agents</a>
     </div>
   );
 }
@@ -88,4 +89,59 @@ function Notifications({ say }: { say: (ok: boolean, t: string) => void }) {
   return state === "on"
     ? <button type="button" className="btn btn-secondary" onClick={turnOff}>Turn notifications off on this device</button>
     : <button type="button" className="btn btn-secondary" onClick={turnOn}>Notify me when an agent or Ari replies</button>;
+}
+
+interface Tok { id: number; name: string; status: string; created_at: number; last_used: number | null }
+const when = (ts: number | null) => (ts ? new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "never");
+
+/**
+ * Your own Claude's token for the MCP server (docs/guest-agent.md): make, rotate and revoke it yourself. A new token
+ * is shown once, inside the command that connects Claude Code. Treat it like a password.
+ */
+function ClaudeTokens({ say }: { say: (ok: boolean, t: string) => void }) {
+  const [tokens, setTokens] = useState<Tok[] | null>(null);
+  const [fresh, setFresh] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void fetch("/api/g/tokens", { cache: "no-store" }).then(async (r) => r.ok && setTokens(((await r.json()) as { tokens: Tok[] }).tokens));
+  }, []);
+  async function act(body: Record<string, unknown>, done: string) {
+    if (body.action === "rotate" && !confirm("Rotate this token? The old one stops working at once; paste the new command into Claude.")) return;
+    if (body.action === "revoke" && !confirm("Revoke this token? Your Claude loses access until you make a new one.")) return;
+    setBusy(true);
+    const r = await postJson("/api/g/tokens", body);
+    setBusy(false);
+    if (!r.ok) return say(false, String(r.data.error ?? "That didn't work."));
+    setTokens(r.data.tokens as Tok[]);
+    setFresh((r.data.command as string | undefined) ?? null);
+    say(true, done);
+  }
+  const active = (tokens ?? []).filter((t) => t.status === "active");
+  return (
+    <section className="flex flex-col gap-3" aria-label="Claude token">
+      <p className="field__label">Claude (MCP) token</p>
+      <p className="text-paper text-sm">Lets your own Claude Code read and write in your agent chats. It can do only what you can, and nothing it writes counts as Ari&apos;s approval.</p>
+      {fresh ? (
+        <div className="card flex flex-col gap-2" role="status">
+          <p className="font-bold">Run this in Terminal on your Mac. It&apos;s shown only now.</p>
+          <code className="mono break-all select-all" data-testid="mcp-command">{fresh}</code>
+          <div className="flex gap-2">
+            <button type="button" className="btn btn-secondary" onClick={() => navigator.clipboard?.writeText(fresh)}>Copy</button>
+            <button type="button" className="btn btn-secondary" onClick={() => setFresh(null)}>Done</button>
+          </div>
+          <p className="text-paper text-sm">Then start claude and type /mcp: &quot;aetheris&quot; should show as connected.</p>
+        </div>
+      ) : null}
+      {active.map((t) => (
+        <div key={t.id} className="flex flex-wrap gap-2 items-center text-sm" data-token={t.id}>
+          <span className="font-bold">{t.name}</span>
+          <span className="text-paper">made {when(t.created_at)} · last used {when(t.last_used)}</span>
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => act({ action: "rotate", id: t.id }, "New token made; the old one no longer works.")}>Rotate</button>
+          <button type="button" className="btn btn-danger" disabled={busy} onClick={() => act({ action: "revoke", id: t.id }, "Token revoked.")}>Revoke</button>
+        </div>
+      ))}
+      {tokens && !active.length ? <p className="text-paper text-sm">No token yet.</p> : null}
+      {tokens && active.length < 3 ? <button type="button" className="btn btn-secondary self-start" disabled={busy} onClick={() => act({ action: "create" }, "Token made.")}>Make a token for my Claude</button> : null}
+    </section>
+  );
 }

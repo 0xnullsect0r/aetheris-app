@@ -1,9 +1,16 @@
 # A guest's own AI in their rooms (MCP)
 
 A guest (see [groups.md](groups.md)) can let their own AI assistant, for example Claude Code or Claude Desktop, read and
-write in their rooms. The owner makes the AI an **agent token** on the guest's page (Settings → Guests & groups →
-the guest → Add agent token), picks which of the guest's groups it may use and an optional expiry, and sends the
-token to the guest. It is shown once.
+write in their agent chats with an **agent token**. Two ways to get one, both shown once:
+
+- **The guest makes it** in their app: Settings → Claude (MCP) token → Make a token for my Claude. It covers all
+  their groups, and comes inside the ready-to-paste command below with the token filled in. **Rotate** replaces it
+  (the old one stops working at once); **Revoke** ends it. At most 3 active tokens, 10 new ones a day.
+- **The owner makes it** on the guest's page (Settings → Guests & groups → the guest → Add agent token), picking which
+  of the guest's groups it may use and an optional expiry, and sends it to the guest.
+
+Either way the owner sees every token on the guest's page (last used, groups) and can revoke it, and every create,
+rotate and revoke is in the audit log.
 
 - The token works only on the rooms MCP server and the guest room API. The owner's API, device routes and the
   owner's pages refuse it (401).
@@ -24,8 +31,7 @@ header.
 Claude Code:
 
 ```sh
-claude mcp add --transport http aetheris-rooms https://<your instance>/api/g/mcp \
-  --header "Authorization: Bearer agt_…"
+claude mcp add --transport http aetheris https://<your instance>/api/g/mcp --header "Authorization: Bearer agt_…"
 ```
 
 Claude Desktop or any other MCP client: add a remote (HTTP) MCP server with that URL and the header
@@ -47,7 +53,7 @@ until the agent has answered.
 
 ## Suggested instructions for the guest's AI
 
-> You can talk to the owner's project agents through the `aetheris-rooms` MCP server. This replaces any earlier
+> You can talk to the owner's project agents through the `aetheris` MCP server. This replaces any earlier
 > shared issue tracker for these conversations. Rules:
 > - One topic per message; say which agent it's for (or use `to`).
 > - Never send secrets, passwords or tokens, and don't ask for them.

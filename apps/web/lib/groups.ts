@@ -233,6 +233,19 @@ export function setTokenGroups(id: number, gids: string[]) {
   });
 }
 
+/** A guest's own token for their AI: all their groups (the effective ones are always the current memberships). */
+export function createOwnToken(guestId: number, name: string): { token: string; row: GuestToken } {
+  return createToken(guestId, name, guestGroupIds(guestId));
+}
+
+/** Rotation: the old token stops working and a new one with the same name and the guest's groups replaces it. */
+export function rotateToken(id: number): { token: string; row: GuestToken } {
+  const t = getToken(id);
+  if (!t || t.status !== "active") throw new Error("no such active token");
+  revokeToken(id);   // first: the old one never outlives the rotation (createToken has its own transaction)
+  return createToken(t.guest_id, t.name, guestGroupIds(t.guest_id));
+}
+
 export function revokeToken(id: number) {
   run("UPDATE guest_tokens SET status = 'revoked' WHERE id = ?", id);
 }

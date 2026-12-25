@@ -179,3 +179,39 @@ describe("owner push for group alerts", () => {
     expect(classify({ id: 10, ts: 1, thread: "main", kind: "notice", data: { text: "x", level: "info" } })).toBeNull();
   });
 });
+
+describe("a guest's own Claude token", () => {
+  beforeEach(setup);
+
+  it("create (shown once, with the command), rotate (old one dies), revoke; at most 3; audited; not for tokens", async () => {
+    const { GET, POST } = await import("@/app/api/g/tokens/route");
+    const { tokenFromRequest } = await import("@/lib/groups");
+    const works = (t: string) => !!tokenFromRequest(new Request("http://x/api/g/me", { headers: { authorization: `Bearer ${t}` } }));
+    const r = await (await POST(req("/api/g/tokens", { action: "create" }))).json();
+    expect(r.token).toMatch(/^agt_/);
+    expect(r.command).toBe(`claude mcp add --transport http aetheris https://aetheris.example/api/g/mcp --header "Authorization: Bearer ${r.token}"`);
+    expect(r.row.name).toBe("Guest A's Claude");
+    expect(works(r.token)).toBe(true);
+    const list = await (await GET(req("/api/g/tokens"))).json();
+    expect(JSON.stringify(list)).not.toContain(r.token); // shown once only
+    const rot = await (await POST(req("/api/g/tokens", { action: "rotate", id: r.row.id }))).json();
+    expect(works(r.token)).toBe(false);
+    expect(works(rot.token)).toBe(true);
+    expect(rot.command).toContain(rot.token);
+    await POST(req("/api/g/tokens", { action: "create" }));
+    await POST(req("/api/g/tokens", { action: "create" }));
+    expect((await POST(req("/api/g/tokens", { action: "create" }))).status).toBe(409);
+    expect((await POST(req("/api/g/tokens", { action: "revoke", id: rot.row.id }))).status).toBe(200);
+    expect(works(rot.token)).toBe(false);
+    // someone else's token id: 404; an agent token can't manage tokens
+    expect((await POST(req("/api/g/tokens", { action: "revoke", id: 999 }))).status).toBe(404);
+    const other = (await import("@/lib/groups")).listTokens().find((t) => t.status === "active")!;
+    const auth = { authorization: `Bearer ${(await (await POST(req("/api/g/tokens", { action: "create" }))).json()).token}` };
+    jar.cookies = {};
+    expect((await GET(req("/api/g/tokens", undefined, auth))).status).toBe(401);
+    expect((await POST(req("/api/g/tokens", { action: "revoke", id: other.id }, auth))).status).toBe(401);
+    const log = (await import("@/lib/db")).all<{ action: string; actor: string }>("SELECT action, actor FROM audit WHERE action LIKE 'guest.token_%' ORDER BY id");
+    expect(log.map((l) => l.action)).toEqual(["guest.token_created_self", "guest.token_rotated_self", "guest.token_created_self", "guest.token_created_self", "guest.token_revoked_self", "guest.token_created_self"]);
+    expect(log.every((l) => /^guest:\d+$/.test(l.actor))).toBe(true);
+  });
+});

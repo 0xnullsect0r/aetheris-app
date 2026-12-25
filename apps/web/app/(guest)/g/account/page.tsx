@@ -5,13 +5,13 @@ import { AuthFrame } from "@/components/AuthFrame";
 import { GuestAccount } from "@/components/guest/GuestAccount";
 import { currentGuest } from "@/lib/guests";
 
-export const metadata = { title: "Account" };
+export const metadata = { title: "Settings" };
 
 export default async function GuestAccountPage() {
   const s = await currentGuest();
   if (!s) redirect("/g/login");
   return (
-    <AuthFrame title="Your account">
+    <AuthFrame title="Settings">
       <GuestAccount name={s.guest.name} passkeys={s.guest.passkeys} hasPassword={s.guest.has_password} />
     </AuthFrame>
   );

@@ -212,7 +212,7 @@ export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
           {groups.length ? children(null).map((g) => <Node key={g.id} g={g} depth={0} />) : <p className="eyebrow px-4 py-3">You aren&apos;t in any group yet.</p>}
         </div>
         <div className="rail__foot">
-          <Link className="icon-btn" href="/g/account" data-variant="ghost">{me} · Account</Link>
+          <Link className="icon-btn" href="/g/account" data-variant="ghost">{me} · Settings</Link>
         </div>
       </nav>
       {group && agent ? (
