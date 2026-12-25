@@ -64,12 +64,12 @@ check(await ga.isVisible("nav.rail"), "the guest gets the owner's layout (the ra
 const famNode = ga.locator(`details.g-tree[data-depth="0"]:has(> summary:has-text("Family ${run}"))`);
 check(await famNode.isVisible(), "the tree has the group");
 check(await famNode.locator(`details.g-tree[data-depth="1"] > summary:has-text("LGI ${run}")`).isVisible(), "the subgroup nests inside it");
-const famLinks = await famNode.locator(":scope > .g-tree__body > a.tlink .tlink__name").allTextContents();
+const famLinks = await famNode.locator(":scope > .g-tree__body > .g-tree__agent a.tlink .tlink__name").allTextContents();
 check(JSON.stringify(famLinks.sort()) === JSON.stringify(["aetheris-app", "lapboard"]), `the group's agents (${famLinks})`);
 check(!(await ga.isVisible(`text=Other ${run}`)) && !(await ga.isVisible("text=route-planner")), "nothing of other groups");
 await ga.screenshot({ path: `${OUT}/guest-tree.png` });
 
-await famNode.locator(':scope > .g-tree__body > a.tlink:has-text("lapboard")').click();
+await famNode.locator(':scope > .g-tree__body > .g-tree__agent a.tlink:has-text("lapboard")').click();
 await ga.waitForURL(new RegExp(`/g/${fam}/lapboard$`));
 check((await ga.textContent(".bar__title")) === "lapboard", "clicking an agent opens its conversation");
 await ga.fill("textarea[aria-label=Message]", "Hello, can you check the launcher build?");
@@ -79,16 +79,19 @@ check(await ga.isVisible(".convo .msg--user:has-text('check the launcher build')
 check(await ga.isVisible(".convo .msg:has-text('Thanks Guest A')"), "the agent answers in the conversation, no addressing");
 check(!(await ga.isVisible("text=No agent addressed")), "never 'No agent addressed'");
 
-await api(`/api/a/threads/${encodeURIComponent(`group:${fam}`)}/messages`, { text: "Ari here: thanks", to: "lapboard" });
-await api(`/api/a/threads/${encodeURIComponent(`group:${fam}`)}/messages`, { text: "Only for the app agent", to: "aetheris-app" });
-await ga.waitForSelector(".convo .msg:has-text('Ari here: thanks')", { timeout: 10000 });
-check((await ga.textContent(".convo .msg:has-text('Ari here: thanks') .msg__who"))?.includes("Ari"), "the owner's message to this agent shows as Ari's");
-await ga.waitForTimeout(1500);
-check(!(await ga.isVisible("text=Only for the app agent")), "a message to another agent isn't in this conversation");
 await ga.screenshot({ path: `${OUT}/guest-chat.png` });
+// each agent is its own conversation: the other agent's chat doesn't show this one
+await ga.click("header.bar a.back");   // on a phone the list and the chat take turns, as in the owner's app
+await famNode.locator(':scope > .g-tree__body > .g-tree__agent a.tlink:has-text("aetheris-app")').click();
+await ga.waitForURL(new RegExp(`/g/${fam}/aetheris-app$`));
+await ga.waitForTimeout(1000);
+check(!(await ga.isVisible("text=check the launcher build")), "another agent's conversation is separate");
+
 
 const probe = (url) => ga.evaluate(async (u) => (await fetch(u)).status, url);
 check((await probe(`/api/g/groups/${other}/events`)) === 404, "another group's room: 404");
+check((await probe(`/api/g/groups/${other}/agents/route-planner/events`)) === 404, "another group's agent conversation: 404");
+check((await probe(`/api/g/groups/${fam}/agents/infra/events`)) === 404, "an agent not in this group: 404");
 check((await probe("/api/a/threads")) === 401, "the owner's API: 401");
 check((await probe(`/g/${other}/route-planner`)) === 404, "another group's agent page: 404");
 check((await probe(`/g/${fam}/infra`)) === 404, "an agent of the subgroup isn't the group's: 404");

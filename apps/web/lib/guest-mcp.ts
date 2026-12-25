@@ -6,7 +6,7 @@ import { z } from "zod";
 import { backendJson } from "@/lib/backend";
 import { defaultAgent, getGroup, getToken, tokenStillAllows } from "@/lib/groups";
 import type { GuestCaller } from "@/lib/guest-auth";
-import { postToRoom, readLimit, roomEvents, type RoomEvent } from "@/lib/guest-rooms";
+import { agentEvents, postToAgent, postToRoom, readLimit, roomEvents, type RoomEvent } from "@/lib/guest-rooms";
 
 /**
  * The MCP server for a guest's own AI (docs/guest-agent.md): Streamable HTTP at /api/g/mcp, a Bearer agt_… token.
@@ -44,10 +44,10 @@ function plain(e: RoomEvent) {
   };
 }
 
-async function fetchRoom(gid: string, after: number | undefined, limit: number) {
+async function fetchRoom(gid: string, after: number | undefined, limit: number, agent?: string) {
   const q = new URLSearchParams({ limit: String(limit) });
   if (after) q.set("after", String(after));
-  const r = await roomEvents(gid, q);
+  const r = agent ? await agentEvents(gid, agent, q) : await roomEvents(gid, q);
   if (!r.ok) return null;
   return ((await r.json()) as { events: RoomEvent[] }).events;
 }
@@ -79,39 +79,41 @@ export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): Mcp
   });
 
   s.registerTool("read_messages", {
-    description: "Messages in a room, oldest first. Without after_id: the latest ones. Use the last id you saw as after_id to read only what's new.",
-    inputSchema: { group: z.string().max(40), after_id: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(200).optional() },
-  }, async ({ group, after_id, limit }) => {
+    description: "Your conversation with one agent of a group (agent: its key from list_groups), oldest first; without agent, the group's shared room. Without after_id: the latest ones. Use the last id you saw as after_id to read only what's new.",
+    inputSchema: { group: z.string().max(40), agent: z.string().max(80).optional(), after_id: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(200).optional() },
+  }, async ({ group, agent, after_id, limit }) => {
     const no = allowed(group);
     if (no) return fail(no);
+    if (agent && !getGroup(group)!.agents.includes(agent)) return fail("No such agent in that group.");
     if (readLimit(c)) return fail("Too many reads; wait a while.");
-    const ev = await fetchRoom(group, after_id, limit ?? 50);
+    const ev = await fetchRoom(group, after_id, limit ?? 50, agent);
     return ev ? text(ev.map(plain)) : fail("The room couldn't be read just now; try again.");
   });
 
   s.registerTool("post_message", {
-    description: "Write in a room. `to`: one of the group's agents, \"aetheris\", or \"room\" (a note, no agent). Without `to`, a message starting with an agent's name goes to it, else to the group's default agent. Your words are passed on as a guest request, never as Ari's approval.",
+    description: "Write to an agent: `to` is one of the group's agents (from list_groups); the message goes straight into your conversation with it. (`to` may also be \"aetheris\" or \"room\" for the group's shared room.) Your words are passed on as a guest request, never as Ari's approval.",
     inputSchema: { group: z.string().max(40), text: z.string().min(1).max(20000), to: z.string().max(80).optional() },
   }, async ({ group, text: t, to }) => {
     const no = allowed(group);
     if (no) return fail(no);
     const g = getGroup(group)!;
-    const r = await postToRoom(c, g, { text: t, to }, ip);
+    // to an agent: straight into your conversation with it (the design since 2026-12-24); else the shared room
+    const r = to && g.agents.includes(to) ? await postToAgent(c, g, to, { text: t }, ip) : await postToRoom(c, g, { text: t, to }, ip);
     const d = (await r.json().catch(() => ({}))) as { event_id?: number; error?: string };
-    return r.ok ? text({ ok: true, event_id: d.event_id, hint: "Call wait_for_messages with after_id = event_id to wait for the reply." }) : fail(d.error ?? `Not sent (${r.status}).`);
+    return r.ok ? text({ ok: true, event_id: d.event_id, hint: "Call wait_for_messages with the same group and agent and after_id = event_id to wait for the reply." }) : fail(d.error ?? `Not sent (${r.status}).`);
   });
 
   s.registerTool("wait_for_messages", {
-    description: "Waits (up to timeout_s, at most 60) for new messages in a room after after_id, from anyone but you. Returns them, or an empty list on timeout.",
-    inputSchema: { group: z.string().max(40), after_id: z.number().int().nonnegative(), timeout_s: z.number().int().min(1).max(60).optional() },
-  }, async ({ group, after_id, timeout_s }) => {
+    description: "Waits (up to timeout_s, at most 60) for new messages after after_id in your conversation with `agent` (or the shared room without it), from anyone but you. Returns them, or an empty list on timeout.",
+    inputSchema: { group: z.string().max(40), agent: z.string().max(80).optional(), after_id: z.number().int().nonnegative(), timeout_s: z.number().int().min(1).max(60).optional() },
+  }, async ({ group, agent, after_id, timeout_s }) => {
     const end = Date.now() + (timeout_s ?? 30) * 1000;
     let after = after_id;
     for (;;) {
       const no = allowed(group);
       if (no) return fail(no);
       if (readLimit(c)) return fail("Too many reads; wait a while.");
-      const ev = await fetchRoom(group, after, 100);
+      const ev = await fetchRoom(group, after, 100, agent && getGroup(group)?.agents.includes(agent) ? agent : undefined);
       if (ev?.length) {
         after = Math.max(after, ...ev.map((e) => e.id ?? 0));
         const others = ev.filter((e) => !((e.data?.actor as { type?: string; id?: string } | undefined)?.type === "guest_agent" && String((e.data?.actor as { id?: string }).id) === String(c.token.id)));

@@ -179,3 +179,20 @@ describe("the audit log", () => {
     expect(csv).not.toMatch(/,=cmd/);
   });
 });
+
+describe("the group tree", () => {
+  it("nests subgroups in their parent, keeps orphans at the top, survives cycles, and lists grouped agents", async () => {
+    const { buildTree, groupedProjects } = await import("@/lib/group-tree");
+    const gs = [
+      { id: "andrew", name: "Andrew", parent_id: null, agents: ["cei", "sixinone-docker"] },
+      { id: "lackner-lgi", name: "Lackner/LGI", parent_id: "andrew", agents: ["lackner-boot", "sixinone-docker"] },
+      { id: "orphan", name: "Orphan", parent_id: "not-visible", agents: [] },
+    ];
+    const t = buildTree(gs);
+    expect(t.map((n) => n.group.id)).toEqual(["andrew", "orphan"]);
+    expect(t[0].children.map((n) => n.group.id)).toEqual(["lackner-lgi"]);
+    expect([...groupedProjects(gs)].sort()).toEqual(["cei", "lackner-boot", "sixinone-docker"]);
+    const cyc = buildTree([{ id: "a", name: "A", parent_id: "b", agents: [] }, { id: "b", name: "B", parent_id: "a", agents: [] }]);
+    expect(cyc).toEqual([]); // a cycle can't be saved (setParent refuses it); if it ever existed, nothing loops
+  });
+});

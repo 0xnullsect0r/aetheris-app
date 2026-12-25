@@ -53,14 +53,36 @@ async function call(path: string, init: RequestInit & { signal?: AbortSignal }, 
   }
 }
 
-/** A room's history: messages and notices only (the backend serves nothing else for a room). */
-export async function roomEvents(gid: string, q: URLSearchParams, signal?: AbortSignal): Promise<Response> {
+/**
+ * A guest's direct conversation with one agent of a group (the design since 2026-12-24): thread
+ * `group:<gid>/<project>` on the backend. `project` must be one of the group's agents (the caller checks).
+ */
+export async function agentEvents(gid: string, project: string, q: URLSearchParams, signal?: AbortSignal): Promise<Response> {
+  return roomEvents(gid, q, signal, project);
+}
+
+export async function postToAgent(c: GuestCaller, g: Group, project: string, b: { text: string; client_id?: string; attachments?: string[] }, ip: string): Promise<Response> {
+  if (!g.agents.includes(project)) return NextResponse.json({ error: "not one of the group's agents" }, { status: 404 });
+  const limited = postLimit(c, g.id, ip);
+  if (limited) return limited;
+  const r = await call(`groups/${encodeURIComponent(g.id)}/agents/${encodeURIComponent(project)}/messages`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: b.text, ...(b.client_id ? { client_id: b.client_id } : {}), ...(b.attachments?.length ? { attachments: b.attachments } : {}) }),
+  }, c);
+  audit("guest.message", `${b.text.length} chars to ${project}${r.ok ? "" : ` (backend ${r.status})`}`, ip, { actor: actorId(c), group: g.id });
+  return new Response(r.body, { status: r.status, headers: { "content-type": "application/json" } });
+}
+
+/** A room's history, or (with `project`) one agent's conversation: messages and notices only. */
+export async function roomEvents(gid: string, q: URLSearchParams, signal?: AbortSignal, project?: string): Promise<Response> {
   const out = new URLSearchParams();
   for (const k of ["before", "after", "limit"]) {
     const v = q.get(k);
     if (v && /^\d{1,12}$/.test(v)) out.set(k, v);
   }
-  const r = await call(`groups/${encodeURIComponent(gid)}/events${out.size ? `?${out}` : ""}`, { method: "GET", signal });
+  const path = project ? `groups/${encodeURIComponent(gid)}/agents/${encodeURIComponent(project)}/events` : `groups/${encodeURIComponent(gid)}/events`;
+  const r = await call(`${path}${out.size ? `?${out}` : ""}`, { method: "GET", signal });
   if (!r.ok) return new Response(r.body, { status: r.status, headers: { "content-type": "application/json" } });
   const body = (await r.json()) as { events?: RoomEvent[]; more?: boolean };
   return NextResponse.json({ events: (body.events ?? []).map(scrub).filter(Boolean), more: !!body.more }, { headers: { "cache-control": "no-store" } });

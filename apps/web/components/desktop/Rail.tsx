@@ -9,6 +9,8 @@ import { modKey } from "@/components/desktop/context";
 import { GearIcon } from "@/components/icons";
 import { Mark } from "@/components/Mark";
 import { rowLine } from "@/lib/worker-status";
+import { groupedProjects } from "@/lib/group-tree";
+import { GroupTree } from "@/components/chat/GroupTree";
 
 const href = (id: string) => `/chat/${encodeURIComponent(id)}`;
 
@@ -44,15 +46,21 @@ function Row({ t, current, split, unread, compact }: { t: ThreadInfo; current: s
 
 /** The left rail: main, the projects with live state, archived ones folded away. */
 export function Rail({ threads, current, split, unread, open, onToggle, onPalette, top }: { threads: ThreadInfo[] | null; current: string; split: string | null; unread: (t: ThreadInfo) => boolean; open: boolean; onToggle: () => void; onPalette: () => void; top?: React.ReactNode }) {
-  const live = threads?.filter((t) => !t.archived) ?? [];
-  const archived = threads?.filter((t) => t.archived) ?? [];
+  // Groups (docs/groups.md): a tree, each group's agents under it and out of the flat list; subgroups nested.
+  const rooms = threads?.filter((t) => t.kind === "group") ?? [];
+  const tree = rooms.map((t) => ({ id: t.id.slice(6), name: t.title, parent_id: t.group?.parent_id ?? null, agents: t.group?.agents ?? [], thread: t }));
+  const grouped = groupedProjects(tree);
+  const inGroup = (t: ThreadInfo) => t.kind === "project" && !!t.project && grouped.has(t.project);
+  const byProject = new Map((threads ?? []).filter((t) => t.kind === "project" && t.project).map((t) => [t.project!, t]));
+  const live = threads?.filter((t) => !t.archived && t.kind !== "group" && !inGroup(t)) ?? [];
+  const archived = threads?.filter((t) => t.archived && !inGroup(t)) ?? [];
   const mod = modKey();
   if (!open) {
     return (
       <nav className="dk-rail dk-rail--compact" aria-label="Threads">
         <button type="button" className="dk-rail__mark" onClick={onToggle} title={`Show the sidebar (${mod}+B)`} aria-label="Show the sidebar"><Mark size={18} /></button>
         <div className="dk-rail__list">
-          {live.map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact />)}
+          {[...live, ...[...grouped].map((p) => byProject.get(p)).filter((t): t is ThreadInfo => !!t && !t.archived)].map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact />)}
         </div>
       </nav>
     );
@@ -73,11 +81,21 @@ export function Rail({ threads, current, split, unread, open, onToggle, onPalett
         {threads == null ? <p className="dk-rail__label">Loading…</p> : null}
         {live.map((t, i) => (
           <div key={t.id}>
-            {i === 1 && t.kind !== "group" ? <p className="dk-rail__label">Projects · {live.filter((x) => x.kind === "project").length}</p> : null}
-            {t.kind === "group" && live[i - 1]?.kind !== "group" ? <p className="dk-rail__label">Groups · {live.filter((x) => x.kind === "group").length}</p> : null}
+            {i === 1 ? <p className="dk-rail__label">Projects · {live.filter((x) => x.kind === "project").length}</p> : null}
             <Row t={t} current={current} split={split} unread={unread(t)} compact={false} />
           </div>
         ))}
+        {tree.length ? <p className="dk-rail__label">Groups · {tree.length}</p> : null}
+        <GroupTree
+          groups={tree}
+          label="dk-rail__label g-tree__head"
+          agent={(_g, p) => {
+            const t = byProject.get(p);
+            return t ? <Row t={t} current={current} split={split} unread={unread(t)} compact={false} /> : (
+              <span className="dk-row" data-archived aria-disabled><span className="dk-dot" aria-hidden /><span className="dk-row__name">{p}</span><span className="dk-row__line">not set up yet</span></span>
+            );
+          }}
+        />
         {archived.length ? (
           <details className="dk-rail__archived" open={archived.some((t) => t.id === current)}>
             <summary className="dk-rail__label">Archived · {archived.length}</summary>

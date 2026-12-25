@@ -26,7 +26,7 @@ export interface ThreadInfo {
   id: string;
   kind: "main" | "project" | "group";
   /** Group rooms only (docs/groups.md). */
-  group?: { agents: string[]; default_agent: string | null; members: string[] };
+  group?: { agents: string[]; default_agent: string | null; members: string[]; parent_id?: string | null };
   title: string;
   project?: string;
   cwd?: string;

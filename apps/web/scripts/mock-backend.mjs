@@ -432,6 +432,37 @@ http
       delete groups[seg[1]];
       return json(res, 200, { ok: true });
     }
+    // A guest's direct conversation with one agent (thread group:<gid>/<project>; the design since 2026-12-24).
+    if (seg[0] === "groups" && seg[2] === "agents" && seg[4] === "events" && req.method === "GET") {
+      const g = groups[seg[1]];
+      if (!g || !g.agents.includes(seg[3])) return json(res, 404, { error: "unknown agent" });
+      const after = Number(u.searchParams.get("after") || 0);
+      const limit = Math.min(500, Number(u.searchParams.get("limit") || 200));
+      const all = events.filter((e) => e.thread === `group:${seg[1]}/${seg[3]}` && ["message", "notice"].includes(e.kind) && e.id > after);
+      return json(res, 200, { events: after ? all.slice(0, limit) : all.slice(-limit), more: all.length > limit });
+    }
+    if (seg[0] === "groups" && seg[2] === "agents" && seg[4] === "messages" && req.method === "POST") {
+      const g = groups[seg[1]];
+      if (!g || !g.agents.includes(seg[3])) return json(res, 422, { error: "unknown agent" });
+      let actor;
+      try {
+        actor = JSON.parse(Buffer.from(String(req.headers["x-aetheris-actor"] || ""), "base64url").toString());
+      } catch {
+        return json(res, 422, { error: "X-Aetheris-Actor required" });
+      }
+      const b = await body(req);
+      if (!b?.text) return json(res, 422, { error: "text required" });
+      const thread = `group:${seg[1]}/${seg[3]}`;
+      const tag = actor.type === "owner" ? actor.name || "Ari" : actor.name;
+      const e = emit(thread, "message", { role: "user", text: b.text, actor, sender_tag: tag, to: seg[3], client_id: b.client_id });
+      json(res, 202, { ok: true, event_id: e.id });
+      const title = threads[`project:${seg[3]}`]?.title ?? seg[3];
+      emit(thread, "working", { project: seg[3], working: true }, undefined, false);
+      await sleep(900);
+      emit(thread, "working", { project: seg[3], working: false }, undefined, false);
+      emit(thread, "message", { role: "assistant", text: `Thanks ${tag}. I've noted it; anything that changes the code waits for Ari's approval.`, actor: { type: "agent", id: seg[3], name: title }, sender_tag: `${title} (agent)` });
+      return;
+    }
     if (seg[0] === "groups" && seg[2] === "events" && req.method === "GET") {
       if (!groups[seg[1]]) return json(res, 404, { error: "unknown group" });
       const before = Number(u.searchParams.get("before") || Infinity);

@@ -4,6 +4,11 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.28 (2026-12-24)
+
+- The owner's sidebar shows groups as a tree: each group's agents under it (no longer in the flat Projects list), subgroups nested; the guest app uses the same tree component
+- A guest's conversation with an agent is its own thread on the orchestrator (per-agent routes); the rooms MCP tools take an agent
+
 ## v0.5.27 (2026-12-24)
 
 - Guests make, rotate and revoke their own Claude (MCP) token in Settings, shown once inside the ready-to-paste `claude mcp add` command; audited, and the owner can still revoke it

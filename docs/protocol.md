@@ -658,7 +658,9 @@ group id the caller may not see is a 404. Owner routes, device routes and `/api/
 | `POST /api/g/auth/login` | `{name, password}`. 10 tries per 15 minutes per address. |
 | `POST /api/g/auth/logout` | |
 | `GET /api/g/me` | `{guest: {id, name}, agent: {id, name} \| null, groups: [{id, name, parent_id, default_agent, agents: [{project, title, state}]}]}`; `state` is `working` or `idle`; `parent_id` nests a subgroup. |
-| `GET /api/g/groups/{gid}/events?before&after&limit` | Room messages and notices. |
+| `GET /api/g/groups/{gid}/agents/{agent}/events?before&after&limit` | The caller's direct conversation with one agent of the group (backend thread `group:{gid}/{agent}`). |
+| `POST /api/g/groups/{gid}/agents/{agent}/messages` | `{text, client_id?, attachments?}`: straight to that agent, no addressing. |
+| `GET /api/g/groups/{gid}/events?before&after&limit` | The group's shared room (messages and notices; the owner's view). |
 | `GET /api/g/stream?after=<id>` | SSE, filtered to the caller's rooms (`message`, `notice`, `working`, `reset`). |
 | `POST /api/g/groups/{gid}/messages` | `{text, to?, client_id?, attachments?}`. Guests: 30 per 10 minutes, 300 a day; tokens: 60 an hour, 500 a day. |
 | `POST /api/g/uploads?group={gid}` | Raw bytes (images, PDF, text; 10 MB, 20 a day); returns the attachment. |

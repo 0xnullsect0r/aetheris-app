@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ago, ItemView, plain, type ReceiptActions } from "@/components/chat/ChatApp";
 import { Composer } from "@/components/chat/Composer";
+import { GroupTree } from "@/components/chat/GroupTree";
 import { LiveWorkingRow } from "@/components/chat/TurnBlock";
 import { BackIcon } from "@/components/icons";
 import { Mark } from "@/components/Mark";
@@ -15,8 +16,7 @@ import { addPending, apply, emptyThread, markFailed, type AeEvent, type Attachme
 /**
  * A guest's app (docs/groups.md): the owner's chat layout and components, with only what applies to the guest. The
  * left nav is a tree of their groups (a subgroup nested in its parent) with each group's agents; an agent opens a
- * direct conversation with it. Under the hood each conversation is the group's room filtered to that agent, every
- * message sent to that agent: no addressing. No main chat, projects, memory, settings, usage, tool calls or
+ * direct conversation with it (the backend's thread group:<gid>/<project>): no addressing. No main chat, projects, memory, settings, usage, tool calls or
  * thinking (the server never sends them).
  */
 
@@ -26,21 +26,6 @@ type Ev = AeEvent & { data: Record<string, unknown> };
 
 const key = (gid: string, project: string) => `${gid}/${project}`;
 const NO_RECEIPTS: ReceiptActions = { retry: () => {}, resend: () => {} };
-
-/** Does this room event belong to the conversation with `project`? */
-function belongs(e: Ev, a: GuestAgent): boolean {
-  const d = e.data ?? {};
-  if (e.kind === "message") {
-    const actor = (d.actor ?? {}) as { type?: string; id?: string };
-    if (actor.type === "agent") return actor.id === a.project;
-    return d.to === a.project || (Array.isArray(d.to_all) && d.to_all.includes(a.project));
-  }
-  if (e.kind === "notice") {
-    const t = String(d.text ?? "").toLowerCase();
-    return d.project === a.project || t.includes(a.project.toLowerCase()) || t.includes(a.title.toLowerCase()) || t.includes("approv");
-  }
-  return false;
-}
 
 export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
   const pathname = usePathname();
@@ -77,20 +62,21 @@ export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
     setEvents((old) => {
       const out = { ...old };
       for (const e of fresh) {
-        const gid = e.thread?.startsWith("group:") ? e.thread.slice(6) : null;
-        if (gid) out[gid] = [...(out[gid] ?? []), e];
+        // each conversation is its own thread on the backend: group:<gid>/<project>
+        const k = e.thread?.startsWith("group:") ? e.thread.slice(6) : null;
+        if (k && k.includes("/")) out[k] = [...(out[k] ?? []), e];
       }
       return out;
     });
   }, []);
 
   const backfill = useCallback(async () => {
-    await Promise.all(groups.map(async (g) => {
-      const q = last.current ? `after=${last.current}&limit=500` : "limit=500";
-      const r = await fetch(`/api/g/groups/${g.id}/events?${q}`, { cache: "no-store" }).catch(() => null);
+    const q = last.current ? `after=${last.current}&limit=500` : "limit=500";
+    await Promise.all(groups.flatMap((g) => g.agents.map(async (a) => {
+      const r = await fetch(`/api/g/groups/${g.id}/agents/${encodeURIComponent(a.project)}/events?${q}`, { cache: "no-store" }).catch(() => null);
       if (r?.status === 401) location.assign("/g/login");
       if (r?.ok) add(((await r.json()) as { events: Ev[] }).events);
-    }));
+    })));
   }, [groups, add]);
 
   // The live stream; reopened with a backfill when the page shows again (iOS ends it in the background).
@@ -130,8 +116,8 @@ export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
   /** A conversation's state, built with the owner's timeline from the room's events for that agent. */
   const threadOf = useCallback((g: GuestGroup, a: GuestAgent): ThreadState => {
     let s = emptyThread();
-    for (const e of events[g.id] ?? []) {
-      if (!belongs(e, a)) continue;
+    for (const e of events[key(g.id, a.project)] ?? []) {
+      if (e.kind !== "message" && e.kind !== "notice") continue;
       const d = { ...e.data };
       if (Array.isArray(d.attachments)) d.attachments = (d.attachments as Attachment[]).map((x) => ({ ...x, url: `/api/g/groups/${g.id}/files/${x.id}` }));
       s = apply(s, { ...e, data: d });
@@ -146,7 +132,7 @@ export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
   }, [events, pending]);
 
   const lastOf = (g: GuestGroup, a: GuestAgent) => {
-    const e = [...(events[g.id] ?? [])].reverse().find((x) => x.kind === "message" && belongs(x, a));
+    const e = [...(events[key(g.id, a.project)] ?? [])].reverse().find((x) => x.kind === "message");
     return e ? { ts: e.ts, preview: String(e.data.text ?? "") } : null;
   };
 
@@ -154,9 +140,9 @@ export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
     const clientId = `g-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     const k = key(g.id, a.project);
     setPending((p) => ({ ...p, [k]: [...(p[k] ?? []), { text, clientId, attachments }] }));
-    const r = await fetch(`/api/g/groups/${g.id}/messages`, {
+    const r = await fetch(`/api/g/groups/${g.id}/agents/${encodeURIComponent(a.project)}/messages`, {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: text || "(attachment)", to: a.project, client_id: clientId, ...(attachments.length ? { attachments: attachments.map((x) => x.id) } : {}) }),
+      body: JSON.stringify({ text: text || "(attachment)", client_id: clientId, ...(attachments.length ? { attachments: attachments.map((x) => x.id) } : {}) }),
     }).catch(() => null);
     if (r?.status === 401) return location.assign("/g/login");
     if (!r?.ok) setPending((p) => ({ ...p, [k]: (p[k] ?? []).map((x) => (x.clientId === clientId ? { ...x, failed: true } : x)) }));
@@ -164,7 +150,6 @@ export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
 
   // The tree: top-level groups are those without a parent among the guest's own groups.
   const ids = new Set(groups.map((g) => g.id));
-  const children = (pid: string | null) => groups.filter((g) => (pid == null ? !g.parent_id || !ids.has(g.parent_id) : g.parent_id === pid));
   const pathTo = (g: GuestGroup): string[] => {
     const out = [g.name];
     let p = g.parent_id;
@@ -176,29 +161,19 @@ export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
     return out;
   };
 
-  const Node = ({ g, depth }: { g: GuestGroup; depth: number }) => (
-    <details className="g-tree" open data-depth={depth}>
-      <summary className="eyebrow g-tree__head">
-        <span className="activity__chev" aria-hidden>›</span>
-        <span>{g.name}</span>
-      </summary>
-      <div className="g-tree__body">
-        {g.agents.map((a) => {
-          const l = lastOf(g, a);
-          const busy = working[a.project] ?? a.state === "working";
-          return (
-            <Link key={a.project} className="tlink" href={`/g/${g.id}/${a.project}`} aria-current={curG === g.id && curA === a.project ? "page" : undefined}>
-              <span className="tlink__name">{a.title}</span>
-              <span className="tlink__time">{l?.ts ? ago(l.ts) : ""}</span>
-              {busy ? <span className="tlink__status" data-state="running">working…</span> : l?.preview ? <span className="tlink__preview">{plain(l.preview)}</span> : null}
-            </Link>
-          );
-        })}
-        {children(g.id).map((c) => <Node key={c.id} g={c} depth={depth + 1} />)}
-        {!g.agents.length && !children(g.id).length ? <p className="tlink__preview px-4 py-2">No agents yet.</p> : null}
-      </div>
-    </details>
-  );
+  // The same tree component as the owner's sidebar (components/chat/GroupTree.tsx), with only the guest's groups.
+  const tree = groups.map((g) => ({ id: g.id, name: g.name, parent_id: g.parent_id, agents: g.agents.map((a) => a.project), src: g }));
+  const agentRow = (g: GuestGroup, a: GuestAgent) => {
+    const l = lastOf(g, a);
+    const busy = working[a.project] ?? a.state === "working";
+    return (
+      <Link className="tlink" href={`/g/${g.id}/${a.project}`} aria-current={curG === g.id && curA === a.project ? "page" : undefined}>
+        <span className="tlink__name">{a.title}</span>
+        <span className="tlink__time">{l?.ts ? ago(l.ts) : ""}</span>
+        {busy ? <span className="tlink__status" data-state="running">working…</span> : l?.preview ? <span className="tlink__preview">{plain(l.preview)}</span> : null}
+      </Link>
+    );
+  };
 
   return (
     <div className="app" data-view={agent ? "thread" : "list"}>
@@ -209,7 +184,9 @@ export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
           <span className="conn ml-auto" data-ok={connected} title={connected ? "Live" : "Reconnecting"}>{connected ? "live" : "offline"}</span>
         </div>
         <div className="rail__list">
-          {groups.length ? children(null).map((g) => <Node key={g.id} g={g} depth={0} />) : <p className="eyebrow px-4 py-3">You aren&apos;t in any group yet.</p>}
+          {groups.length ? <p className="eyebrow px-4 pt-4 pb-1">Groups</p> : <p className="eyebrow px-4 py-3">You aren&apos;t in any group yet.</p>}
+          <GroupTree groups={tree} empty={<p className="tlink__preview px-4 py-2">No agents yet.</p>}
+            agent={(g, p) => agentRow(g.src, g.src.agents.find((x) => x.project === p)!)} />
         </div>
         <div className="rail__foot">
           <Link className="icon-btn" href="/g/account" data-variant="ghost">{me} · Settings</Link>

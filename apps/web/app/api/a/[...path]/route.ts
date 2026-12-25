@@ -26,7 +26,7 @@ async function withRooms(res: Response): Promise<Response> {
     return {
       id: `group:${g.id}`, kind: "group", title: g.name, project: null, cwd: null, worker: null, paused: false, archived: false,
       state: b?.agents?.some((a) => a.state === "working") ? "running" : "none", pending_questions: 0, last: b?.last ?? null,
-      group: { agents: g.agents, default_agent: g.default_agent, members: g.members.filter((m) => m.status === "active").map((m) => m.name) },
+      group: { agents: g.agents, default_agent: g.default_agent, parent_id: g.parent_id, members: g.members.filter((m) => m.status === "active").map((m) => m.name) },
     };
   });
   return NextResponse.json({ ...body, threads: [...(body.threads ?? []), ...rooms] }, { headers: { "cache-control": "no-store" } });

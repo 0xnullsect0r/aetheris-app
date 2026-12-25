@@ -36,7 +36,8 @@ export function parseFrames(buf: string): { frames: { event?: string; data: stri
 /** The frame to pass on for this event, or null. */
 export function filterEvent(e: RoomEvent & { kind?: string }, groups: Set<string>): string | null {
   if (e.kind === "reset") return `event: reset\ndata: {}\n\n`;
-  const gid = e.thread?.startsWith("group:") ? e.thread.slice(6) : null;
+  // a room (group:<gid>) or one agent's conversation in it (group:<gid>/<project>)
+  const gid = e.thread?.startsWith("group:") ? e.thread.slice(6).split("/")[0] : null;
   if (!gid || !groups.has(gid)) return null;
   const s = scrub(e);
   if (!s) return null;

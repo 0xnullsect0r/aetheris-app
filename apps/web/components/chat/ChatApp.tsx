@@ -18,6 +18,8 @@ import { Mark } from "@/components/Mark";
 import { computeReceipts, entriesOf, type Receipt } from "@/lib/receipts";
 import type { AeEvent, Item, ThreadState } from "@/lib/timeline";
 import { fromOthers } from "@/lib/timeline";
+import { groupedProjects } from "@/lib/group-tree";
+import { GroupTree } from "@/components/chat/GroupTree";
 import { postJson } from "@/components/api";
 import { PriorityPicker, PriorityPrompt, UsagePanel, UsageWidget } from "@/components/usage/Usage";
 import { useQuiet } from "@/lib/quiet";
@@ -61,45 +63,72 @@ function Rail({ threads, current, connected, usageAction }: { threads: ThreadInf
       <div className="rail__list">
         <PriorityPrompt u={usage} onChoose={() => setPicker("first")} />
         {threads == null ? <p className="eyebrow px-4 py-3">Loading…</p> : null}
-        {threads?.filter((t) => !t.archived).map((t, i, list) => {
-          const st = threadState(t);
-          const line = st === "running" || st === "background" ? rowLine(t.worker, Date.now() / 1000) : null;
-          return (
-            <div key={t.id}>
-              {i === 1 && t.kind !== "group" ? <p className="eyebrow px-4 pt-4 pb-1">Projects</p> : null}
-              {t.kind === "group" && list[i - 1]?.kind !== "group" ? <p className="eyebrow px-4 pt-4 pb-1">Groups</p> : null}
-              <Link className="tlink" href={`/chat/${encodeURIComponent(t.id)}`} aria-current={current === t.id ? "page" : undefined}>
+        {(() => {
+          // Groups (docs/groups.md) are a tree: each group's agents sit under it (and leave the flat Projects list),
+          // a subgroup nests inside its parent. Agents in no group stay in Projects.
+          const rooms = (threads ?? []).filter((t) => t.kind === "group");
+          const tree = rooms.map((t) => ({ id: t.id.slice(6), name: t.title, parent_id: t.group?.parent_id ?? null, agents: t.group?.agents ?? [], thread: t }));
+          const grouped = groupedProjects(tree);
+          const byProject = new Map((threads ?? []).filter((t) => t.kind === "project" && t.project).map((t) => [t.project!, t]));
+          const inGroup = (t: ThreadInfo) => t.kind === "project" && !!t.project && grouped.has(t.project);
+          const flat = (threads ?? []).filter((t) => !t.archived && t.kind !== "group" && !inGroup(t));
+          const archived = (threads ?? []).filter((t) => t.archived && !inGroup(t));
+          const row = (t: ThreadInfo, archivedRow = false) => {
+            const st = threadState(t);
+            const line = st === "running" || st === "background" ? rowLine(t.worker, Date.now() / 1000) : null;
+            return (
+              <Link className={archivedRow ? "tlink tlink--archived" : "tlink"} href={`/chat/${encodeURIComponent(t.id)}`} aria-current={current === t.id ? "page" : undefined}>
                 <span className="tlink__name">{t.kind === "main" ? "Aetheris" : t.title}</span>
                 <span className="tlink__time">{t.last ? ago(t.last.ts) : ""}</span>
                 {line ? (
                   <span className="tlink__status" data-state={st}>{line}</span>
                 ) : t.last?.preview ? (
                   <span className="tlink__preview">{plain(t.last.preview)}</span>
-                ) : null}
-                {st || t.pending_questions ? (
+                ) : archivedRow ? <span className="tlink__preview">archived</span> : null}
+                {(st && st !== "none") || t.pending_questions ? (
                   <span className="tlink__meta">
                     {st && st !== "none" ? <span className="state" data-state={st}>{stateWord(st)}</span> : null}
                     {t.pending_questions ? <span className="badge" aria-label={`${t.pending_questions} open questions`}>{t.pending_questions}?</span> : null}
                   </span>
                 ) : null}
               </Link>
-            </div>
+            );
+          };
+          return (
+            <>
+              {flat.map((t, i) => (
+                <div key={t.id}>
+                  {i === 1 ? <p className="eyebrow px-4 pt-4 pb-1">Projects</p> : null}
+                  {row(t)}
+                </div>
+              ))}
+              {tree.length ? <p className="eyebrow px-4 pt-4 pb-1">Groups</p> : null}
+              <GroupTree
+                groups={tree}
+                agent={(_g, p) => {
+                  const t = byProject.get(p);
+                  return t ? row(t, !!t.archived) : (
+                    <span className="tlink tlink--archived" aria-disabled><span className="tlink__name">{p}</span><span className="tlink__preview">not set up yet</span></span>
+                  );
+                }}
+              />
+              {archived.length ? (
+                <details className="rail__archived" open={!!archived.find((t) => t.id === current)}>
+                  <summary className="eyebrow">
+                    <span>Archived ({archived.length})</span>
+                    <span className="activity__chev" aria-hidden>›</span>
+                  </summary>
+                  {archived.map((t) => (
+                    <Link key={t.id} className="tlink tlink--archived" href={`/chat/${encodeURIComponent(t.id)}`} aria-current={current === t.id ? "page" : undefined}>
+                      <span className="tlink__name">{t.title}</span>
+                      <span className="tlink__time">{t.last ? ago(t.last.ts) : ""}</span>
+                    </Link>
+                  ))}
+                </details>
+              ) : null}
+            </>
           );
-        })}
-        {threads && threads.some((t) => t.archived) ? (
-          <details className="rail__archived" open={!!threads.find((t) => t.archived && t.id === current)}>
-            <summary className="eyebrow">
-              <span>Archived ({threads.filter((t) => t.archived).length})</span>
-              <span className="activity__chev" aria-hidden>›</span>
-            </summary>
-            {threads.filter((t) => t.archived).map((t) => (
-              <Link key={t.id} className="tlink tlink--archived" href={`/chat/${encodeURIComponent(t.id)}`} aria-current={current === t.id ? "page" : undefined}>
-                <span className="tlink__name">{t.title}</span>
-                <span className="tlink__time">{t.last ? ago(t.last.ts) : ""}</span>
-              </Link>
-            ))}
-          </details>
-        ) : null}
+        })()}
       </div>
       <div className="rail__foot">
         <Link className="icon-btn" href="/settings" data-variant="ghost">
