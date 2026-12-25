@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { NextResponse } from "next/server";
 import { isResponse, requireCaller, requireScope } from "@/lib/auth";
-import { backendJson, forward, forwardRoute } from "@/lib/backend";
+import { backendJson, CONTROL_SERVICE_PATHS, forward, forwardControl, forwardRoute } from "@/lib/backend";
 import { guardDeviceStream } from "@/lib/device-stream";
 import { actorHeader } from "@/lib/guest-auth";
 import { getGroup, GROUP_ID, listGroups } from "@/lib/groups";
@@ -62,6 +62,8 @@ async function handle(req: Request, ctx: { params: Promise<{ path: string[] }> }
     const body = JSON.stringify({ text: d.text, client_id: d.client_id, attachments: d.attachments, ...(to ? { to } : {}) });
     return forward(req, r.path, device, { headers: { "x-aetheris-actor": actorHeader({ type: "owner", name }) }, body });
   }
+  // Stop / Resume / Stop all agents: the control service first, the orchestrator's own route as the fallback.
+  if (CONTROL_SERVICE_PATHS.has(r.path)) return forwardControl(req, r.path);
   const res = await forward(req, r.path, device);
   if (r.path === "threads" && req.method === "GET" && (caller.kind === "browser" || new URL(req.url).searchParams.get("rooms") === "1")) return withRooms(res);
   // A device's event stream closes once it is removed, expires or is re-scoped (docs/protocol.md, "Devices").

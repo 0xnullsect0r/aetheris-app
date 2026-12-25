@@ -14,6 +14,10 @@
 // and a failing Bash). `interrupt` ends a running scripted turn with status "interrupted".
 //
 //   MOCK_PORT=8787 AETHERIS_APP_TOKEN=dev-token node scripts/mock-backend.mjs
+// MOCK_CONTROL_PORT=<port> also runs a stand-in for the control service (aetheris/control_service.py: Stop Aetheris
+// and Stop all agents that work while the brain is wedged) on that port; point the web at it with
+// AETHERIS_CONTROL_URL. MOCK_WEDGED=1 makes its Stop take the forced path (the brain "didn't answer": processes
+// killed, hold set, brain restarted), with the honest text the real one sends.
 import { readFileSync } from "node:fs";
 import http from "node:http";
 
@@ -710,3 +714,44 @@ http
     json(res, 404, { error: "not found" });
   })
   .listen(PORT, () => console.log(`mock Aetheris backend on :${PORT} (token ${TOKEN})`));
+
+/** The control service stand-in (MOCK_CONTROL_PORT): same token, same state, its own answers. */
+const CONTROL_PORT = Number(process.env.MOCK_CONTROL_PORT || 0);
+if (CONTROL_PORT) {
+  http
+    .createServer(async (req, res) => {
+      if (req.headers.authorization !== `Bearer ${TOKEN}`) return json(res, 401, { error: "unauthorized" });
+      const p = new URL(req.url, "http://x").pathname.replace(/^\/app\/v1\//, "");
+      if (p === "control/health" && req.method === "GET") return json(res, 200, { ok: true, service: "control", brain: { fails: 0, healthy: process.env.MOCK_WEDGED !== "1", restarts: 0 } });
+      if (p === "control/hold" && req.method === "POST") {
+        const b = await body(req);
+        if (b?.action !== "stop" && b?.action !== "resume") return json(res, 422, { error: "action must be stop or resume" });
+        if (b.action === "resume") {
+          control.hold = { active: false, since: null, by: "", reason: "", source: "" };
+          emit("main", "control", { hold: control.hold }, undefined, false);
+          return json(res, 200, { ok: true, path: "brain", hold: control.hold, text: "Resumed." });
+        }
+        control.hold = { active: true, since: now(), by: "owner", reason: String(b.reason || ""), source: "flag" };
+        emit("main", "control", { hold: control.hold }, undefined, false);
+        const running = !!live.main;
+        if (running) live.main.stop = true;
+        if (process.env.MOCK_WEDGED === "1") {
+          return json(res, 200, { ok: true, path: "forced", killed: ["5000"], restarted: true, hold: control.hold,
+            text: "The brain didn't answer the stop within 3 s. Killed 1 orchestrator Claude Code process (5000). Hold set. The brain was unresponsive, so it was restarted hard. Agents keep running." });
+        }
+        return json(res, 200, { ok: true, path: "brain", killed: [], restarted: false, hold: control.hold,
+          text: `${running ? "Stopped." : "Stopped (nothing was running)."} Agents keep running. Your next message starts me fresh.` });
+      }
+      if (p === "control/stop-agents" && req.method === "POST") {
+        const b = await body(req);
+        const ids = liveWorkers().map((t) => t.worker.id);
+        if (b?.confirm !== true && ids.length > 2) return json(res, 409, { error: `This would stop ${ids.length} agents.`, would_stop: ids });
+        for (const t of liveWorkers()) setWorker(t.id, { state: "stopped", activity: "", background: { jobs: 0, waiting_on: [] } });
+        emit("main", "threads_changed", {}, undefined, false);
+        return json(res, 200, { ok: true, path: "brain+sweep", stopped: ids, hosts: [{ host: "main", killed: ids.length, left: 0 }],
+          text: `Stopped ${ids.length} agent${ids.length === 1 ? "" : "s"}. Processes killed: main ${ids.length}.` });
+      }
+      json(res, 404, { error: "not found" });
+    })
+    .listen(CONTROL_PORT, () => console.log(`mock control service on :${CONTROL_PORT}${process.env.MOCK_WEDGED === "1" ? " (brain wedged: forced stops)" : ""}`));
+}

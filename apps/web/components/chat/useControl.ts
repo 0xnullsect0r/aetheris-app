@@ -90,13 +90,16 @@ export function useControl(subscribe: ((fn: (e: AeEvent) => void) => () => void)
     const r = await postJson("/api/a/control/hold", { action, ...(reason?.trim() ? { reason: reason.trim() } : {}) });
     if (r.ok && r.data.hold) setState((s) => applyControlEvent(s, { hold: r.data.hold }));
     void refresh();
-    if (!r.ok) return { ok: false, error: err(r.data) };
-    return { ok: true, text: action === "stop" ? stopResult(r.data) : "Resumed." };
+    // the control service answers 200 with ok: false when it could do nothing (its text says why)
+    if (!r.ok || r.data.ok === false) return { ok: false, error: typeof r.data.text === "string" && r.data.text ? r.data.text : err(r.data) };
+    return { ok: true, text: action === "stop" ? stopResult(r.data) : String(r.data.text ?? "") || "Resumed." };
   }), [run, refresh]);
 
   const stopAll = useCallback(() => run("stop-agents", async () => {
     const r = await postJson("/api/a/control/stop-agents", { confirm: true });
     void refresh();
+    // ok: false with a text = the control service killed what it could but some processes are left: say so
+    if (r.ok && r.data.ok === false && typeof r.data.text === "string") return { ok: false, error: r.data.text };
     return r.ok ? { ok: true, text: String(r.data.text ?? "") } : { ok: false, error: err(r.data) };
   }), [run, refresh]);
 

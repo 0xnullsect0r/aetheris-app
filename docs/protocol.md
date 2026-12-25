@@ -246,6 +246,20 @@ and hide the controls while it answers `404` (an older backend). Web `lib/contro
 | `POST control/stop-agents` `{"confirm": true}` | `chat` | → `{"ok": true, "stopped": [ids], "text"}`. Without `confirm: true` it stops nothing and answers `409 {"error", "would_stop": [ids]}`: clients use that to say who will be stopped before asking. |
 | `POST control/read-now` | `chat` | → `{"ok": true, "text"}`: interrupts what Aetheris is doing and answers every waiting message now. |
 
+**The control service.** `control/hold`, `control/stop-agents` and `GET control/health` are sent by the web server to
+the backend's control service first (`aetheris/control_service.py`: a tiny process beside the orchestrator, same
+paths and token, `AETHERIS_CONTROL_URL`, default `AETHERIS_API_URL` on port 8788), with an 8 s timeout; when it can't
+be reached (or answers `404`/`405`: not installed or older) the orchestrator's own route answers. The response header
+`x-aetheris-control` says which (`service` / `brain`). The control service asks the orchestrator first and, when it
+doesn't answer in 3 s or its turn is still running 5 s later, acts on the real processes:
+
+| Route (control service) | What |
+|---|---|
+| `POST control/hold` `{"action": "stop"}` | → `{"ok", "path": "brain" \| "forced", "killed": [pids], "restarted", "hold", "text"}`. `forced`: the orchestrator's own Claude Code processes were SIGKILLed, the hold set in its database, and (unresponsive: 3 failed health checks in 6 s) the orchestrator restarted hard. `text` says honestly what happened; clients show it as it is. `ok: false` = nothing could be done (`text` says why). |
+| `POST control/hold` `{"action": "resume"}` | → `{"ok", "path", "hold", "text"}`; the hold is cleared in the database when the orchestrator doesn't answer. |
+| `POST control/stop-agents` `{"confirm"}` | → `{"ok", "path": "brain+sweep" \| "sweep", "stopped": [ids], "hosts": [{"host", "killed", "left"}], "pending", "text"}`: the orchestrator's stop, then every agent process on every worker host killed directly, records marked stopped. `ok: false` = processes are left (`text` names the hosts). `409 {"error", "would_stop"}` as above. |
+| `GET control/health` | → `{"ok", "service": "control", "brain": {"healthy", "fails", "pid", "cpu", "restarts", "last_restart", …}}` (its watchdog restarts an orchestrator that fails 4 health checks 15 s apart). |
+
 The stream carries `control` events on thread `main` (`{"hold": {…}}` and/or `{"inbox": {"pending", "busy"}}`), which
 update the same state sooner, and live-only `notice` events on `main` that acknowledge a control ("Got it — …").
 

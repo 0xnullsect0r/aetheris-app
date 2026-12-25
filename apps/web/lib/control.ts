@@ -94,8 +94,14 @@ export function runningAgents<T extends { kind: string; archived?: boolean; work
   return (threads ?? []).filter((t) => t.kind === "project" && !t.archived && stoppable(t.worker));
 }
 
-/** The short result of "Stop Aetheris" (POST control/hold {action: "stop"} → {killed, tools, dropped}). */
+/**
+ * The short result of "Stop Aetheris". The control service answers {ok, path: "brain"|"forced", killed: [pids],
+ * restarted, text}: its `text` says honestly what happened (the orchestrator stopped itself, or its processes were
+ * killed and it was restarted), and is shown as it is. The orchestrator's own route answers {killed: boolean, tools,
+ * dropped}.
+ */
 export function stopResult(d: Record<string, unknown>): string {
+  if (typeof d.text === "string" && d.text.trim()) return d.text.trim();
   if (typeof d.killed !== "boolean") return "Stopped.";   // an older backend: a hold, no kill report
   if (!d.killed) return "Nothing was running.";
   const tools = num(d.tools);

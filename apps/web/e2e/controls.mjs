@@ -3,6 +3,10 @@
 // The owner's controls over Aetheris end to end against the mock backend (docs/protocol.md, "Owner controls"):
 //   MOCK_PORT=8797 MOCK_PENDING=2 node scripts/mock-backend.mjs; pnpm dev -p 3100
 //   BASE=http://localhost:3100 OUT=/tmp node e2e/controls.mjs
+// With the control service stand-in (Stop goes there first; the brain's own route is the fallback):
+//   MOCK_PORT=8797 MOCK_CONTROL_PORT=8798 MOCK_WEDGED=1 MOCK_PENDING=2 node scripts/mock-backend.mjs
+//   AETHERIS_API_URL=http://localhost:8797 AETHERIS_CONTROL_URL=http://localhost:8798 pnpm dev -p 3100
+//   BASE=http://localhost:3100 WEDGED=1 node e2e/controls.mjs   (Stop shows the forced result's honest text)
 // Desktop: "2 messages waiting · Read now" in the main conversation; the inspector's Thread tab (main) has Stop
 // Aetheris (at once, a short result) → Resume, and Stop all agents (asks first, listing the running agents); a running
 // agent has Stop agent in its Thread tab and Stop in its header; the sidebar has no stop buttons. Phone: Stop Aetheris
@@ -54,7 +58,9 @@ check(!(await page.isVisible(".ctl-inbox:has-text('waiting · ')")) && !(await p
 // Stop Aetheris: at once (a hard kill of the turn), a short result, then Resume while the hold is on
 await page.click(".ctl-panel button:has-text('Stop Aetheris')");
 await page.waitForSelector(".ctl-panel__note", { timeout: 8000 });
-check(/Stopped|Nothing was running/.test(await page.locator(".ctl-panel__note").innerText()), "desktop: Stop Aetheris says what it did");
+const stopNote = await page.locator(".ctl-panel__note").innerText();
+check(/Stopped|Nothing was running|restarted hard|Killed/.test(stopNote), `desktop: Stop Aetheris says what it did (${stopNote.slice(0, 80)})`);
+if (process.env.WEDGED === "1") check(/didn't answer/.test(stopNote) && /restarted hard/.test(stopNote), "desktop: a wedged brain's forced stop is reported honestly");
 await page.waitForSelector(".ctl-hold", { timeout: 8000 });
 check(await page.isVisible(".dk-status__hold"), "desktop: the status bar says on hold");
 await page.screenshot({ path: `${OUT}/controls-on-hold.png` });

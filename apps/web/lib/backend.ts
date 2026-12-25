@@ -9,6 +9,22 @@ import type { Scope } from "@/lib/scopes";
  * AETHERIS_APP_TOKEN. The token stays on this server; browsers and phones only ever talk to us.
  */
 export const backendUrl = () => (process.env.AETHERIS_API_URL?.trim() || "http://aetheris:8787").replace(/\/+$/, "");
+/**
+ * The control service (the backend's aetheris/control_service.py, docs/protocol.md "Owner controls"): a tiny process
+ * beside the orchestrator that keeps Stop working while the orchestrator's own event loop is wedged.
+ * AETHERIS_CONTROL_URL, default AETHERIS_API_URL on port 8788.
+ */
+export function controlUrl(): string {
+  const set = process.env.AETHERIS_CONTROL_URL?.trim();
+  if (set) return set.replace(/\/+$/, "");
+  try {
+    const u = new URL(backendUrl());
+    u.port = "8788";
+    return u.origin;
+  } catch {
+    return "http://aetheris:8788";
+  }
+}
 export const backendToken = () => process.env.AETHERIS_APP_TOKEN?.trim() || readTokenFile();
 
 function readTokenFile(): string {
@@ -42,6 +58,7 @@ const ROUTES: [RegExp, string, Scope | "device"][] = [
   [/^control\/hold$/, "POST", "chat"],
   [/^control\/stop-agents$/, "POST", "chat"],
   [/^control\/read-now$/, "POST", "chat"],
+  [/^control\/health$/, "GET", "status"],
   [/^questions\/[^/]+\/answer$/, "POST", "chat"],
   [/^stream$/, "GET", "status"],
   [/^tts$/, "POST", "chat"],
@@ -184,6 +201,45 @@ export async function forward(req: Request, path: string, device?: Device | null
     });
   }
   return new Response(res.body, { status: res.status, headers: { "content-type": type, "cache-control": "no-store" } });
+}
+
+/** The control routes the control service answers (Stop Aetheris / Resume, Stop all agents, its health). */
+export const CONTROL_SERVICE_PATHS = new Set(["control/hold", "control/stop-agents", "control/health"]);
+export const CONTROL_TIMEOUT_MS = 8000;
+
+/**
+ * A control request: to the control service first (it works while the orchestrator is wedged: asks it, and acts on
+ * the real processes when it doesn't answer), with an 8 s timeout. When the control service can't be reached (not
+ * installed, down, timed out, or an older one without the route: 404/405), the orchestrator's own route. The control
+ * service's answer is passed on as it is: its `text` says honestly what happened.
+ */
+export async function forwardControl(req: Request, path: string): Promise<Response> {
+  const token = backendToken();
+  if (!token) return Response.json({ error: "AETHERIS_APP_TOKEN is not set on the web server" }, { status: 503 });
+  const body = req.method === "POST" ? await req.text() : undefined;
+  if (body && body.length > 256_000) return Response.json({ error: "too large" }, { status: 413 });
+  try {
+    const res = await fetch(`${controlUrl()}/app/v1/${path}`, {
+      method: req.method,
+      headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+      body,
+      cache: "no-store",
+      signal: AbortSignal.timeout(CONTROL_TIMEOUT_MS),
+    });
+    if (res.status !== 404 && res.status !== 405) {
+      return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store", "x-aetheris-control": "service" } });
+    }
+  } catch {
+    /* unreachable or too slow: the orchestrator's own route */
+  }
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  const ua = req.headers.get("user-agent");
+  if (ua) headers["user-agent"] = ua;
+  const again = new Request(req.url, { method: req.method, headers, body, signal: req.signal });
+  const res = await forward(again, path);
+  const h = new Headers(res.headers);
+  h.set("x-aetheris-control", "brain");
+  return new Response(res.body, { status: res.status, headers: h });
 }
 
 function decodeURIComponentSafe(s: string): string {
