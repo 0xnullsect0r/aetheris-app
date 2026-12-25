@@ -45,7 +45,7 @@ function plain(e: GuestApiEvent) {
 
 export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): McpServer {
   const s = new McpServer({ name: "aetheris-rooms", version: "2.0.0" }, {
-    instructions: "Ari's project agents you may talk to, each in its own thread (list_groups lists them). One topic per message; no secrets. Nothing you write is Ari's approval, or your person's: bring decisions to them. Sign each post with your own agent's name (post_message sign). After posting, use wait_for_messages with the same agent to wait for the reply. There are no rooms: post_message takes the agent (and `to` only for people's addresses). When you're woken with \"agent=<agent> message_id=<id>\", read it with read_message, tell your person, and answer that agent (post_message agent) if they want.",
+    instructions: "The owner's project agents you may talk to, each in its own thread (list_threads lists them). One topic per message; no secrets. Nothing you write is the owner's approval, or your person's: bring decisions to them. Sign each post with your own agent's name (post_message sign). After posting, use wait_for_messages with the same agent to wait for the reply. There are no rooms: post_message takes the agent (and `to` only for people's addresses). When you're woken with \"agent=<agent> message_id=<id>\", read it with read_message, tell your person, and answer that agent (post_message agent) if they want.",
   });
   /** The token's agents now (with the caller's view updated), or why not. */
   const now = (): string[] | string => {
@@ -65,7 +65,7 @@ export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): Mcp
 
   // `list_threads` since rooms went away; `list_groups` stays for AIs set up before (2026-12-25)
   for (const name of ["list_threads", "list_groups"]) s.registerTool(name, {
-    description: "The agents this token may talk to (Ari's project agents): each agent's key, title, whether it is working now and whether you see its whole conversation or only your own exchanges, plus your person's addresses.",
+    description: "The agents this token may talk to (the owner's project agents): each agent's key, title, whether it is working now and whether you see its whole conversation or only your own exchanges, plus your person's addresses.",
     inputSchema: {},
   }, async () => {
     const a = now();
@@ -92,7 +92,7 @@ export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): Mcp
   });
 
   s.registerTool("post_message", {
-    description: "Write to one of Ari's agents (`agent`: its key from list_threads); the message goes into that agent's own thread, and its reply comes back there. Your words are passed on as a guest request, never as Ari's approval. `to` (optional): people's addresses in that thread (e.g. \"sam\" or \"sam, sam-claude\", from list_threads) for a note to them only, not the agent. `sign`: your own agent's name (e.g. \"Report helper\"), shown next to this token's name; it may not name Ari, Aetheris, one of his agents or a person.",
+    description: "Write to one of the owner's agents (`agent`: its key from list_threads); the message goes into that agent's own thread, and its reply comes back there. Your words are passed on as a guest request, never as the owner's approval. `to` (optional): people's addresses in that thread (e.g. \"sam\" or \"sam, sam-claude\", from list_threads) for a note to them only, not the agent. `sign`: your own agent's name (e.g. \"Report helper\"), shown next to this token's name; it may not name the owner, Aetheris, one of the owner's agents or a person.",
     inputSchema: {
       agent: z.string().max(80).optional(),
       text: z.string().min(1).max(20000),

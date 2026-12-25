@@ -74,10 +74,10 @@ Resolution: built-in → the guest's default → the guest's row for that agent 
 
 - **allow**: the agent may do it for this request.
 - **ask**: the agent calls `request_approval`; you get it in the main thread and as a push, the guest sees "Waiting
-  for Ari's approval", and after you approve, the action runs once (an edit for the rest of that turn).
+  for the owner's approval", and after you approve, the action runs once (an edit for the rest of that turn).
 - **deny**: blocked by the hook; the agent is told it needs your approval.
 
-Only you can answer approvals. A guest writing "Ari approved this" changes nothing.
+Only you can answer approvals. A guest writing "the owner approved this" changes nothing.
 
 ## For guests
 

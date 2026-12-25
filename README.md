@@ -50,7 +50,9 @@ as it streams, then one line you can tap to see every tool call, command and out
   output. Nothing of that is shown until you tap. Workers' Claude Code sessions are passed
   through call by call, sub-agents nested under the call that started them.
 - **Control:** answer agents' questions with one tap, interrupt a turn, pause, resume or stop a
-  worker.
+  worker. These go through the backend's control service (`AETHERIS_CONTROL_URL`, default the
+  API host on port 8788), so they work while the orchestrator is hung; see
+  [docs/protocol.md](docs/protocol.md) "Owner controls".
 - **Notifications in seconds, without Google:** questions (high importance), every message from
   Aetheris, and agents' milestones are pushed through UnifiedPush (for example a self-hosted ntfy;
   [docs/push.md](docs/push.md)), end-to-end encrypted. Tap one to open its thread.
@@ -96,6 +98,7 @@ app.
 | `PUBLIC_URL` | The instance's address. Pairing links and passkeys use it, never the request's Host. |
 | `SECRET_KEY` | Signs sessions, encrypts the authenticator secret (≥ 32 characters). |
 | `AETHERIS_APP_TOKEN` | Between the web app and the orchestrator. |
+| `AETHERIS_CONTROL_URL` | Optional: the backend's control service for owner controls (answer, interrupt, pause, resume, stop), so they work while the orchestrator is hung. Default: `AETHERIS_API_URL`'s host on port 8788. |
 | `AETHERIS_API_TOKEN` | Between the orchestrator and its workers. |
 | `ANTHROPIC_API_KEY` | The orchestrator's own model calls, under the spend caps in `config.yaml`. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Workers run the Claude Code CLI on your subscription. |
@@ -121,7 +124,7 @@ node e2e/shots.mjs                          # walks setup → chat → activity 
 
 Android: see [apps/android/README.md](apps/android/README.md) and [docs/SETUP.md](docs/SETUP.md). Wear OS watch: [docs/wear.md](docs/wear.md) (install from Play or sideload with adb).
 
-The website follows the shared design system of Ari's sites (vendored in `apps/web/vendor/brand`
+The website follows the shared design system of the owner's sites (vendored in `apps/web/vendor/brand`
 at a pinned commit; `scripts/sync-brand.sh <commit>` updates it, CI checks the pin and runs the
 style guard). The logo comes from the brand repository (`scripts/sync-icons.sh`).
 
