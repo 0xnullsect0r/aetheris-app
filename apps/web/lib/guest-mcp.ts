@@ -138,10 +138,11 @@ export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): Mcp
   }, async ({ agent, after_id, timeout_s }) => {
     const end = Date.now() + (timeout_s ?? 30) * 1000;
     let after = after_id;
+    // one read per call, not per poll: a long wait mustn't use up (and lock) the token's hourly reads
+    if (readLimit(c)) return fail("Too many reads; wait a while.");
     for (;;) {
       const p = pick(agent);
       if (typeof p !== "string") return fail(p.error);
-      if (readLimit(c)) return fail("Too many reads; wait a while.");
       const ev = await fetchThread(p, after, 100);
       if (ev?.length) {
         after = Math.max(after, ...ev.map((e) => e.id ?? 0));

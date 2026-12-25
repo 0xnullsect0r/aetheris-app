@@ -29,7 +29,10 @@ export function postLimit(c: GuestCaller, agent: string, ip: string): NextRespon
   const L = limits();
   const ok = c.kind === "guest"
     ? allowAttempt(`gmsg10:${c.guest.id}`, L.guest.per10m, 10 * 60_000) && allowAttempt(`gmsgday:${c.guest.id}`, L.guest.perDay, 86_400_000)
-    : allowAttempt(`tmsgh:${c.token.id}`, L.token.perHour, 3_600_000) && allowAttempt(`tmsgday:${c.token.id}`, L.token.perDay, 86_400_000);
+    // a token's posts count against its guest's own daily limit too (keyed on the guest: rotating or adding tokens
+    // doesn't reset it)
+    : allowAttempt(`tmsgh:${c.token.id}`, L.token.perHour, 3_600_000) && allowAttempt(`tmsgday:${c.token.id}`, L.token.perDay, 86_400_000)
+      && allowAttempt(`gmsgday:${c.guest.id}`, L.guest.perDay, 86_400_000);
   if (ok) return null;
   audit("guest.rate_limited", c.kind === "token" ? `token ${c.token.id} post` : "post", ip, { actor: actorId(c), group: agent });
   return NextResponse.json({ error: "Too many messages. Wait a while." }, { status: 429 });

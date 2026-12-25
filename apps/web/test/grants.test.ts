@@ -133,6 +133,18 @@ describe("guests admin", () => {
     expect((lastPut(add.id) as { permissions: { agents: unknown } }).permissions.agents).toEqual({});
   });
 
+  it("the owner's token-create checks the name too: not the owner, an agent or another guest (422)", async () => {
+    const add = await (await guestsApi({ action: "create", name: "Guest A", agents: ["launcher"] })).json();
+    await guestsApi({ action: "create", name: "Sam" });
+    await fresh();
+    for (const name of ["Ari", "Ari's helper", "Aetheris", "launcher", "Sam", "Sam's Claude", "Guest A", "Admin bot", "Bob (agent)"]) {
+      const r = await guestsApi({ action: "token-create", id: add.id, name });
+      expect(r.status, name).toBe(422);
+    }
+    expect((await import("@/lib/grants")).listTokens()).toHaveLength(0);
+    expect((await guestsApi({ action: "token-create", id: add.id, name: "Guest A's Claude" })).status).toBe(200);
+  });
+
   it("a token's agents are within its guest's; losing a grant cuts the token off from it too", async () => {
     const add = await (await guestsApi({ action: "create", name: "Guest A", agents: ["launcher", "docker-stack"] })).json();
     await fresh();

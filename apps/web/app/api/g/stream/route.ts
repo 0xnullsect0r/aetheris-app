@@ -14,8 +14,9 @@ export async function GET(req: Request) {
   if (isGuestResponse(c)) return c;
   const u = new URL(req.url);
   const since = u.searchParams.get("after") ?? req.headers.get("last-event-id");
+  // signing out (revoked_sessions), a new session generation or suspension ends a running stream
   const allowed = c.kind === "guest"
-    ? () => (stillActive(c.guest.id, c.session.guest.session_gen) ? guestAgents(c.guest.id) : null)
+    ? () => (stillActive(c.guest.id, c.session.guest.session_gen, c.session.jti) ? guestAgents(c.guest.id) : null)
     : () => tokenAgentsNow(c.token.id);   // a token: active, unexpired, its guest active, its agents within the guest's
   return guestStream(c, since, req.signal, allowed);
 }
