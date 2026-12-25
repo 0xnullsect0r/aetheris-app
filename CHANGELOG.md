@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.39 (2026-12-25)
+
+- Owner controls (Stop Aetheris, Resume, Stop all agents) go to the orchestrator's separate control service first, so they work while the orchestrator itself is hung; the app falls back to the orchestrator's own route if the control service can't be reached, and shows the measured result as is (what was killed on each host and what is left)
+
 ## v0.5.38 (2026-12-25)
 
 - Fixed: an agent the sidebar listed as stopped, suspended or new could still show "working" inside its thread. The backend can leave a turn open (a start that waited for capacity and failed, a kill or restart without a turn end); an agent's open turn now reads as interrupted once the agent isn't working and the turn has been quiet for 90 s, or as soon as a later turn of the same agent has ended, so the thread, its header and Interrupt agree with the list (desktop and phone-width web)
