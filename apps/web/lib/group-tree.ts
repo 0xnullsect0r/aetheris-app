@@ -20,3 +20,17 @@ export function buildTree<G extends TreeGroup>(groups: G[]): TreeNode<G>[] {
 
 /** Every project that is an agent of some group. */
 export const groupedProjects = (groups: TreeGroup[]) => new Set(groups.flatMap((g) => g.agents));
+
+/** For each agent, the one group it shows under: the deepest that has it (ties: the first in tree order). */
+export function homeGroups(groups: TreeGroup[]): Map<string, string> {
+  const home = new Map<string, { gid: string; depth: number }>();
+  const walk = (n: TreeNode, depth: number) => {
+    for (const p of n.group.agents) {
+      const h = home.get(p);
+      if (!h || depth > h.depth) home.set(p, { gid: n.group.id, depth });
+    }
+    n.children.forEach((c) => walk(c, depth + 1));
+  };
+  buildTree(groups).forEach((r) => walk(r, 0));
+  return new Map([...home].map(([p, h]) => [p, h.gid]));
+}

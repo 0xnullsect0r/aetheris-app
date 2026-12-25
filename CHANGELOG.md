@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.30 (2026-12-24)
+
+- One agent, one group per person: the admin refuses a change that would give a guest the same agent in two of their groups (and lists any existing clash); every sidebar shows an agent once, under its deepest group
+
 ## v0.5.29 (2026-12-24)
 
 - Guests get the owner's full desktop workspace on wide screens (the same components, in guest mode: only their groups' agents, no main chat, controls, commands, usage or voice)

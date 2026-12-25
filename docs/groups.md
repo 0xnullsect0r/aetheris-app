@@ -24,6 +24,9 @@ Settings → **Guests & groups**:
   them out everywhere and closes their open rooms within seconds (reversible); **Revoke** also removes their
   passkeys, password, invite links, memberships and agent tokens. The rooms' history stays.
 - **Agent tokens**: per guest, for their own AI (see [guest-agent.md](guest-agent.md)).
+- **One agent, one group per person**: a guest never has the same agent in two of their groups (the page refuses
+  such a change and lists any clash already in the data). Different people's groups may share an agent; on your own
+  screen every agent still shows once, under its deepest group.
 - **Permissions**: a matrix per group: rows are actions, columns the group default and each guest. Empty cells
   inherit (a guest from the group default, the default from the built-in one).
 

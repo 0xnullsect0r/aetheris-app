@@ -72,9 +72,38 @@ export function setRules(id: string, rules: string) {
   run("UPDATE groups SET rules = ? WHERE id = ?", rules.replace(/\u0000/g, "").slice(0, 8000), id);
 }
 
+/**
+ * One agent, one group per person (Ari, 2026-12-24): a guest never has the same agent in two of their groups, so an
+ * agent never shows twice on their screen. -> the clashes ("<guest>: <agent> in <group> and <group>"), empty if none.
+ */
+export function clashes(over: { gid?: string; agents?: string[]; guestId?: number; groups?: string[] } = {}): string[] {
+  const agentsOf = (gid: string) => (gid === over.gid && over.agents ? over.agents : all<{ project: string }>("SELECT project FROM group_agents WHERE group_id = ?", gid).map((r) => r.project));
+  const out: string[] = [];
+  for (const g of all<{ id: number; name: string }>("SELECT id, name FROM guests WHERE status = 'active'")) {
+    const gids = g.id === over.guestId && over.groups ? over.groups : guestGroupIds(g.id);
+    const seen = new Map<string, string>();
+    for (const gid of gids) {
+      for (const p of agentsOf(gid)) {
+        const first = seen.get(p);
+        if (first && first !== gid) out.push(`${g.name}: ${p} in ${getGroup(first)?.name ?? first} and ${getGroup(gid)?.name ?? gid}`);
+        else seen.set(p, gid);
+      }
+    }
+  }
+  return out;
+}
+
+/** Throws when the change would give a guest the same agent in two groups (and there was no such clash before). */
+function guardClashes(over: Parameters<typeof clashes>[0]) {
+  const before = new Set(clashes());
+  const fresh = clashes(over).filter((c) => !before.has(c));
+  if (fresh.length) throw new Error(`One agent can be in only one of a person's groups: ${fresh.join("; ")}`);
+}
+
 /** Replaces the group's agents. The default agent stays only if it is still in the group. */
 export function setAgents(id: string, projects: string[]) {
   const ps = [...new Set(projects.map((p) => p.trim()).filter((p) => PROJECT_KEY.test(p)))].slice(0, 50);
+  guardClashes({ gid: id, agents: ps });
   tx(() => {
     run("DELETE FROM group_agents WHERE group_id = ?", id);
     for (const p of ps) run("INSERT INTO group_agents (group_id, project) VALUES (?, ?)", id, p);
@@ -116,6 +145,7 @@ export const guestGroupIds = (guestId: number): string[] =>
 
 export function setGuestGroups(guestId: number, gids: string[]): { added: string[]; removed: string[] } {
   const want = new Set(gids.filter((g) => one("SELECT 1 AS x FROM groups WHERE id = ?", g)));
+  guardClashes({ guestId, groups: [...want] });
   const have = new Set(guestGroupIds(guestId));
   const added = [...want].filter((g) => !have.has(g));
   const removed = [...have].filter((g) => !want.has(g));

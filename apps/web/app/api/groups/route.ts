@@ -73,7 +73,11 @@ export async function POST(req: Request) {
       log("group.deleted", g.name, g.id);
       break;
     case "agents":
-      setAgents(g.id, b.projects);
+      try {
+        setAgents(g.id, b.projects);
+      } catch (e) {
+        return NextResponse.json({ error: (e as Error).message }, { status: 409 });
+      }
       log("group.agents", b.projects.join(", "), g.id);
       break;
     case "default":

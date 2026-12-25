@@ -41,6 +41,7 @@ export interface AdminState {
   projects: { project: string; title: string; archived: boolean }[];
   actions: string[];
   builtin: Record<string, Mode>;
+  clashes: string[];
 }
 
 const when = (ts: number | null) => (ts ? new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "never");
@@ -149,6 +150,12 @@ export function GuestsAdmin({ initial }: { initial: AdminState }) {
         </div>
       ) : null}
 
+      {s.clashes.length ? (
+        <div className="card mb-6" role="alert">
+          <p className="err font-bold">One agent can be in only one of a person&apos;s groups. Fix these by removing the agent from one group:</p>
+          <ul className="text-sm">{s.clashes.map((c) => <li key={c}>{c}</li>)}</ul>
+        </div>
+      ) : null}
       <Section label="Groups">
         <NewGroup busy={busy} onCreate={(name) => G({ action: "create", name }, `Group ${name} created`)} />
         {s.groups.length === 0 ? <p className="text-paper">No groups yet. A group is a set of agents with one shared room.</p> : null}

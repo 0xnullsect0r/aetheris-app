@@ -52,7 +52,13 @@ export async function POST(req: Request) {
   const extra: Record<string, unknown> = {};
   if (b.action === "create") {
     const g = createGuest(b.name, b.email);
-    const { added } = setGuestGroups(g.id, b.groups);
+    let added: string[];
+    try {
+      ({ added } = setGuestGroups(g.id, b.groups));
+    } catch (e) {
+      revokeGuest(g.id);
+      return NextResponse.json({ error: (e as Error).message }, { status: 409 });
+    }
     log("guest.created", `${g.name} → ${added.join(", ") || "no groups"}`, g.id);
     const inv = issueInvite(g.id);
     extra.invite = { url: `${publicUrl(req)}/invite/${inv.token}`, expires_at: inv.expires_at };
@@ -83,7 +89,12 @@ export async function POST(req: Request) {
       log("guest.renamed", `${g.name} → ${b.name}`, g.id);
       break;
     case "groups": {
-      const { added, removed } = setGuestGroups(g.id, b.groups);
+      let added: string[], removed: string[];
+      try {
+        ({ added, removed } = setGuestGroups(g.id, b.groups));
+      } catch (e) {
+        return NextResponse.json({ error: (e as Error).message }, { status: 409 });
+      }
       touched = removed;
       for (const x of added) log("guest.group_added", g.name, g.id, x);
       for (const x of removed) log("guest.group_removed", g.name, g.id, x);

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import "server-only";
 import { backendJson } from "@/lib/backend";
-import { ACTIONS, BUILTIN, guestGroupIds, listGroups, listTokens, permissionRows, syncState } from "@/lib/groups";
+import { ACTIONS, BUILTIN, clashes, guestGroupIds, listGroups, listTokens, permissionRows, syncState } from "@/lib/groups";
 import { listGuests, pendingInvite } from "@/lib/guests";
 
 type Thread = { id: string; kind?: string; project?: string | null; title?: string; archived?: boolean; worker?: { busy?: boolean } | null };
@@ -21,6 +21,8 @@ export async function adminState() {
     guests: listGuests().map((g) => ({ ...g, groups: guestGroupIds(g.id), invite: pendingInvite(g.id), tokens: listTokens(g.id) })),
     projects: await knownProjects(),
     actions: [...ACTIONS] as string[],
+    /** Agents a guest has in two of their groups (break the one-agent-one-group rule; fix by removing one). */
+    clashes: clashes(),
     builtin: BUILTIN,
   };
 }

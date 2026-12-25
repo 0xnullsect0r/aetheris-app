@@ -44,7 +44,7 @@ const other = `other-${run}`;
 check((await api("/api/groups", { action: "create", name: `Family ${run}`, id: fam })).status === 200, "owner creates a group");
 await api("/api/groups", { action: "agents", gid: fam, projects: ["lapboard", "aetheris-app"] });
 await api("/api/groups", { action: "create", name: `LGI ${run}`, id: lgi });
-await api("/api/groups", { action: "agents", gid: lgi, projects: ["infra", "lapboard"] });
+await api("/api/groups", { action: "agents", gid: lgi, projects: ["infra"] });
 check((await api("/api/groups", { action: "parent", gid: lgi, parent: fam })).status === 200, "a subgroup inside the group");
 check((await api("/api/groups", { action: "parent", gid: fam, parent: lgi })).status === 400, "no cycles");
 await api("/api/groups", { action: "create", name: `Other ${run}`, id: other });

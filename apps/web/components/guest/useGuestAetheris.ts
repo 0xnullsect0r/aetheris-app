@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ThreadInfo, useAetheris } from "@/components/chat/useAetheris";
+import { homeGroups } from "@/lib/group-tree";
 import { addPending, apply, emptyThread, markFailed, type AeEvent, type Attachment, type ThreadState } from "@/lib/timeline";
 
 /**
@@ -111,7 +112,9 @@ export function useGuestAetheris(groups: GuestGroup[]): App {
       }
       return out.join(" › ");
     };
-    return groups.flatMap((g) => g.agents.map((a): ThreadInfo => {
+    // one agent, one conversation on the screen: the agent's home group (lib/group-tree.ts homeGroups)
+    const home = homeGroups(groups.map((g) => ({ id: g.id, name: g.name, parent_id: g.parent_id, agents: g.agents.map((a) => a.project) })));
+    return groups.flatMap((g) => g.agents.filter((a) => home.get(a.project) === g.id).map((a): ThreadInfo => {
       const id = chatId(g.id, a.project);
       const msgs = (events[id] ?? []).filter((e) => e.kind === "message");
       const l = msgs.at(-1);

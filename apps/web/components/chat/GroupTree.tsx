@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 "use client";
 
-import { buildTree, type TreeGroup, type TreeNode } from "@/lib/group-tree";
+import { buildTree, homeGroups, type TreeGroup, type TreeNode } from "@/lib/group-tree";
 
 /**
  * Groups as a collapsible tree in a sidebar: each group, its subgroups nested inside, and its agents (docs/groups.md).
@@ -16,6 +16,11 @@ export function GroupTree<G extends TreeGroup>({ groups, agent, room, empty, lab
   empty?: React.ReactNode;
   label?: string;
 }) {
+  // One agent appears once on a screen (Ari, 2026-12-24): under the deepest group that has it (ties: the first in tree
+  // order), even if the data still has it in two groups.
+  const roots = buildTree(groups);
+  const home = homeGroups(groups);
+  const shown = (g: G) => g.agents.filter((p) => home.get(p) === g.id);
   const Node = ({ n, depth }: { n: TreeNode<G>; depth: number }) => (
     <details className="g-tree" open data-depth={depth} data-group={n.group.id}>
       <summary className={label}>
@@ -24,11 +29,11 @@ export function GroupTree<G extends TreeGroup>({ groups, agent, room, empty, lab
       </summary>
       <div className="g-tree__body">
         {room ? room(n.group) : null}
-        {n.group.agents.map((p) => <div key={p} className="g-tree__agent" data-agent={p}>{agent(n.group, p)}</div>)}
+        {shown(n.group).map((p) => <div key={p} className="g-tree__agent" data-agent={p}>{agent(n.group, p)}</div>)}
         {n.children.map((c) => <Node key={c.group.id} n={c} depth={depth + 1} />)}
-        {!n.group.agents.length && !n.children.length ? empty ?? null : null}
+        {!shown(n.group).length && !n.children.length ? empty ?? null : null}
       </div>
     </details>
   );
-  return <>{buildTree(groups).map((n) => <Node key={n.group.id} n={n} depth={0} />)}</>;
+  return <>{roots.map((n) => <Node key={n.group.id} n={n} depth={0} />)}</>;
 }

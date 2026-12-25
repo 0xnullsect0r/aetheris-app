@@ -196,3 +196,42 @@ describe("the group tree", () => {
     expect(cyc).toEqual([]); // a cycle can't be saved (setParent refuses it); if it ever existed, nothing loops
   });
 });
+
+describe("one agent, one group per person", () => {
+  beforeEach(owner);
+
+  it("refuses a change that gives a guest the same agent in two groups; an old clash doesn't block other edits", async () => {
+    await groupsApi({ action: "create", name: "Andrew", id: "andrew" });
+    await groupsApi({ action: "agents", gid: "andrew", projects: ["cei", "docker-stack"] });
+    await groupsApi({ action: "create", name: "LGI", id: "lgi" });
+    await groupsApi({ action: "agents", gid: "lgi", projects: ["launcher"] });
+    const a = await (await guestsApi({ action: "create", name: "Guest A", groups: ["andrew", "lgi"] })).json();
+    // adding an agent the guest already has in another group: 409
+    const r = await groupsApi({ action: "agents", gid: "lgi", projects: ["launcher", "docker-stack"] });
+    expect(r.status).toBe(409);
+    expect((await r.json()).error).toContain("Guest A: docker-stack in Andrew and LGI");
+    // a group of another person may have the same agent
+    await groupsApi({ action: "create", name: "Other", id: "other" });
+    expect((await groupsApi({ action: "agents", gid: "other", projects: ["docker-stack"] })).status).toBe(200);
+    // …but putting Guest A in it too is refused
+    expect((await guestsApi({ action: "groups", id: a.id, groups: ["andrew", "lgi", "other"] })).status).toBe(409);
+    // a new guest whose groups would clash: refused, and not left behind
+    expect((await guestsApi({ action: "create", name: "Guest B", groups: ["andrew", "other"] })).status).toBe(409);
+    // an existing clash (made directly in the database) is reported, and unrelated edits still work
+    const { run } = await import("@/lib/db");
+    run("INSERT INTO group_agents (group_id, project) VALUES ('lgi', 'cei')");
+    const { clashes } = await import("@/lib/groups");
+    expect(clashes()).toEqual(["Guest A: cei in Andrew and LGI"]);
+    expect((await groupsApi({ action: "agents", gid: "andrew", projects: ["cei", "docker-stack", "archive"] })).status).toBe(200);
+    expect((await (await import("@/app/api/groups/route")).GET()).status).toBe(200);
+  });
+
+  it("the tree shows an agent once, under its deepest group", async () => {
+    const { homeGroups } = await import("@/lib/group-tree");
+    const home = homeGroups([
+      { id: "andrew", name: "Andrew", parent_id: null, agents: ["cei", "lackner-boot", "sixinone-docker"] },
+      { id: "lackner-lgi", name: "Lackner/LGI", parent_id: "andrew", agents: ["lackner-boot", "sixinone-docker"] },
+    ]);
+    expect(Object.fromEntries(home)).toEqual({ cei: "andrew", "lackner-boot": "lackner-lgi", "sixinone-docker": "lackner-lgi" });
+  });
+});
