@@ -8,6 +8,8 @@ import { stateWord, threadState, type ReceiptActions } from "@/components/chat/C
 import type { ThreadInfo } from "@/components/chat/useAetheris";
 import type { App, PaneHandle } from "@/components/desktop/context";
 import { Prompt, type PromptHandle } from "@/components/desktop/Prompt";
+import { useMode } from "@/components/desktop/mode";
+import { pickedTo, ToPicker } from "@/components/guest/ToPicker";
 import { SpinnerLine, TranscriptItem } from "@/components/desktop/Transcript";
 import { InterruptIcon, StopIcon, XIcon } from "@/components/icons";
 import { HoldBanner, InboxBar } from "@/components/chat/Controls";
@@ -57,6 +59,10 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
   const items = state?.items ?? [];
   const controls = useControls();
   const ws = useWorkspace();
+  const mode = useMode();
+  // a guest's "To: <agent> ▾": the agent, or people in its thread for a note to them (docs/guests.md)
+  const people = agentChat && mode.guest?.recipients ? mode.guest.recipients(id) : [];
+  const [guestTo, setGuestTo] = useState("");
 
   useEffect(() => {
     void app.ensureLoaded(id);
@@ -205,7 +211,9 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
       {info?.kind === "main" ? <InboxBar c={controls} variant="desk" /> : null}
       {agentChat && info.archived ? (
         <p className="g-readonly" role="note">You can read this conversation but not write in it.</p>
-      ) : <Prompt
+      ) : <>
+      {agentChat ? <ToPicker agent={info.title} options={people} value={guestTo} onChange={setGuestTo} /> : null}
+      <Prompt
         ref={prompt}
         thread={id}
         project={project ? info?.title ?? "project" : null}
@@ -213,13 +221,18 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
         workerLabel={project && info?.worker ? `(${info.worker.kind} ${info.worker.id})` : null}
         onSend={(text, to, attachments) => {
           atBottom.current = true;
-          void app.send(id, text, to, attachments);
+          const p = agentChat ? pickedTo(people, guestTo) : {};
+          if (p.to) {
+            // the guest's send (useGuestAetheris GuestSend) takes people's addresses as `to`, and the tag's name
+            void (app.send as unknown as (id: string, text: string, to?: string, atts?: typeof attachments, toName?: string) => Promise<unknown>)(id, text, p.to, attachments, p.name);
+            setGuestTo("");
+          } else void app.send(id, text, to, attachments);
         }}
         onCommand={(name, arg) => {
           if (name === "ask") atBottom.current = true;
           onCommand(id, name, arg);
         }}
-      />}
+      /></>}
     </section>
   );
 });

@@ -65,3 +65,18 @@
 
 /* ---- a conversation the guest can read but not write in */
 .g-readonly { flex: none; border-top: var(--border) solid var(--line-strong); padding: var(--space-3) var(--space-4); padding-bottom: max(var(--space-3), env(safe-area-inset-bottom)); font-size: 0.8125rem; color: var(--label); }
+
+/* ---- the connection badge while the orchestrator is behind: calm, not the red "offline" */
+.conn[data-ok="pending"]::before, .dk-status__conn[data-ok="pending"]::before { background: var(--label); animation: none; }
+
+/* ---- the guest composer's small "To: <agent> ▾" (a note to people in the thread instead of the agent) */
+.g-compose { flex: none; display: flex; flex-direction: column; }
+.g-to { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); padding: var(--space-1) var(--space-3) 0; font-family: var(--mono); font-size: 0.75rem; color: var(--label); min-width: 0; }
+.g-main .g-to { border-top: var(--border) solid var(--line-strong); background: var(--ink); }
+.g-main .g-to + .composer { border-top: 0; }
+.g-to__pick { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+.g-to select { appearance: none; -webkit-appearance: none; background: transparent; color: var(--bone); border: 0; font: inherit; padding: var(--space-1) 1.1rem var(--space-1) 0; min-height: 2rem; max-width: 60vw; text-overflow: ellipsis; cursor: pointer; }
+.g-to select:focus-visible { outline: var(--border) solid var(--line-strong); }
+.g-to__caret { position: absolute; right: 0; pointer-events: none; }
+.g-to[data-people] select { color: var(--accent-bright); }
+.g-to__hint { font-size: 0.6875rem; }

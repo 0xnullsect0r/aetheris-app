@@ -451,7 +451,10 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
         {prefs.insp ? <Splitter side="insp" width={inspW} at={vw - inspW} min={PANEL.insp.min} max={PANEL.insp.max} label="Resize the inspector" onChange={resize("inspW")} onReset={() => setPref({ inspW: null })} /> : null}
         {prefs.insp ? <Inspector app={app} thread={activeId} info={activeInfo} tab={tab} setTab={setTab} onClose={() => setPref({ insp: false })} corner={corner} /> : null}
         <footer className="dk-status" role="status" aria-label="Status">
-          <span className="dk-status__conn" data-ok={app.connected}>{app.connected ? "live" : "reconnecting"}</span>
+          {mode.guest?.backend === "pending" ? (
+            // the orchestrator is behind (the rail's "Backend update pending" note): one calm state, not "reconnecting" too
+            <span className="dk-status__conn" data-ok="pending">update pending</span>
+          ) : <span className="dk-status__conn" data-ok={app.connected}>{app.connected ? "live" : "reconnecting"}</span>}
           <span className="dk-status__strong">{instance || "Aetheris"}</span>
           {controls?.available && controls.state?.hold.active ? <span className="dk-status__hold" role="alert">on hold</span> : null}
           {controls?.available && controls.state?.main.pending ? <span className="dk-status__flag">{controls.state.main.pending} waiting</span> : null}

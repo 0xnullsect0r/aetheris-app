@@ -4,16 +4,18 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ago, ItemView, plain, type ReceiptActions } from "@/components/chat/ChatApp";
 import { Composer } from "@/components/chat/Composer";
 import { LiveWorkingRow } from "@/components/chat/TurnBlock";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
 import { DesktopApp } from "@/components/desktop/DesktopApp";
 import { ModeContext, type Mode } from "@/components/desktop/mode";
-import { useGuestAetheris, type GuestAgent } from "@/components/guest/useGuestAetheris";
+import { pickedTo, ToPicker } from "@/components/guest/ToPicker";
+import { useGuestAetheris, type GuestAgent, type GuestSend } from "@/components/guest/useGuestAetheris";
 import { BackIcon } from "@/components/icons";
 import { Mark } from "@/components/Mark";
+import { connState, recipients, type Recipient } from "@/lib/guest-threads";
 import type { Attachment, ThreadState } from "@/lib/timeline";
 
 /**
@@ -44,7 +46,8 @@ async function guestUpload(file: File): Promise<Attachment> {
   return att;
 }
 
-export function GuestApp({ me, meId, addresses, agents, backend = "ok" }: { me: string; meId?: string | number; addresses?: string[]; agents: GuestAgent[]; backend?: "ok" | "pending" | "down" }) {
+/** `addresses`: the guest's own person address(es) ("to you"); `own`: all their addresses (their AI's too), to write to. */
+export function GuestApp({ me, meId, addresses, own, agents, backend = "ok" }: { me: string; meId?: string | number; addresses?: string[]; own?: Recipient[]; agents: GuestAgent[]; backend?: "ok" | "pending" | "down" }) {
   const app = useGuestAetheris(agents);
   const pathname = usePathname();
   const parts = pathname.split("/").filter(Boolean).map((p) => decodeURIComponent(p)); // ["g", agent?]
@@ -52,10 +55,12 @@ export function GuestApp({ me, meId, addresses, agents, backend = "ok" }: { me: 
   const known = current ? app.threads?.find((t) => t.id === current) ?? null : null;
   const notice = backendNote(backend);
   const mode = useMemo((): Mode => ({
-    guest: { me, id: meId, addresses, uploader: guestUpload, notice },
+    guest: { me, id: meId, addresses, uploader: guestUpload, notice, backend, recipients: (agent) => recipients(agents, agent, own, addresses) },
     href: (id) => `/g/${encodeURIComponent(id)}`,
     settingsHref: "/g/account",
-  }), [me, meId, addresses, notice]);
+  }), [me, meId, addresses, notice, backend, agents, own]);
+  const conn = connState(backend, app.connected);
+  const send = app.send as unknown as GuestSend;
 
   const desk = useSyncExternalStore(subscribeDesk, () => matchMedia(DESKTOP).matches, () => false);
   if (desk) {
@@ -83,7 +88,7 @@ export function GuestApp({ me, meId, addresses, agents, backend = "ok" }: { me: 
           <div className="rail__head">
             <Mark size={22} />
             <span>Aetheris</span>
-            <span className="conn ml-auto" data-ok={app.connected} title={app.connected ? "Live" : "Reconnecting"}>{app.connected ? "live" : "offline"}</span>
+            <span className="conn ml-auto" data-ok={conn.ok} title={conn.title}>{conn.label}</span>
           </div>
           <div className="rail__list">
             {notice ? <p className="g-pending" role="status">{notice}</p> : null}
@@ -95,8 +100,8 @@ export function GuestApp({ me, meId, addresses, agents, backend = "ok" }: { me: 
           </div>
         </nav>
         {known ? (
-          <Conversation key={known.id} me={me} meId={meId} addresses={addresses} info={known} state={app.states[known.id]}
-            onSend={(t, atts) => void app.send(known.id, t, undefined, atts)} onOlder={() => void app.loadOlder(known.id)} />
+          <Conversation key={known.id} me={me} meId={meId} addresses={addresses} info={known} state={app.states[known.id]} people={mode.guest!.recipients!(known.id)}
+            onSend={(t, atts, to, toName) => void send(known.id, t, to, atts, toName)} onOlder={() => void app.loadOlder(known.id)} />
         ) : (
           <section className="main">
             {current ? (
@@ -111,7 +116,8 @@ export function GuestApp({ me, meId, addresses, agents, backend = "ok" }: { me: 
   );
 }
 
-function Conversation({ me, meId, addresses, info, state, onSend, onOlder }: { me: string; meId?: string | number; addresses?: string[]; info: ThreadInfo; state: ThreadState | undefined; onSend: (text: string, attachments: Attachment[]) => void; onOlder: () => void }) {
+function Conversation({ me, meId, addresses, info, state, people, onSend, onOlder }: { me: string; meId?: string | number; addresses?: string[]; info: ThreadInfo; state: ThreadState | undefined; people: Recipient[]; onSend: (text: string, attachments: Attachment[], to?: string, toName?: string) => void; onOlder: () => void }) {
+  const [to, setTo] = useState("");   // "": the agent
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const prevHeight = useRef(0);
@@ -166,11 +172,18 @@ function Conversation({ me, meId, addresses, info, state, onSend, onOlder }: { m
           {working ? <LiveWorkingRow activity="" label={info.title} /> : null}
         </div>
       </div>
-      {readOnly ? <p className="g-readonly" role="note">You can read this conversation but not write in it.</p> : <Composer project={false} dictation={false} draftKey={`guest:${info.id}`} placeholder={`Message ${info.title}`} uploader={guestUpload}
-        onSend={(text, _to, attachments) => {
-          atBottom.current = true;
-          onSend(text, attachments ?? []);
-        }} />}
+      {readOnly ? <p className="g-readonly" role="note">You can read this conversation but not write in it.</p> : (
+        <div className="g-compose">
+          <ToPicker agent={info.title} options={people} value={to} onChange={setTo} />
+          <Composer project={false} dictation={false} draftKey={`guest:${info.id}`} placeholder={pickedTo(people, to).name ? `Note to ${pickedTo(people, to).name}` : `Message ${info.title}`} uploader={guestUpload}
+            onSend={(text, _to, attachments) => {
+              atBottom.current = true;
+              const p = pickedTo(people, to);
+              onSend(text, attachments ?? [], p.to, p.name);
+              setTo("");   // back to the agent: a note to people is one message at a time
+            }} />
+        </div>
+      )}
     </section>
   );
 }
