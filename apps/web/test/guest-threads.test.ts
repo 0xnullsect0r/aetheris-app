@@ -61,3 +61,16 @@ describe("a guest's threads (docs/guests.md)", () => {
     expect(s.oldestId).toBe(5);   // the next `before` cursor is the lowest id, not the oldest time
   });
 });
+
+describe("a guest thread's last message with migrated rows and older pages", () => {
+  const thread = "project:docs";
+  const e = (id: number, ts: number, text: string): GuestEvent => ({ id, ts, thread, kind: "message", data: { role: "user", text } });
+
+  it("previews the newest by time but carries the highest id (the unread watermark), whatever the arrival order", () => {
+    // newest page (by id) with migrated rows on top, then an older page appended after it
+    const arrived = [e(10, 500, "live 1"), e(11, 600, "live 2"), e(20, 100, "copied 1"), e(21, 200, "copied 2"), e(5, 300, "older 1")];
+    expect(guestThreads(agents, { docs: arrived })[0].last).toEqual({ ts: 600, preview: "live 2", event_id: 21 });
+    // a genuinely new message: newer id and time, so it shows and counts as unread past 21
+    expect(guestThreads(agents, { docs: [...arrived, e(22, 700, "new")] })[0].last).toEqual({ ts: 700, preview: "new", event_id: 22 });
+  });
+});

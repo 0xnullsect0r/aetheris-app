@@ -42,13 +42,20 @@ export interface GuestThread {
   history: "full" | "own";
 }
 
-/** Every thread a guest sees: their agents, in the order given (the grants'), each with its last message. */
+/**
+ * Every thread a guest sees: their agents, in the order given (the grants'), each with its last message.
+ * `last` shows the newest message by time (events arrive in no useful order: older pages are appended after newer
+ * ones, and a row copied in from the old rooms has a high id but an old time), while its `event_id` is the highest
+ * message id the thread has: the unread watermark (DesktopApp) and the stream's resume point go by id.
+ */
 export function guestThreads(agents: GuestAgent[], events: Record<string, GuestEvent[]>, working: Record<string, boolean> = {}): GuestThread[] {
   return agents.map((a) => {
-    const l = (events[a.project] ?? []).filter((e) => e.kind === "message").at(-1);
+    const msgs = (events[a.project] ?? []).filter((e): e is GuestEvent & { id: number } => e.kind === "message" && e.id != null);
+    const l = msgs.length ? byTime(msgs).at(-1)! : null;
+    const top = msgs.reduce((m, e) => Math.max(m, e.id), 0);
     return {
       id: a.project, title: a.title || a.project, busy: working[a.project] ?? a.state === "working",
-      last: l && l.id != null ? { ts: l.ts, preview: String(l.data.text ?? ""), event_id: l.id } : null,
+      last: l ? { ts: l.ts, preview: String(l.data.text ?? ""), event_id: top } : null,
       history: a.history === "full" ? "full" : "own",
     };
   });

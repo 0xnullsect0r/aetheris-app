@@ -219,3 +219,55 @@ describe("rooms: who a message is from and to (docs/guests.md)", () => {
     expect(fromOthers(msg({ role: "user", text: "x", source: "group", actor: { type: "owner", name: "Ari" } }))).toBe(false);
   });
 });
+
+describe("rows migrated from the old rooms (new high ids, original old ts, data.migrated_from)", () => {
+  const thread = "project:docs";
+  const m = (id: number, ts: number, text: string, migrated = false, role = "user"): AeEvent =>
+    ({ id, ts, thread, kind: "message", data: { role, text, ...(migrated ? { migrated_from: { thread: "group:sam", id: id - 100 } } : {}) } });
+  const texts = (s: ThreadState) => s.items.map((i) => (i.type === "message" ? i.message.text : i.type));
+
+  it("the latest page renders by time; paging back by the lowest id skips and repeats nothing; live resumes past the highest id", () => {
+    // ids 1..12 are native (ts = 1000 + 10*id); 120..122 were copied in by the migration with ts from long ago
+    const native = Array.from({ length: 12 }, (_, k) => m(k + 1, 1000 + 10 * (k + 1), `n${k + 1}`));
+    const migrated = [m(120, 100, "old a", true), m(121, 200, "old b", true), m(122, 300, "old c", true)];
+    const all = [...native, ...migrated];
+    // the backend pages by id: newest page = the 6 highest ids, `before` = the 6 below that, …
+    const pageOf = (before: number | null, limit = 6) => {
+      const below = all.filter((e) => before == null || e.id! < before).sort((a, b) => a.id! - b.id!);
+      return { events: below.slice(-limit), more: below.length > limit };
+    };
+    let s = emptyThread();
+    let p = pageOf(null);
+    for (const e of p.events) s = apply(s, e);
+    s.more = p.more;
+    expect(texts(s)).toEqual(["old a", "old b", "old c", "n10", "n11", "n12"]);
+    expect(s.oldestId).toBe(10);
+    expect(s.newestId).toBe(122);
+    let guard = 0;
+    while (s.more && guard++ < 10) {
+      p = pageOf(s.oldestId);
+      // overlap with what is already shown (a retried page) is harmless
+      for (const e of [...p.events, migrated[0]]) s = apply(s, e);
+      s.more = p.more;
+    }
+    expect(texts(s)).toEqual(["old a", "old b", "old c", ...native.map((e) => (e.data as { text: string }).text)]);
+    expect(s.items).toHaveLength(all.length);
+    expect(s.oldestId).toBe(1);
+    // the live stream resumes after the highest id (122), so a genuinely new message (123) is neither missed nor doubled
+    expect(s.newestId).toBe(122);
+    s = apply(s, m(123, 2000, "new"));
+    s = apply(s, m(123, 2000, "new"));
+    s = apply(s, m(122, 300, "old c", true));   // a replayed migrated row stays where it was, once
+    expect(texts(s).slice(0, 3)).toEqual(["old a", "old b", "old c"]);
+    expect(texts(s).at(-1)).toBe("new");
+    expect(s.items).toHaveLength(all.length + 1);
+    expect(s.newestId).toBe(123);
+  });
+
+  it("a migrated row arriving after the newest message (higher id) still goes to its place in time", () => {
+    let s = emptyThread();
+    s = apply(s, m(50, 5000, "latest"));
+    s = apply(s, m(60, 400, "from the room", true, "assistant"));
+    expect(texts(s)).toEqual(["from the room", "latest"]);
+  });
+});
