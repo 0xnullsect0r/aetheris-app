@@ -10,7 +10,7 @@ import { clock, FRAMES, useTicker } from "@/components/chat/TurnBlock";
 import { useWorkspace } from "@/components/desktop/context";
 import { stallText, type Receipt } from "@/lib/receipts";
 import { useMode } from "@/components/desktop/mode";
-import { fmtSeconds, fromOthers, senderLabel, toTag, gerundAt, liveCounts, turnSummary, type Item, type Message, type Question, type Step, type ThinkingStep, type ToolStep, type Turn } from "@/lib/timeline";
+import { fmtSeconds, fromOthersFor, ownLabel, senderLabel, toTag, gerundAt, liveCounts, turnSummary, type Item, type Message, type Question, type Step, type ThinkingStep, type ToolStep, type Turn } from "@/lib/timeline";
 import { editDiff, outputPreview, repeatStamp, resultSummary, systemPreview, toolTitle, turnFlow, type Repeated } from "@/lib/workspace";
 
 /** Shared by the transcript and the inspector: an output, its first lines or all of it. */
@@ -238,8 +238,9 @@ export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canI
       return <p className="dt-notice" data-level={item.notice.level}>※ {item.notice.text} <span className="dt-notice__time">{clock(item.notice.ts)}</span></p>;
     case "message": {
       const m = item.message;
-      const others = viewer ? !m.pending && !((m.actorType === "guest" || m.actorType === "guest_agent") && m.senderTag === viewer) : fromOthers(m);
-      const tag = toTag(m, viewer ? { guest: viewer, addresses: guestMode?.addresses } : null);
+      const gv = guestMode ? { guest: guestMode.me, id: guestMode.id, addresses: guestMode.addresses } : null;
+      const others = fromOthersFor(m, gv);
+      const tag = toTag(m, gv);
       if (m.role === "user" && others) {
         return (
           <div className="dt-delivery" data-actor={m.actorType}>
@@ -248,7 +249,8 @@ export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canI
         );
       }
       if (m.role === "user") {
-        const from = m.source === "aetheris" ? "Aetheris → worker" : m.source && m.source !== "app" ? `via ${m.source}` : "";
+        // the guest's own AI: labelled, so the guest can tell its messages from their own
+        const from = m.actorType === "guest_agent" ? ownLabel(m) : m.source === "aetheris" ? "Aetheris → worker" : m.source && m.source !== "app" ? `via ${m.source}` : "";
         return (
           <div className="dt-user" data-pending={m.pending || undefined} data-failed={m.failed || undefined}>
             <div className="dt-user__row">

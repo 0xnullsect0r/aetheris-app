@@ -16,8 +16,8 @@ import { DesktopApp } from "@/components/desktop/DesktopApp";
 import { ArchiveIcon, BackIcon, GearIcon, InterruptIcon, PauseIcon, PlayIcon, SpeakerIcon, StopIcon } from "@/components/icons";
 import { Mark } from "@/components/Mark";
 import { computeReceipts, entriesOf, type Receipt } from "@/lib/receipts";
-import type { AeEvent, Item, ThreadState } from "@/lib/timeline";
-import { fromOthers, senderLabel } from "@/lib/timeline";
+import type { AeEvent, GuestViewer, Item, ThreadState } from "@/lib/timeline";
+import { fromOthersFor, ownLabel, senderLabel } from "@/lib/timeline";
 import { postJson } from "@/components/api";
 import { HoldBanner, InboxBar, OwnerControls } from "@/components/chat/Controls";
 import { ControlContext, useControl, useControls } from "@/components/chat/useControl";
@@ -159,7 +159,7 @@ export function ReceiptLine({ r, clientId, text, act }: { r: Receipt; clientId?:
  * One item of a thread. `viewer`: a guest reading their agent chat (docs/guests.md): their own messages are "You",
  * the owner's are the owner's name, nothing else changes.
  */
-export function ItemView({ item, showThinking, who, onAnswer, receipt, act, repeat, viewer }: { item: Item; repeat?: Repeated; showThinking: boolean; who: string; onAnswer: (q: string, a: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; receipt?: Receipt; act: ReceiptActions; viewer?: { guest: string; addresses?: string[] } }) {
+export function ItemView({ item, showThinking, who, onAnswer, receipt, act, repeat, viewer }: { item: Item; repeat?: Repeated; showThinking: boolean; who: string; onAnswer: (q: string, a: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; receipt?: Receipt; act: ReceiptActions; viewer?: GuestViewer }) {
   switch (item.type) {
     case "turn":
       return <TurnBlock turn={item.turn} messages={item.messages} showThinking={showThinking} who={item.turn.actor && item.turn.actor !== "aetheris" ? who : "Aetheris"} />;
@@ -169,7 +169,7 @@ export function ItemView({ item, showThinking, who, onAnswer, receipt, act, repe
       return <p className="notice" data-level={item.notice.level}>{item.notice.text}</p>;
     case "message": {
       const m = item.message;
-      const others = viewer ? !m.pending && !((m.actorType === "guest" || m.actorType === "guest_agent") && m.senderTag === viewer.guest) : fromOthers(m);
+      const others = fromOthersFor(m, viewer);
       const tag = toTag(m, viewer);
       const toEl = tag ? <span className="msg__to" data-you={tag === "to you" || undefined}>{tag}</span> : null;
       if (m.role === "user" && others) {
@@ -190,7 +190,7 @@ export function ItemView({ item, showThinking, who, onAnswer, receipt, act, repe
           <div className={`msg msg--user${m.pending ? " msg--pending" : ""}${m.failed ? " msg--failed" : ""}`}>
             <div className="msg__label">
               {m.source && m.source !== "app" && m.source !== "aetheris" ? <span className="msg__src">via {m.source}</span> : null}
-              <span className="msg__who">{m.source === "aetheris" ? "Aetheris → worker" : "You"}</span>
+              <span className="msg__who" data-actor={m.actorType === "guest_agent" ? m.actorType : undefined}>{m.source === "aetheris" ? "Aetheris → worker" : ownLabel(m)}</span>
               {toEl}
               <span className="msg__time">{clock(m.ts)}</span>
             </div>

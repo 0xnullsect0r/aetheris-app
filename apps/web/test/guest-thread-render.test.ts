@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import fixture from "./fixtures/guest-thread-events.json";
-import { apply, emptyThread, fromOthers, senderLabel, toTag, type AeEvent, type Item, type Message, type ThreadState } from "@/lib/timeline";
+import { apply, emptyThread, fromOthersFor, isGuestOwn, ownLabel, senderLabel, toTag, type AeEvent, type Item, type Message, type ThreadState } from "@/lib/timeline";
 
 const boot = fixture["acme-boot"] as AeEvent[];
 const docker = fixture["acme-docker"] as AeEvent[];
@@ -17,11 +17,10 @@ const itemTs = (i: Item) => (i.type === "message" ? i.message.ts : i.type === "t
 const messages = (s: ThreadState): Message[] => s.items.flatMap((i) => (i.type === "message" ? [i.message] : i.type === "turn" ? i.messages : []));
 const byId = (s: ThreadState, id: number) => messages(s).find((m) => m.id === id)!;
 
-/** The guest's viewer, as the guest UI passes it: their name and their own addresses (theirs and their AI's). */
-const guest = { guest: "Sam", addresses: ["sam", "sam-claude"] };
-/** ChatApp's "is this someone else's" rule for each view. */
-const othersFor = (m: Message, v: typeof guest | null) =>
-  v ? !m.pending && !((m.actorType === "guest" || m.actorType === "guest_agent") && m.senderTag === v.guest) : fromOthers(m);
+/** The guest's viewer, as the guest UI passes it: their name, guest id and their own addresses (theirs and their AI's). */
+const guest = { guest: "Sam", id: 1, addresses: ["sam", "sam-claude"] };
+/** ChatApp's / Transcript's "is this someone else's" rule for each view. */
+const othersFor = (m: Message, v: { guest: string; id?: string | number; addresses?: string[] } | null) => fromOthersFor(m, v);
 
 describe("real guest-in-agent-thread events render", () => {
   it("shows every event once, in time order, though moved messages have newer ids than later ones", () => {
@@ -92,6 +91,56 @@ describe("real guest-in-agent-thread events render", () => {
     expect(othersFor(byId(s, 150064), guest)).toBe(false);
     expect(othersFor(byId(s, 150369), guest)).toBe(true);
     expect(othersFor(byId(s, 150472), guest)).toBe(true);
+  });
+
+  it("parses whose guest message it is from guest_id / actor.guest_id / a guest actor's id", () => {
+    const s = run(boot);
+    expect(byId(s, 150061).guestId).toBe("1");
+    expect(byId(s, 150461).guestId).toBe("1");
+    expect(byId(s, 150355).guestId).toBeUndefined();
+    expect(byId(s, 150369).guestId).toBeUndefined();
+    const bare = (data: Record<string, unknown>) => messages(run([{ id: 1, ts: 1, thread: "project:x", kind: "message", turn: null, data: { role: "user", text: "x", ...data } } as AeEvent]))[0];
+    expect(bare({ actor: { type: "guest_agent", id: "9", guest_id: 4, name: "Bo's Claude" } }).guestId).toBe("4");
+    expect(bare({ actor: { type: "guest", id: 7, name: "Bo" } }).guestId).toBe("7");
+    expect(bare({ actor: { type: "agent", id: "acme", name: "acme" } }).guestId).toBeUndefined();
+    expect(byId(s, 150472).replyTo).toMatchObject({ type: "guest_agent", guestId: "1" });
+  });
+
+  it("the guest sees their own AI's messages on their side, labelled as the AI, by guest id not name", () => {
+    const ai = byId(run(boot), 150461);
+    expect(ai.senderTag).not.toBe("Sam");
+    expect(isGuestOwn(ai, guest)).toBe(true);
+    expect(othersFor(ai, guest)).toBe(false);
+    expect(ownLabel(ai)).toBe("Doorbell helper (via Sam's Claude) · AI");
+    expect(ownLabel(byId(run(boot), 150061))).toBe("You");
+    // another guest (id 2) named Sam sees neither as theirs
+    const otherSam = { guest: "Sam", id: "2" };
+    expect(othersFor(ai, otherSam)).toBe(true);
+    expect(othersFor(byId(run(boot), 150061), otherSam)).toBe(true);
+    // the owner's view is unchanged
+    expect(othersFor(ai, null)).toBe(true);
+  });
+
+  it("tags the agent's answer to the guest's AI 'to your AI' for that guest only", () => {
+    const reply = byId(run(boot), 150472);
+    expect(toTag(reply, guest)).toBe("to your AI");
+    expect(toTag(reply, { guest: "Sam", id: "1" })).toBe("to your AI");
+    expect(toTag(reply, { guest: "Beth", id: 2, addresses: ["beth"] })).toBe("to Doorbell helper (via Sam's Claude)");
+    expect(toTag(reply)).toBe("to Doorbell helper (via Sam's Claude)");
+  });
+
+  it("tags a reply to a guest 'to you' by guest id, not name", () => {
+    const reply = (replyTo: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+      messages(run([{ id: 2, ts: 2, thread: "project:x", kind: "message", turn: null, data: { role: "assistant", text: "hi", source: "worker", reply_to: replyTo, ...extra } } as AeEvent]))[0];
+    const toSam = reply({ type: "guest", id: "1", name: "Sam" });
+    expect(toTag(toSam, guest)).toBe("to you");
+    expect(toTag(toSam, { guest: "Sam", id: 2 })).toBe("to Sam"); // a different guest who is also called Sam
+    expect(toTag(toSam)).toBe("to Sam");
+    // no id on reply_to: guest_turn.guest_id says whose
+    const viaTurn = reply({ type: "guest", name: "Samuel" }, { guest_turn: { guest_id: "1", turn: 3 } });
+    expect(toTag(viaTurn, guest)).toBe("to you");
+    // no ids at all: by name, as before
+    expect(toTag(reply({ type: "guest", name: "Sam" }), guest)).toBe("to you");
   });
 
   it("puts a turn without its turn_start (outside the page) at its first event", () => {

@@ -12,6 +12,8 @@ import type { Attachment } from "@/lib/timeline";
  */
 export interface GuestMode {
   me: string;
+  /** The guest's id (`guest.id`): their own and their AI's messages carry it (`guest_id`). */
+  id?: string | number;
   /** The guest's own (person) address(es): a message naming one is tagged "to you". */
   addresses?: string[];
   uploader: (file: File) => Promise<Attachment>;
