@@ -9,6 +9,7 @@ import { Markdown } from "@/components/chat/Markdown";
 import { clock, FRAMES, useTicker } from "@/components/chat/TurnBlock";
 import { useWorkspace } from "@/components/desktop/context";
 import { stallText, type Receipt } from "@/lib/receipts";
+import { useMode } from "@/components/desktop/mode";
 import { fmtSeconds, fromOthers, gerundAt, liveCounts, turnSummary, type Item, type Message, type Question, type Step, type ThinkingStep, type ToolStep, type Turn } from "@/lib/timeline";
 import { editDiff, outputPreview, repeatStamp, resultSummary, systemPreview, toolTitle, turnFlow, type Repeated } from "@/lib/workspace";
 
@@ -226,6 +227,7 @@ function QuestionBlock({ q, onAnswer, keys, chosen }: { q: Question; onAnswer: (
 
 /** One timeline item in the workspace's terminal style. */
 export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canInterrupt, keysFor, repeat, chosen }: { item: Item; repeat?: Repeated; chosen?: number | null; thread: string; who: string; receipt?: Receipt; act: ReceiptActions; onAnswer: (qid: string, text: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; canInterrupt: boolean; keysFor: string | null }) {
+  const viewer = useMode().guest?.me;
   switch (item.type) {
     case "turn":
       return <TurnView turn={item.turn} messages={item.messages} who={item.turn.actor === "aetheris" && thread !== "main" ? "Aetheris" : undefined} thread={thread} canInterrupt={canInterrupt} />;
@@ -235,10 +237,11 @@ export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canI
       return <p className="dt-notice" data-level={item.notice.level}>※ {item.notice.text} <span className="dt-notice__time">{clock(item.notice.ts)}</span></p>;
     case "message": {
       const m = item.message;
-      if (m.role === "user" && fromOthers(m)) {
+      const others = viewer ? !m.pending && !((m.actorType === "guest" || m.actorType === "guest_agent") && m.senderTag === viewer) : fromOthers(m);
+      if (m.role === "user" && others) {
         return (
           <div className="dt-delivery" data-actor={m.actorType}>
-            <Said m={m} who={`${m.senderTag ?? "Guest"}${m.actorType === "guest_agent" ? " · AI" : ""}`} />
+            <Said m={m} who={`${m.senderTag ?? (m.actorType === "owner" ? "Owner" : "Guest")}${m.actorType === "guest_agent" ? " · AI" : ""}`} />
           </div>
         );
       }
@@ -269,7 +272,7 @@ export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canI
       }
       return (
         <div data-urgency={m.urgency && m.urgency !== "normal" && m.urgency !== "low" ? m.urgency : undefined} className="dt-delivery">
-          <Said m={m} who={`${m.senderTag ?? (m.source === "worker" ? who : "Aetheris")}${m.urgency && m.urgency !== "normal" && m.urgency !== "low" ? ` · ${m.urgency}` : ""}`} />
+          <Said m={m} who={`${m.senderTag ? (viewer ? m.senderTag.replace(/ \(agent\)$/, "") : m.senderTag) : m.source === "worker" ? who : "Aetheris"}${m.urgency && m.urgency !== "normal" && m.urgency !== "low" ? ` · ${m.urgency}` : ""}`} />
         </div>
       );
     }

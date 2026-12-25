@@ -7,6 +7,7 @@ import { ACCEPT, IMAGE_TYPES, MAX_FILES, sendProblem, sendType, upload } from "@
 import { ImageIcon, XIcon } from "@/components/icons";
 import { freshCursor, historyDown, historyUp, pushHistory, readHistory, type HistoryCursor } from "@/lib/history";
 import { completeSlash, parseSlash, slashMenu } from "@/lib/slash";
+import { useMode } from "@/components/desktop/mode";
 import type { Attachment } from "@/lib/timeline";
 
 interface Pending {
@@ -32,6 +33,8 @@ export interface PromptProps {
   project: string | null;
   /** A group room (docs/groups.md): its name and default agent; "worker" means the room's addressing. */
   room?: { name: string; agent: string | null } | null;
+  /** A guest's conversation with one agent (docs/groups.md): its title; no commands, no target switch. */
+  agent?: string | null;
   workerLabel: string | null;
   onSend: (text: string, to: "worker" | "aetheris" | undefined, attachments: Attachment[]) => void;
   onCommand: (name: string, arg: string) => void;
@@ -45,7 +48,8 @@ const histKey = (thread: string) => `ae:hist:${thread}`;
  * thread, Shift+Tab switches the target (worker / Aetheris) in a project thread. Images paste or
  * drop in through the same upload as the phone layout.
  */
-export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ thread, project, workerLabel, onSend, onCommand, room }, ref) {
+export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ thread, project, workerLabel, onSend, onCommand, room, agent }, ref) {
+  const mode = useMode();
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Pending[]>([]);
   const [note, setNote] = useState("");
@@ -96,14 +100,14 @@ export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ th
       const image = IMAGE_TYPES.includes(f.type);
       const item: Pending = { key, url: image ? URL.createObjectURL(f) : "", image, name: f.name || "file", state: "uploading" };
       setFiles((cur) => (cur.length >= MAX_FILES ? cur : [...cur, item]));
-      upload(f).then(
+      (mode.guest?.uploader ?? upload)(f).then(
         (attachment) => setFiles((cur) => cur.map((x) => (x.key === key ? { ...x, state: "done", attachment: { ...attachment, url: x.url } } : x))),
         (e: Error) => setFiles((cur) => cur.map((x) => (x.key === key ? { ...x, state: "error", error: e.message } : x))),
       );
     }
   }
 
-  const menu = menuOff ? [] : slashMenu(text, !!project);
+  const menu = menuOff || agent ? [] : slashMenu(text, !!project);
   const sel = Math.min(menuSel, Math.max(0, menu.length - 1));
   const uploading = files.some((f) => f.state === "uploading");
   const ready = files.filter((f) => f.state === "done" && f.attachment).map((f) => f.attachment!);
@@ -118,7 +122,7 @@ export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ th
   function submit() {
     if (uploading) return;
     const raw = text.trim();
-    const p = parseSlash(raw, !!project);
+    const p = agent ? ({ kind: "text", text: raw } as ReturnType<typeof parseSlash>) : parseSlash(raw, !!project);
     if (p.kind === "unknown" && !ready.length) {
       setNote(`Unknown command /${p.name}. Type // to send text that starts with a slash.`);
       return;
@@ -250,7 +254,7 @@ export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ th
           rows={1}
           value={text}
           spellCheck
-          placeholder={room ? (to === "worker" ? `Message ${room.name} (as yourself)` : `Ask Aetheris in ${room.name}`) : project ? (to === "worker" ? `Message the ${project} worker` : `Ask Aetheris about ${project}`) : "Message Aetheris"}
+          placeholder={agent ? `Message ${agent}` : room ? (to === "worker" ? `Message ${room.name} (as yourself)` : `Ask Aetheris in ${room.name}`) : project ? (to === "worker" ? `Message the ${project} worker` : `Ask Aetheris about ${project}`) : "Message Aetheris"}
           aria-label={`Message to ${target}`}
           onChange={(e) => {
             setText(e.target.value);
@@ -273,7 +277,9 @@ export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ th
         </button>
       </div>
       <div className="dp-meta">
-        {project ? (
+        {agent ? (
+          <span className="dp-target">→ to <b>{agent}</b></span>
+        ) : project ? (
           <button type="button" className="dp-target" onClick={() => setTo((t) => (t === "worker" ? "aetheris" : "worker"))} title="Switch target (Shift+Tab)">
             → to <b>{target}</b>{workerLabel && to === "worker" ? <span className="dp-target__w"> {workerLabel}</span> : null} <span className="dp-key">⇧⇥</span>
           </button>
@@ -281,7 +287,7 @@ export const Prompt = forwardRef<PromptHandle, PromptProps>(function Prompt({ th
           <span className="dp-target">→ to <b>Aetheris</b></span>
         )}
         {escArmed ? <span className="dp-warn">Esc again to interrupt</span> : note ? <span className="dp-warn">{note}</span> : uploading ? <span>Uploading…</span> : null}
-        <span className="dp-hints">Enter send · ⇧Enter newline · / commands · ↑ history</span>
+        <span className="dp-hints">{agent ? "Enter send · ⇧Enter newline · ↑ history" : "Enter send · ⇧Enter newline · / commands · ↑ history"}</span>
       </div>
     </div>
   );

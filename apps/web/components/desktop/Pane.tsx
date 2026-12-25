@@ -46,7 +46,9 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
   const atBottom = useRef(true);
   const prevHeight = useRef(0);
   const project = info?.kind === "project";
-  const who = project ? (info?.worker ? `${info.worker.kind} ${info.worker.id}` : "Worker") : "Aetheris";
+  // a guest's conversation with an agent (docs/groups.md): kind "agent", its title is who answers
+  const agentChat = info?.kind === "agent";
+  const who = agentChat ? info.title : project ? (info?.worker ? `${info.worker.kind} ${info.worker.id}` : "Worker") : "Aetheris";
   const items = state?.items ?? [];
 
   useEffect(() => {
@@ -158,9 +160,9 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
     <section className="dk-pane" data-active={active || undefined} onMouseDown={onFocus} onFocusCapture={onFocus} aria-label={titleOf(info)}>
       <header className="dk-pane__bar">
         <span className="dk-pane__title">{titleOf(info)}</span>
-        {project && badge && badge !== "none" ? <span className="state" data-state={badge}>{stateWord(badge)}</span> : null}
+        {(project || agentChat) && badge && badge !== "none" ? <span className="state" data-state={badge}>{stateWord(badge)}</span> : null}
         <span className="dk-pane__sub">
-          {info?.kind === "group" ? `agents: ${info.group?.agents.join(", ") || "none"} · members: ${info.group?.members.join(", ") || "none"}` : info?.kind === "main" ? "main conversation" : [info?.worker ? `${info.worker.kind} ${info.worker.id}` : null, info?.cwd].filter(Boolean).join(" · ")}
+          {agentChat ? `${info.group?.path ?? ""} · agent` : info?.kind === "group" ? `agents: ${info.group?.agents.join(", ") || "none"} · members: ${info.group?.members.join(", ") || "none"}` : info?.kind === "main" ? "main conversation" : [info?.worker ? `${info.worker.kind} ${info.worker.id}` : null, info?.cwd].filter(Boolean).join(" · ")}
         </span>
         {onClose ? (
           <button type="button" className="dk-iconbtn" onClick={onClose} aria-label="Close this pane" title="Close split"><XIcon /></button>
@@ -173,8 +175,8 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
           {!state ? <p className="dt-notice">Loading…</p> : null}
           {state && !items.length && !liveRow ? (
             <div className="dt-empty">
-              <p className="dt-empty__title">✻ {project ? `${info?.title ?? "Project"} · project thread` : "Aetheris · main conversation"}</p>
-              <p>{project ? "Messages here go straight to this project's worker. Shift+Tab in the prompt to ask Aetheris about it instead." : "Ask Aetheris anything: what's running, start a project, plan something, or hand work to a builder."}</p>
+              <p className="dt-empty__title">✻ {agentChat ? `${info.title} · agent` : project ? `${info?.title ?? "Project"} · project thread` : "Aetheris · main conversation"}</p>
+              <p>{agentChat ? "Messages here go straight to this agent. Ari sees this conversation too; anything that changes code, deploys or costs money waits for his approval." : project ? "Messages here go straight to this project's worker. Shift+Tab in the prompt to ask Aetheris about it instead." : "Ask Aetheris anything: what's running, start a project, plan something, or hand work to a builder."}</p>
             </div>
           ) : null}
           {groupRepeats(items, sysText, itemTs).map(({ item: it, repeat }) => (
@@ -190,6 +192,7 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
         ref={prompt}
         thread={id}
         project={project ? info?.title ?? "project" : null}
+        agent={agentChat ? info.title : null}
         room={info?.kind === "group" ? { name: info.title, agent: info.group?.default_agent ?? (info.group?.agents.length === 1 ? info.group.agents[0] : null) } : null}
         workerLabel={project && info?.worker ? `(${info.worker.kind} ${info.worker.id})` : null}
         onSend={(text, to, attachments) => {

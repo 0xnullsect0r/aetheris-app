@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.29 (2026-12-24)
+
+- Guests get the owner's full desktop workspace on wide screens (the same components, in guest mode: only their groups' agents, no main chat, controls, commands, usage or voice)
+
 ## v0.5.28 (2026-12-24)
 
 - The owner's sidebar shows groups as a tree: each group's agents under it (no longer in the flat Projects list), subgroups nested; the guest app uses the same tree component

@@ -3,6 +3,7 @@
 "use client";
 
 import Link from "next/link";
+import { useMode } from "@/components/desktop/mode";
 import { useState, type ReactNode } from "react";
 import { ago, stateWord, threadState } from "@/components/chat/ChatApp";
 import { attachmentUrl, ImageStrip, Lightbox } from "@/components/chat/Images";
@@ -151,6 +152,7 @@ function Questions({ app, items }: { app: App; items: ReturnType<typeof openQues
 
 /** The right panel: the selected thread's worker, controls, questions and images, or a tool call's full input and output. */
 export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: { app: App; thread: string; info: ThreadInfo | null; tab: "thread" | "tool"; setTab: (t: "thread" | "tool") => void; onClose: () => void; corner?: ReactNode }) {
+  const href = useMode().href;
   const ws = useWorkspace();
   const items = app.states[thread]?.items ?? [];
   const w = info?.worker ?? null;
@@ -203,7 +205,7 @@ export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: {
                     const s = threadState(t);
                     return (
                       <li key={t.id}>
-                        <Link href={`/chat/${encodeURIComponent(t.id)}`}>
+                        <Link href={href(t.id)}>
                           <span className="dk-dot" data-state={s} aria-hidden />
                           <span className="dk-workers__name">{t.title}</span>
                           <span className="dk-dim">{s && s !== "none" ? stateWord(s) : "no worker"}</span>

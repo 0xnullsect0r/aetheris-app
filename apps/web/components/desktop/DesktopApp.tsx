@@ -9,6 +9,7 @@ import { clock } from "@/components/chat/TurnBlock";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
 import { modKey, WorkspaceContext, type App, type ControlAction, type PaneHandle, type Workspace } from "@/components/desktop/context";
 import { Inspector } from "@/components/desktop/Inspector";
+import { useMode } from "@/components/desktop/mode";
 import { Palette, ShortcutSheet, type PaletteItem } from "@/components/desktop/Palette";
 import { interruptible, Pane, titleOf } from "@/components/desktop/Pane";
 import { Rail } from "@/components/desktop/Rail";
@@ -55,6 +56,7 @@ const timeOf = (ts: number) => new Date(ts * 1000).toLocaleTimeString([], { hour
  */
 export function DesktopApp({ app, current }: { app: App; current: string }) {
   const router = useRouter();
+  const mode = useMode();
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
   useEffect(() => setPrefs(loadPrefs()), []);
   const setPref = useCallback((p: Partial<Prefs>) => {
@@ -155,14 +157,14 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
   // Thread order for Alt+↑/↓: the rail's (main, then live projects).
   const order = useMemo(() => {
     const live = (threads ?? []).filter((t) => !t.archived).map((t) => t.id);
-    return live.includes("main") ? live : ["main", ...live];
-  }, [threads]);
+    return mode.guest || live.includes("main") ? live : ["main", ...live];
+  }, [threads, mode.guest]);
   const go = useCallback(
     (id: string) => {
       if (focus === 1 && shownSplit) setSplit(id);
-      else router.push(`/chat/${encodeURIComponent(id)}`);
+      else router.push(mode.href(id));
     },
-    [focus, shownSplit, router],
+    [focus, shownSplit, router, mode],
   );
   const step = useCallback(
     (d: 1 | -1) => {
@@ -175,6 +177,7 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
 
   const onCommand = useCallback(
     (thread: string, name: string, arg: string) => {
+      if (mode.guest) return;   // guests have no commands
       switch (name) {
         case "interrupt":
         case "pause":
@@ -191,7 +194,7 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
           return;
       }
     },
-    [control, app],
+    [control, app, mode.guest],
   );
 
   // The keyboard. Inputs handle their own keys first (the prompt's menu, the palette).
@@ -347,7 +350,7 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
   );
   const paletteItems = useMemo((): PaletteItem[] => {
     const list = threads ?? [];
-    const threadItems: PaletteItem[] = (list.some((t) => t.id === "main") ? list : [infoOf("main")!, ...list]).map((t) => {
+    const threadItems: PaletteItem[] = (mode.guest || list.some((t) => t.id === "main") ? list : [infoOf("main")!, ...list]).map((t) => {
       const st = threadState(t);
       return {
         id: `t:${t.id}`,
@@ -383,10 +386,10 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
       { id: "top", group: "Actions", label: "Scroll to the top", keys: "g g", run: () => active.current?.scroll("top") },
       { id: "bottom", group: "Actions", label: "Scroll to the bottom", keys: "G", run: () => active.current?.scroll("bottom") },
       { id: "keys", group: "Actions", label: "Keyboard shortcuts", keys: "?", run: () => setSheet(true) },
-      { id: "settings", group: "Actions", label: "Open settings", run: () => router.push("/settings") },
+      { id: "settings", group: "Actions", label: "Open settings", run: () => router.push(mode.settingsHref) },
     );
     return [...threadItems, ...actions];
-  }, [threads, palette, infoOf, go, current, activeInfo, app, control, activeId, prefs, mod, setPref, collapseAll, shownSplit, active, router]);
+  }, [threads, palette, infoOf, go, current, activeInfo, app, control, activeId, prefs, mod, setPref, collapseAll, shownSplit, active, router, mode]);
 
   const counts = workerCounts(threads ?? []);
   const usage = shownUsage(threads?.find((t) => t.kind === "main")?.usage);
@@ -464,7 +467,7 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
           </span>
         </footer>
       </div>
-      {palette ? <Palette key={palette} items={paletteItems} search={palette === "split" ? undefined : searchHits} searchAll={palette === "split" ? undefined : searchOlder} placeholder={palette === "split" ? "Open which thread beside this one?" : "Jump to a thread, run a command, or search messages…"} onClose={() => setPalette(null)} /> : null}
+      {palette ? <Palette key={palette} items={paletteItems} search={palette === "split" ? undefined : searchHits} searchAll={palette === "split" || mode.guest ? undefined : searchOlder} placeholder={palette === "split" ? "Open which thread beside this one?" : "Jump to a thread, run a command, or search messages…"} onClose={() => setPalette(null)} /> : null}
       {sheet ? <ShortcutSheet onClose={() => setSheet(false)} /> : null}
       {usage && usageOpen ? <UsagePanel u={usage} threads={threads} act={app.usageAction} placement="corner" onClose={() => setUsageOpen(false)} onPriorities={() => (setUsageOpen(false), setPicker("edit"))} /> : null}
       {usage && picker ? <PriorityPicker u={usage} threads={threads} act={app.usageAction} first={picker === "first"} onClose={() => setPicker(null)} /> : null}

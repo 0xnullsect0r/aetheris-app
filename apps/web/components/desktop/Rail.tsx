@@ -11,10 +11,10 @@ import { Mark } from "@/components/Mark";
 import { rowLine } from "@/lib/worker-status";
 import { groupedProjects } from "@/lib/group-tree";
 import { GroupTree } from "@/components/chat/GroupTree";
-
-const href = (id: string) => `/chat/${encodeURIComponent(id)}`;
+import { useMode } from "@/components/desktop/mode";
 
 function Row({ t, current, split, unread, compact }: { t: ThreadInfo; current: string; split: string | null; unread: boolean; compact: boolean }) {
+  const href = useMode().href;
   const st = threadState(t);
   const line = st === "running" || st === "background" ? rowLine(t.worker, Date.now() / 1000) : null;
   const name = t.kind === "main" ? "Aetheris" : t.title;
@@ -47,20 +47,24 @@ function Row({ t, current, split, unread, compact }: { t: ThreadInfo; current: s
 /** The left rail: main, the projects with live state, archived ones folded away. */
 export function Rail({ threads, current, split, unread, open, onToggle, onPalette, top }: { threads: ThreadInfo[] | null; current: string; split: string | null; unread: (t: ThreadInfo) => boolean; open: boolean; onToggle: () => void; onPalette: () => void; top?: React.ReactNode }) {
   // Groups (docs/groups.md): a tree, each group's agents under it and out of the flat list; subgroups nested.
+  const mode = useMode();
   const rooms = threads?.filter((t) => t.kind === "group") ?? [];
-  const tree = rooms.map((t) => ({ id: t.id.slice(6), name: t.title, parent_id: t.group?.parent_id ?? null, agents: t.group?.agents ?? [], thread: t }));
+  // a guest's tree is their groups; each agent row is their own conversation with it (`<gid>/<project>`)
+  const tree = mode.guest ? mode.guest.groups : rooms.map((t) => ({ id: t.id.slice(6), name: t.title, parent_id: t.group?.parent_id ?? null, agents: t.group?.agents ?? [] }));
   const grouped = groupedProjects(tree);
   const inGroup = (t: ThreadInfo) => t.kind === "project" && !!t.project && grouped.has(t.project);
   const byProject = new Map((threads ?? []).filter((t) => t.kind === "project" && t.project).map((t) => [t.project!, t]));
-  const live = threads?.filter((t) => !t.archived && t.kind !== "group" && !inGroup(t)) ?? [];
-  const archived = threads?.filter((t) => t.archived && !inGroup(t)) ?? [];
+  const byId = new Map((threads ?? []).map((t) => [t.id, t]));
+  const agentThread = (gid: string, p: string) => (mode.guest ? byId.get(`${gid}/${p}`) : byProject.get(p));
+  const live = mode.guest ? [] : threads?.filter((t) => !t.archived && t.kind !== "group" && !inGroup(t)) ?? [];
+  const archived = mode.guest ? [] : threads?.filter((t) => t.archived && !inGroup(t)) ?? [];
   const mod = modKey();
   if (!open) {
     return (
       <nav className="dk-rail dk-rail--compact" aria-label="Threads">
         <button type="button" className="dk-rail__mark" onClick={onToggle} title={`Show the sidebar (${mod}+B)`} aria-label="Show the sidebar"><Mark size={18} /></button>
         <div className="dk-rail__list">
-          {[...live, ...[...grouped].map((p) => byProject.get(p)).filter((t): t is ThreadInfo => !!t && !t.archived)].map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact />)}
+          {(mode.guest ? (threads ?? []) : [...live, ...[...grouped].map((p) => byProject.get(p)).filter((t): t is ThreadInfo => !!t && !t.archived)]).map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact />)}
         </div>
       </nav>
     );
@@ -89,8 +93,8 @@ export function Rail({ threads, current, split, unread, open, onToggle, onPalett
         <GroupTree
           groups={tree}
           label="dk-rail__label g-tree__head"
-          agent={(_g, p) => {
-            const t = byProject.get(p);
+          agent={(g, p) => {
+            const t = agentThread(g.id, p);
             return t ? <Row t={t} current={current} split={split} unread={unread(t)} compact={false} /> : (
               <span className="dk-row" data-archived aria-disabled><span className="dk-dot" aria-hidden /><span className="dk-row__name">{p}</span><span className="dk-row__line">not set up yet</span></span>
             );
@@ -104,7 +108,7 @@ export function Rail({ threads, current, split, unread, open, onToggle, onPalett
         ) : null}
       </div>
       <div className="dk-rail__foot">
-        <Link className="dk-footlink" href="/settings"><GearIcon /> Settings</Link>
+        <Link className="dk-footlink" href={mode.settingsHref}><GearIcon /> {mode.guest ? `${mode.guest.me} · Settings` : "Settings"}</Link>
       </div>
     </nav>
   );
