@@ -215,3 +215,28 @@ describe("a guest's own Claude token", () => {
     expect(log.every((l) => /^guest:\d+$/.test(l.actor))).toBe(true);
   });
 });
+
+describe("people's addresses (notify the person, wake their AI)", () => {
+  beforeEach(setup);
+
+  it("each member has <name> and <name>-claude in the snapshot; a room message may be addressed to them", async () => {
+    const { groupAddresses, snapshot } = await import("@/lib/groups");
+    const a = groupAddresses("dad");
+    expect(a.map((x) => [x.id, x.kind])).toEqual([["guest-a", "person"], ["guest-a-claude", "ai"]]);
+    expect(snapshot("dad")!.addresses).toEqual(a);
+    const ok = await post("dad", { text: "for you", to: "guest-a, guest-a-claude" });
+    expect(ok.status).toBe(202);
+    expect(seen.at(-1)!.body).toMatchObject({ to: "guest-a,guest-a-claude" });
+    expect((await post("dad", { text: "x", to: "guest-a,launcher" })).status).toBe(422);
+  });
+
+  it("a message to the person notifies only them, and not for their own message", async () => {
+    const { roomNotification } = await import("@/lib/guest-push");
+    const g = (await import("@/lib/guests")).listGuests()[0];
+    const n = roomNotification({ id: 9, thread: "group:dad/launcher", kind: "message", data: { role: "assistant", text: "Which one? @guest-a", sender_tag: "Launcher (agent)", actor: { type: "agent", id: "launcher" }, addresses: ["guest-a"] } });
+    expect(n?.only).toEqual([g.id]);
+    expect(n?.payload.url).toBe("/g/dad/launcher");
+    expect(roomNotification({ id: 10, thread: "group:dad", kind: "message", data: { text: "hi @guest-a", actor: { type: "guest", id: String(g.id) }, addresses: ["guest-a"] } })).toBeNull();
+    expect(roomNotification({ id: 11, thread: "group:dad", kind: "message", data: { text: "from Ari", actor: { type: "owner" }, sender_tag: "Ari", addresses: ["guest-a"] } })?.only).toEqual([g.id]);
+  });
+});

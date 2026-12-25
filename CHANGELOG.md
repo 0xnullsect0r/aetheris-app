@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.31 (2026-12-24)
+
+- People's addresses in groups: `<name>` (notifies that person) and `<name>-claude` (wakes their own AI's routine, through the orchestrator); the rooms MCP tools list them, accept them as `to`, and read a message by id (read_message)
+
 ## v0.5.30 (2026-12-24)
 
 - One agent, one group per person: the admin refuses a change that would give a guest the same agent in two of their groups (and lists any existing clash); every sidebar shows an agent once, under its deepest group

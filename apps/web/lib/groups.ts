@@ -307,6 +307,25 @@ export function tokenStillAllows(tokenId: number, gid: string): boolean {
   return t.groups.includes(gid) && isMember(t.guest_id, gid);
 }
 
+/* ---------------------------------------------------------------- addresses */
+
+/**
+ * A member's addresses in their groups (Ari, 2026-12-24): `<name>` for the person (a notification) and `<name>-claude`
+ * for their own AI (its routine is woken by the orchestrator). Write to them with `to`, or @mention them.
+ */
+export const addressSlug = (name: string) => name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "guest";
+export interface Address { id: string; guest_id: string; kind: "person" | "ai"; name: string }
+export function groupAddresses(gid: string): Address[] {
+  return all<{ id: number; name: string }>("SELECT g.id, g.name FROM guest_groups m JOIN guests g ON g.id = m.guest_id WHERE m.group_id = ? AND g.status = 'active' ORDER BY g.id", gid)
+    .flatMap((m) => {
+      const slug = addressSlug(m.name);
+      return [
+        { id: slug, guest_id: String(m.id), kind: "person" as const, name: m.name },
+        { id: `${slug}-claude`, guest_id: String(m.id), kind: "ai" as const, name: `${m.name}'s Claude` },
+      ];
+    });
+}
+
 /* ---------------------------------------------------------------- snapshot to the backend */
 
 export function snapshot(gid: string) {
@@ -326,7 +345,7 @@ export function snapshot(gid: string) {
     .filter((t) => memberIds.has(String(t.guest_id)))
     .map((t) => ({ id: String(t.id), name: t.name, guest_id: String(t.guest_id) }));
   return {
-    name: g.name, agents: g.agents, default_agent: defaultAgent(g), rules: g.rules, members, tokens: toks,
+    name: g.name, agents: g.agents, default_agent: defaultAgent(g), rules: g.rules, members, tokens: toks, addresses: groupAddresses(gid),
     permissions: { default: rows.default ?? {}, guests, tokens },
   };
 }

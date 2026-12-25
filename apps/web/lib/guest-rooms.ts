@@ -5,7 +5,7 @@ import { NextResponse } from "next/server";
 import { backendToken, backendUrl } from "@/lib/backend";
 import { audit, kvGet } from "@/lib/db";
 import { actorHeader, actorOf, type GuestCaller } from "@/lib/guest-auth";
-import type { Group } from "@/lib/groups";
+import { groupAddresses, type Group } from "@/lib/groups";
 import { allowAttempt } from "@/lib/ratelimit";
 
 /**
@@ -95,7 +95,7 @@ export const ROOM_KINDS = new Set(["message", "notice", "working"]);
 export function scrub(e: RoomEvent): RoomEvent | null {
   if (!e || !e.kind || !ROOM_KINDS.has(e.kind) || !e.thread?.startsWith("group:")) return null;
   const d = e.data ?? {};
-  const keep = ["role", "text", "actor", "sender_tag", "to", "client_id", "attachments", "level", "project", "working", "imported"];
+  const keep = ["role", "text", "actor", "sender_tag", "to", "to_all", "addresses", "client_id", "attachments", "level", "project", "working", "imported"];
   const data: Record<string, unknown> = {};
   for (const k of keep) if (k in d) data[k] = d[k];
   return { id: e.id, ts: e.ts, thread: e.thread, kind: e.kind, data };
@@ -103,7 +103,12 @@ export function scrub(e: RoomEvent): RoomEvent | null {
 
 /** A message from a guest or their agent. `to` must be one of the group's agents, "aetheris" or "room". */
 export async function postToRoom(c: GuestCaller, g: Group, b: { text: string; to?: string; client_id?: string; attachments?: string[] }, ip: string): Promise<Response> {
-  if (b.to && !(b.to === "aetheris" || b.to === "room" || g.agents.includes(b.to))) return NextResponse.json({ error: "to must be one of the group's agents, aetheris or room" }, { status: 422 });
+  // `to`: an agent, aetheris, room, or a member's address(es) ("andrew", "andrew-claude", "andrew,andrew-claude")
+  const addrs = new Set(groupAddresses(g.id).map((a) => a.id));
+  const list = (b.to ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const isAddr = list.length > 0 && list.every((x) => addrs.has(x));
+  if (b.to && !isAddr && !(b.to === "aetheris" || b.to === "room" || g.agents.includes(b.to))) return NextResponse.json({ error: "to must be one of the group's agents, aetheris, room, or members' addresses" }, { status: 422 });
+  if (isAddr) b = { ...b, to: list.join(",") };
   const limited = postLimit(c, g.id, ip);
   if (limited) return limited;
   const r = await call(`groups/${encodeURIComponent(g.id)}/messages`, {

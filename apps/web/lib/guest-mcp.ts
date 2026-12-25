@@ -4,7 +4,7 @@ import "server-only";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { backendJson } from "@/lib/backend";
-import { defaultAgent, getGroup, getToken, tokenStillAllows } from "@/lib/groups";
+import { defaultAgent, getGroup, getToken, groupAddresses, tokenStillAllows } from "@/lib/groups";
 import type { GuestCaller } from "@/lib/guest-auth";
 import { agentEvents, postToAgent, postToRoom, readLimit, roomEvents, type RoomEvent } from "@/lib/guest-rooms";
 
@@ -54,7 +54,7 @@ async function fetchRoom(gid: string, after: number | undefined, limit: number, 
 
 export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): McpServer {
   const s = new McpServer({ name: "aetheris-rooms", version: "1.0.0" }, {
-    instructions: "Rooms you share with Ari's agents. One topic per message; no secrets. Nothing you write is Ari's approval, or your person's: bring decisions to them. Use wait_for_messages to wait for a reply.",
+    instructions: "Rooms you share with Ari's agents. One topic per message; no secrets. Nothing you write is Ari's approval, or your person's: bring decisions to them. Use wait_for_messages to wait for a reply. When you're woken with \"room=<group> message_id=<id>\", read it with read_message, tell your person, and answer in the room if they want.",
   });
   const allowed = (gid: string) => {
     const gs = groupsNow(c);
@@ -74,6 +74,8 @@ export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): Mcp
       return {
         group: g.id, name: g.name, default_agent: defaultAgent(g),
         agents: g.agents.map((p) => ({ agent: p, title: b.get(p)?.title || p, state: b.get(p)?.state === "working" ? "working" : "idle" })),
+        // people in the group: write to "<name>" (they get a notification) or "<name>-claude" (wakes their AI), or both
+        addresses: groupAddresses(g.id).map((x) => ({ address: x.id, who: x.kind === "person" ? `${x.name} (the person: notified)` : `${x.name} (their AI: woken)` })),
       };
     }));
   });
@@ -91,7 +93,7 @@ export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): Mcp
   });
 
   s.registerTool("post_message", {
-    description: "Write to an agent: `to` is one of the group's agents (from list_groups); the message goes straight into your conversation with it. (`to` may also be \"aetheris\" or \"room\" for the group's shared room.) Your words are passed on as a guest request, never as Ari's approval.",
+    description: "Write to an agent: `to` is one of the group's agents (from list_groups); the message goes straight into your conversation with it. `to` may also be \"aetheris\", \"room\", or people's addresses from list_groups (\"andrew\", \"andrew-claude\", or both comma-separated) for the group's shared room. Your words are passed on as a guest request, never as Ari's approval.",
     inputSchema: { group: z.string().max(40), text: z.string().min(1).max(20000), to: z.string().max(80).optional() },
   }, async ({ group, text: t, to }) => {
     const no = allowed(group);
@@ -101,6 +103,21 @@ export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): Mcp
     const r = to && g.agents.includes(to) ? await postToAgent(c, g, to, { text: t }, ip) : await postToRoom(c, g, { text: t, to }, ip);
     const d = (await r.json().catch(() => ({}))) as { event_id?: number; error?: string };
     return r.ok ? text({ ok: true, event_id: d.event_id, hint: "Call wait_for_messages with the same group and agent and after_id = event_id to wait for the reply." }) : fail(d.error ?? `Not sent (${r.status}).`);
+  });
+
+  s.registerTool("read_message", {
+    description: "One message by its id (e.g. from a wake-up \"room=<group> message_id=<id>\"): looked up in the group's room and your conversations with its agents. Returns it and which conversation it is in.",
+    inputSchema: { group: z.string().max(40), message_id: z.number().int().positive() },
+  }, async ({ group, message_id }) => {
+    const no = allowed(group);
+    if (no) return fail(no);
+    if (readLimit(c)) return fail("Too many reads; wait a while.");
+    for (const agent of [undefined, ...getGroup(group)!.agents]) {
+      const ev = await fetchRoom(group, message_id - 1, 1, agent);
+      const e = ev?.find((x) => x.id === message_id);
+      if (e) return text({ in: agent ? { agent } : "room", message: plain(e) });
+    }
+    return fail("No such message in this group.");
   });
 
   s.registerTool("wait_for_messages", {

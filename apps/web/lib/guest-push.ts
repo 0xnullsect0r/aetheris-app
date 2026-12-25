@@ -3,7 +3,7 @@
 import "server-only";
 import webpush from "web-push";
 import { all, now, run } from "@/lib/db";
-import { getGroup } from "@/lib/groups";
+import { getGroup, groupAddresses } from "@/lib/groups";
 import { vapid } from "@/lib/push";
 import { publicUrl } from "@/lib/public-url";
 
@@ -17,18 +17,27 @@ export interface GuestPushPayload { title: string; body: string; url: string; ta
 
 type Ev = { id?: number; thread?: string; kind?: string; data?: Record<string, unknown> };
 
-/** Who gets what for this event (pure: tests cover it). */
-export function roomNotification(e: Ev): { gid: string; payload: GuestPushPayload; except: number | null } | null {
+/**
+ * Who gets what for this event (pure: tests cover it). A room or an agent conversation (group:<gid>[/<project>]):
+ * agents', Aetheris's and the owner's messages notify the group's members; a message addressed to a person
+ * ("andrew", in `addresses`) notifies that person, whoever wrote it (not when they wrote it themselves).
+ */
+export function roomNotification(e: Ev): { gid: string; payload: GuestPushPayload; except: number | null; only?: number[] } | null {
   if (e.kind !== "message" || e.id == null || !e.thread?.startsWith("group:")) return null;
-  const gid = e.thread.slice(6);
+  const [gid, project] = e.thread.slice(6).split("/");
   const d = e.data ?? {};
   const actor = (d.actor ?? {}) as { type?: string; id?: string; guest_id?: string };
-  if (!["agent", "aetheris", "owner"].includes(actor.type ?? "")) return null;
   const g = getGroup(gid);
   if (!g) return null;
+  const addressed = Array.isArray(d.addresses) ? (d.addresses as string[]) : [];
+  const people = groupAddresses(gid).filter((a) => a.kind === "person" && addressed.includes(a.id)).map((a) => Number(a.guest_id));
+  const author = actor.type === "guest" ? Number(actor.id) : actor.type === "guest_agent" ? Number(actor.guest_id) : null;
+  const only = people.filter((p) => p !== author);
+  if (!only.length && !["agent", "aetheris", "owner"].includes(actor.type ?? "")) return null;
   const text = String(d.text ?? "").replace(/```[\s\S]*?```/g, "[code]").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim();
   const who = String(d.sender_tag ?? (actor.type === "owner" ? "Ari" : "Aetheris")).replace(/ \(agent\)$/, "");
-  return { gid, except: null, payload: { title: g.name, body: `${who}: ${text.length > 180 ? `${text.slice(0, 179)}…` : text}`, url: `/g/${gid}`, tag: `room-${gid}` } };
+  const url = project ? `/g/${gid}/${project}` : `/g/${gid}`;
+  return { gid, except: null, ...(only.length ? { only } : {}), payload: { title: g.name, body: `${who}: ${text.length > 180 ? `${text.slice(0, 179)}…` : text}`, url, tag: `room-${gid}${project ? `-${project}` : ""}` } };
 }
 
 export function saveSubscription(guestId: number, sub: { endpoint: string; keys: { p256dh: string; auth: string } }) {
@@ -43,10 +52,11 @@ export function removeSubscription(guestId: number, endpoint: string) {
 export async function notifyRoom(e: Ev): Promise<number> {
   const n = roomNotification(e);
   if (!n) return 0;
-  const subs = all<{ endpoint: string; p256dh: string; auth: string; guest_id: number }>(
+  let subs = all<{ endpoint: string; p256dh: string; auth: string; guest_id: number }>(
     `SELECT p.endpoint, p.p256dh, p.auth, p.guest_id FROM guest_push p
        JOIN guest_groups m ON m.guest_id = p.guest_id AND m.group_id = ?
        JOIN guests g ON g.id = p.guest_id AND g.status = 'active'`, n.gid);
+  if (n.only) subs = subs.filter((x) => n.only!.includes(x.guest_id));
   if (!subs.length) return 0;
   const keys = vapid();
   const subject = publicUrl().startsWith("https://") ? publicUrl() : "mailto:owner@localhost";
