@@ -157,6 +157,10 @@ describe("the admin scope", () => {
     expect((await p.json()).code).toMatch(/^\w{8}$/);
     const ex = await POST(req("/api/devices", { headers: h, body: { action: "expiry", id: other.device.id, ttlDays: 30 } }));
     expect((await ex.json()).device.expires_at).toBeGreaterThan(0);
+    // from a device an expiry only gets shorter: never longer, never removed (its own included)
+    expect((await POST(req("/api/devices", { headers: h, body: { action: "expiry", id: other.device.id, ttlDays: 60 } }))).status).toBe(403);
+    expect((await POST(req("/api/devices", { headers: h, body: { action: "expiry", id: other.device.id, ttlDays: null } }))).status).toBe(403);
+    expect((await POST(req("/api/devices", { headers: h, body: { action: "expiry", id: other.device.id, ttlDays: 7 } }))).status).toBe(200);
     const rm = await POST(req("/api/devices", { headers: h, body: { action: "scopes", id: other.device.id, scopes: ["status"] } }));
     expect(rm.status).toBe(200);
     expect((await rm.json()).device.scopes).toEqual(["status"]);

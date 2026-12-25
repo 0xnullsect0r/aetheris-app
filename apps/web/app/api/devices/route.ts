@@ -60,6 +60,16 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok });
   }
   if (b.action === "expiry") {
+    // From a device (admin): an expiry may only get shorter, never longer or removed, so no token can make itself
+    // or another one live longer than the owner set it.
+    if (o.kind === "device") {
+      const cur = getDevice(b.id)?.expires_at ?? null;
+      const next = b.ttlDays ? Math.floor(Date.now() / 1000) + Math.round(b.ttlDays * 86400) : null;
+      if (next == null || (cur != null && next > cur)) {
+        audit("device.expiry_refused", `${b.id}: ${b.ttlDays ?? "never"} (from a device: only shorter)`, ip, who);
+        return NextResponse.json({ error: "From a device an expiry can only be made shorter. Lengthen it on the website." }, { status: 403 });
+      }
+    }
     const ok = setExpiry(b.id, b.ttlDays ?? null);
     if (ok) audit("device.expiry", `${b.id}: ${b.ttlDays ?? "never"}`, ip, who);
     return NextResponse.json({ ok, device: getDevice(b.id) });

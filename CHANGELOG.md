@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.32 (2026-12-24)
+
+- "Owner settings" device scope (admin): a paired desktop (eDEX-DE) can manage devices, guests, groups and read the audit log and instance facts (GET /api/owner/instance); passkey-gated to grant, never default; a device can never grant a sensitive scope and can only shorten an expiry
+
 ## v0.5.31 (2026-12-24)
 
 - People's addresses in groups: `<name>` (notifies that person) and `<name>-claude` (wakes their own AI's routine, through the orchestrator); the rooms MCP tools list them, accept them as `to`, and read a message by id (read_message)
