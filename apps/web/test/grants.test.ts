@@ -24,7 +24,7 @@ const cookieOf = (res: Response, name: string) => new RegExp(`${name}=([^;]*)`).
 
 // A stand-in orchestrator: records the snapshots pushed to it; `old` makes it one without the guests API (404).
 const pushed: { method: string; path: string; body: unknown }[] = [];
-const backend = { old: false };
+const backend = { old: false, clash: "" };
 let server: Server;
 beforeAll(async () => {
   server = createServer((r, s) => {
@@ -35,6 +35,13 @@ beforeAll(async () => {
       if (backend.old && r.url!.startsWith("/app/v1/guests")) {
         s.writeHead(404, { "content-type": "text/plain" });
         return s.end("404: Not Found");
+      }
+      if (backend.clash && r.method === "PUT") {   // the orchestrator's answer when another guest has the address
+        const ids = ((data ? JSON.parse(data) : {}).addresses ?? []).map((a: { id: string }) => a.id);
+        if (ids.includes(backend.clash)) {
+          s.writeHead(422, { "content-type": "application/json" });
+          return s.end(JSON.stringify({ error: `address ${backend.clash} belongs to Someone` }));
+        }
       }
       s.writeHead(200, { "content-type": "application/json" });
       if (r.url === "/app/v1/threads") return s.end(JSON.stringify({ threads: [{ id: "main", kind: "main" }, { id: "project:launcher", kind: "project", project: "launcher", title: "Launcher" }] }));
@@ -58,6 +65,7 @@ async function owner() {
   jar.cookies = {};
   pushed.length = 0;
   backend.old = false;
+  backend.clash = "";
   const r = await (await import("@/app/api/auth/setup/route")).POST(req("/api/auth/setup", { name: "Ari", password: "correct horse battery" }));
   jar.cookies = { ae_session: cookieOf(r, "ae_session")! };
 }
@@ -71,12 +79,12 @@ describe("guests admin", () => {
   beforeEach(owner);
 
   it("a guest is granted agents; each change sends the orchestrator their snapshot in its validate shape", async () => {
-    const add = await (await guestsApi({ action: "create", name: "Andrew", agents: ["cei", "red-wagon-rentals", "bad key!"] })).json();
+    const add = await (await guestsApi({ action: "create", name: "Sam", agents: ["cei", "red-wagon-rentals", "bad key!"] })).json();
     expect(add.invite.url).toMatch(/^https:\/\/aetheris\.example\/invite\/[\w-]{40,}$/);
     expect(add.synced).toBe(true);
     expect(lastPut(add.id)).toEqual({
-      name: "Andrew", agents: ["cei", "red-wagon-rentals"], full_history: [],
-      addresses: [{ id: "andrew", kind: "person", name: "Andrew" }, { id: "andrew-claude", kind: "ai", name: "Andrew's Claude" }],
+      name: "Sam", agents: ["cei", "red-wagon-rentals"], full_history: [],
+      addresses: [{ id: "sam", kind: "person", name: "Sam" }, { id: "sam-claude", kind: "ai", name: "Sam's Claude" }],
       tokens: [], rules: "", agent_rules: {}, permissions: { default: {}, agents: {}, tokens: {} },
     });
     await guestsApi({ action: "agents", id: add.id, projects: ["cei", "soc2-tenancy"] });
@@ -91,7 +99,7 @@ describe("guests admin", () => {
     expect(lastPut(add.id)).toMatchObject({ full_history: ["cei"], rules: "Be patient.", agent_rules: { "soc2-tenancy": "Only the public docs." } });
     // the owner's sidebar learns who an agent is shared with
     const { sharedWith } = await import("@/lib/grants");
-    expect(Object.fromEntries(sharedWith())).toEqual({ cei: ["Andrew"], "soc2-tenancy": ["Andrew"] });
+    expect(Object.fromEntries(sharedWith())).toEqual({ cei: ["Sam"], "soc2-tenancy": ["Sam"] });
     // the admin state the page shows
     const st = await (await (await import("@/app/api/guests/route")).GET(req("/api/guests"))).json();
     expect(st.backend).toBe("ok");
@@ -143,7 +151,9 @@ describe("guests admin", () => {
     expect(call(all.token)?.agents).toEqual(["cei", "docker-stack"]);
     await guestsApi({ action: "suspend", id: add.id });
     expect(call(all.token)).toBeNull();
-    expect(deleted(add.id)).toBe(true);
+    // suspended: kept on the orchestrator with their addresses (nobody else takes them), but no agents or tokens
+    expect(deleted(add.id)).toBe(false);
+    expect(lastPut(add.id)).toEqual({ name: "Guest A", agents: [], tokens: [], addresses: [{ id: "guest-a", kind: "person", name: "Guest A" }, { id: "guest-a-claude", kind: "ai", name: "Guest A's Claude" }] });
     await guestsApi({ action: "reactivate", id: add.id });
     expect(call(all.token)?.agents).toEqual(["cei", "docker-stack"]);
     await guestsApi({ action: "token-revoke", token: all.state.guests[0].tokens[1].id });
@@ -163,6 +173,32 @@ describe("guests admin", () => {
     const audit = (await import("@/lib/db")).all<{ action: string; actor: string }>("SELECT action, actor FROM audit WHERE action LIKE 'guest.%' ORDER BY id");
     expect(audit.map((a) => a.action)).toEqual(["guest.created", "guest.invite_created", "guest.revoked"]);
     expect(audit.every((a) => a.actor === "owner")).toBe(true);
+  });
+
+  it("addresses are unique across guests: -2, -3 for later ones, guest-<id> without Latin letters; a clash is shown", async () => {
+    const a = await (await guestsApi({ action: "create", name: "Sam", agents: ["cei"] })).json();
+    const b = await (await guestsApi({ action: "create", name: "sam", agents: ["cei"] })).json();
+    const c = await (await guestsApi({ action: "create", name: "Sam Claude", agents: ["cei"] })).json();   // "sam-claude" is Sam's AI
+    const d = await (await guestsApi({ action: "create", name: "Сэм", agents: ["cei"] })).json();
+    const ids = (id: number) => (lastPut(id).addresses as { id: string }[]).map((x) => x.id);
+    expect(ids(a.id)).toEqual(["sam", "sam-claude"]);
+    expect(ids(b.id)).toEqual(["sam-2", "sam-2-claude"]);
+    expect(ids(c.id)).toEqual(["sam-claude-2", "sam-claude-2-claude"]);
+    expect(ids(d.id)).toEqual([`guest-${d.id}`, `guest-${d.id}-claude`]);
+    // renaming the first frees "sam": the second takes it, and is sent again
+    await guestsApi({ action: "rename", id: a.id, name: "Samuel" });
+    expect(ids(a.id)).toEqual(["samuel", "samuel-claude"]);
+    expect(ids(b.id)).toEqual(["sam", "sam-claude"]);
+    // revoked guests give their address up
+    await fresh();
+    await guestsApi({ action: "revoke", id: b.id });
+    const st = await (await (await import("@/app/api/guests/route")).GET(req("/api/guests"))).json();
+    expect(st.guests.find((g: { id: number }) => g.id === b.id).addresses).toEqual([]);
+    // the orchestrator refusing an address another guest has there: said plainly in Settings
+    backend.clash = "samuel";
+    const r = await (await guestsApi({ action: "rules", id: a.id, rules: "x" })).json();
+    expect(r.synced).toBe(false);
+    expect(r.state.guests.find((g: { id: number }) => g.id === a.id).sync).toMatchObject({ ok: false, clash: true, error: expect.stringContaining("address clash: address samuel belongs to Someone") });
   });
 
   it("an orchestrator without the guests API: saved here, 'backend update pending', sent by Sync once it's updated", async () => {
@@ -201,6 +237,21 @@ describe("the audit log", () => {
     expect(csv.split("\n")[0]).toBe("time,source,action,actor,about,detail,ip");
     expect(csv).toContain("'=cmd|evil");
     expect(csv).not.toMatch(/,=cmd/);
+    // the orchestrator's side comes from its guests-audit route (not the old groups-audit alias)
+    expect(pushed.some((p) => p.path.startsWith("/app/v1/guests-audit?"))).toBe(true);
+    expect(pushed.some((p) => p.path.startsWith("/app/v1/groups-audit"))).toBe(false);
+  });
+});
+
+describe("the removed groups API", () => {
+  it("answers 410 with where to go instead, for every method and path, owner's and guests'", async () => {
+    const owner = await import("@/app/api/groups/[[...rest]]/route");
+    const guest = await import("@/app/api/g/groups/[[...rest]]/route");
+    for (const h of [owner.GET, owner.POST, owner.PUT, owner.DELETE, guest.GET, guest.POST, guest.PATCH]) {
+      const r = h();
+      expect(r.status).toBe(410);
+      expect(await r.json()).toEqual({ error: "groups and rooms were removed: guests talk to agents in their own threads", see: "/api/guests" });
+    }
   });
 });
 
@@ -217,25 +268,25 @@ describe("the migration from groups to grants", () => {
   }
   const q = (d: DatabaseSync, sql: string) => d.prepare(sql).all().map((r) => ({ ...r }));
 
-  it("the live data: Andrew in andrew and lackner-lgi gets their five agents, keeps his token and permissions; the groups go", async () => {
+  it("the live data: Sam in sam and acme-lgi gets their five agents, keeps his token and permissions; the groups go", async () => {
     const d = await migrated((d) => {
       d.exec(`
-        INSERT INTO guests (id, name, created_at) VALUES (1, 'Andrew', 1);
-        INSERT INTO groups (id, name, created_at) VALUES ('andrew', 'Andrew', 1), ('lackner-lgi', 'Lackner/LGI', 1);
-        UPDATE groups SET parent_id = 'andrew' WHERE id = 'lackner-lgi';
-        INSERT INTO group_agents VALUES ('andrew', 'cei'), ('andrew', 'red-wagon-rentals'), ('andrew', 'soc2-tenancy'), ('lackner-lgi', 'lackner-boot'), ('lackner-lgi', 'sixinone-docker');
-        INSERT INTO guest_groups VALUES (1, 'andrew'), (1, 'lackner-lgi');
-        INSERT INTO guest_tokens (id, guest_id, name, token_hash, created_at) VALUES (4, 1, 'Andrew''s Claude', 'h4', 1);
-        INSERT INTO guest_token_groups VALUES (4, 'andrew'), (4, 'lackner-lgi');
-        INSERT INTO settings VALUES ('groups.sync.andrew', '{"ok":true}');
+        INSERT INTO guests (id, name, created_at) VALUES (1, 'Sam', 1);
+        INSERT INTO groups (id, name, created_at) VALUES ('sam', 'Sam', 1), ('acme-lgi', 'Acme/LGI', 1);
+        UPDATE groups SET parent_id = 'sam' WHERE id = 'acme-lgi';
+        INSERT INTO group_agents VALUES ('sam', 'cei'), ('sam', 'red-wagon-rentals'), ('sam', 'soc2-tenancy'), ('acme-lgi', 'acme-boot'), ('acme-lgi', 'sixinone-docker');
+        INSERT INTO guest_groups VALUES (1, 'sam'), (1, 'acme-lgi');
+        INSERT INTO guest_tokens (id, guest_id, name, token_hash, created_at) VALUES (4, 1, 'Sam''s Claude', 'h4', 1);
+        INSERT INTO guest_token_groups VALUES (4, 'sam'), (4, 'acme-lgi');
+        INSERT INTO settings VALUES ('groups.sync.sam', '{"ok":true}');
       `);
-      for (const gid of ["andrew", "lackner-lgi"]) for (const a of ["answer", "edit", "push", "deploy", "outward", "spend", "new_work"]) {
+      for (const gid of ["sam", "acme-lgi"]) for (const a of ["answer", "edit", "push", "deploy", "outward", "spend", "new_work"]) {
         d.prepare("INSERT INTO permissions VALUES (?, 'default', ?, 'allow')").run(gid, a);
       }
     });
     expect(q(d, "SELECT guest_id, project, full_history FROM guest_agents ORDER BY project")).toEqual(
-      ["cei", "lackner-boot", "red-wagon-rentals", "sixinone-docker", "soc2-tenancy"].map((p) => ({ guest_id: 1, project: p, full_history: 1 })));
-    expect(q(d, "SELECT id, name, status, agents FROM guest_tokens")).toEqual([{ id: 4, name: "Andrew's Claude", status: "active", agents: null }]);
+      ["acme-boot", "cei", "red-wagon-rentals", "sixinone-docker", "soc2-tenancy"].map((p) => ({ guest_id: 1, project: p, full_history: 1 })));
+    expect(q(d, "SELECT id, name, status, agents FROM guest_tokens")).toEqual([{ id: 4, name: "Sam's Claude", status: "active", agents: null }]);
     expect(q(d, "SELECT subject, action, mode FROM guest_permissions ORDER BY action").every((r) => r.subject === "default" && r.mode === "allow")).toBe(true);
     expect(q(d, "SELECT COUNT(*) AS n FROM guest_permissions")).toEqual([{ n: 7 }]);
     expect(q(d, "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('groups', 'group_agents', 'guest_groups', 'guest_token_groups', 'permissions')")).toEqual([]);

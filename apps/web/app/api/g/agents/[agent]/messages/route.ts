@@ -3,7 +3,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { callerAgent, guestCaller, isGuestResponse, notFound } from "@/lib/guest-auth";
-import { postToAgent } from "@/lib/guest-api";
+import { isRoomTarget, postToAgent, roomsRemoved, toList } from "@/lib/guest-api";
 import { clientKey } from "@/lib/ratelimit";
 
 export const runtime = "nodejs";
@@ -14,6 +14,8 @@ const Body = z.object({
   /** An agent token: the writing agent's own name, shown next to the token's (checked by the orchestrator). */
   sign: z.string().max(60).optional(),
   attachments: z.array(z.string().regex(/^att_[0-9a-f]{8,64}$/)).max(10).optional(),
+  /** People's addresses ("sam", "sam,sam-claude" or a list) for a note to them; the orchestrator checks them. */
+  to: z.union([z.string().max(300), z.array(z.string().max(80)).max(20)]).optional(),
 });
 
 /** A guest (or their AI) writes in one of their agents' threads; it reaches the agent in the untrusted guest envelope. */
@@ -24,5 +26,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ agent: string 
   if (!agent) return notFound();
   const p = Body.safeParse(await req.json().catch(() => null));
   if (!p.success) return NextResponse.json({ error: p.error.issues[0]?.message ?? "Bad request." }, { status: 422 });
+  if (toList(p.data.to).some(isRoomTarget)) return NextResponse.json({ error: roomsRemoved(c.agents) }, { status: 422 });
   return postToAgent(c, agent, p.data, clientKey(req));
 }

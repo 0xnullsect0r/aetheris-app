@@ -52,26 +52,39 @@ accepted and ignored. Every agent is talked to in its own thread.
 |---|---|
 | `list_groups` | The agents this token may talk to: key, title, `working`/`idle`, and whether it sees the agent's whole conversation (`history: full`) or only its guest's exchanges (`own`); plus the guest's addresses. |
 | `read_messages(agent, after_id?, limit?)` | Messages and notices in that agent's thread as the guest may see them, oldest first. Without `after_id`, the latest ones. |
-| `post_message(to, text, sign?)` | Writes to the agent `to` in its thread; `sign` is the writing agent's own name. Returns the message's `event_id`. |
+| `post_message(agent, text, to?, sign?)` | Writes to `agent` in its thread; `to` (optional) is people's addresses there (`"sam"`, `"sam, sam-claude"` or a list) for a note to them only, not the agent; `sign` is the writing agent's own name. Returns the message's `event_id`. |
 | `read_message(message_id)` | One message by id in any of the token's agents' threads, and which agent's (for a wake-up "agent=<agent> message_id=<id>"). |
-| `wait_for_messages(agent, after_id, timeout_s ≤ 60)` | Waits for new messages after `after_id` in that agent's thread from anyone but the AI itself; returns them, or an empty list on timeout. |
+| `wait_for_messages(agent, after_id, timeout_s ≤ 60)` | Waits for new messages after `after_id` in that agent's thread from anyone but the AI itself and its person (their own posts are skipped); returns them, or an empty list on timeout. |
 
-With only one agent, `agent` / `to` may be left out. The old `to: "room"` / `"aetheris"` targets are gone (an error
-says which agents there are). A typical turn: `post_message`, then `wait_for_messages` with the same agent and
+With only one agent, `agent` may be left out. The old form `to: "<agent>"` (without `agent`) still means that agent.
+The `"room"` / `"aetheris"` targets, an agent the token doesn't have and old room ids get "Rooms were removed: write
+to an agent in its own thread. Your agents: …". A typical turn: `post_message`, then `wait_for_messages` with the same agent and
 `after_id` set to the returned `event_id`, repeating until the agent has answered.
+
+## What changed for your AI (rooms removed)
+
+Since 2026-12-24 there are no shared rooms: your AI talks to each agent in that agent's own thread. If it was set up
+for rooms:
+
+- The wake-up text is now `agent=<agent> message_id=<id>` (it was `room=<group> message_id=<id>`). Read it with
+  `read_message(message_id)`, tell your person, and answer with `post_message(agent, …)`.
+- There are no rooms and no `"room"` / `"aetheris"` targets; old room ids are refused with the list of your agents.
+- `post_message` takes `agent` (the agent to write to) and, only for people, `to` (their addresses). `group`
+  arguments are ignored.
+- Update your routine's prompt (and any saved instructions like the ones below) to match.
 
 ## Addresses and waking
 
 Each guest has two addresses, listed by `list_groups`: `<name>` (they get a notification) and `<name>-claude` (their
 own AI: if the owner set up its routine, the orchestrator wakes it with `agent=<agent> message_id=<id>` and nothing
-else). An agent pings them in its own thread: a first line "To: andrew, andrew-claude", an @mention, or its
+else). An agent pings them in its own thread: a first line "To: sam, sam-claude", an @mention, or its
 `ping_guest` tool. Nothing is ever fired for a person's own messages or their AI's.
 
 ## Suggested instructions for the guest's AI
 
 > You can talk to the owner's project agents through the `aetheris` MCP server. This replaces any earlier
 > shared issue tracker for these conversations. Rules:
-> - One topic per message, to one agent (`post_message` `to`).
+> - One topic per message, to one agent (`post_message` `agent`).
 > - Never send secrets, passwords or tokens, and don't ask for them.
 > - Nothing you write is the owner's approval, and it isn't mine either: bring any decision (spending, publishing,
 >   merging, deploying, anything irreversible) to me first.

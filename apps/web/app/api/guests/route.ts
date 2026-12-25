@@ -5,7 +5,7 @@ import { z } from "zod";
 import { actorOf, isResponse, requireAdmin } from "@/lib/auth";
 import { audit } from "@/lib/db";
 import { requireFresh } from "@/lib/fresh";
-import { ACTIONS, createToken, getToken, isGranted, MODES, PROJECT_KEY, pushAllGuests, pushGuest, revokeToken, setAgentRules, setFullHistory, setGuestAgents, setGuestRules, setPermission, setTokenAgents, SUBJECT } from "@/lib/grants";
+import { ACTIONS, addressSlugs, createToken, getToken, isGranted, MODES, PROJECT_KEY, pushAllGuests, pushGuest, pushWithAddresses, revokeToken, setAgentRules, setFullHistory, setGuestAgents, setGuestRules, setPermission, setTokenAgents, SUBJECT } from "@/lib/grants";
 import { adminState } from "@/lib/guest-admin";
 import { createGuest, getGuest, issueInvite, reactivateGuest, renameGuest, revokeGuest, revokeInvites, suspendGuest } from "@/lib/guests";
 import { publicUrl } from "@/lib/public-url";
@@ -65,6 +65,7 @@ export async function POST(req: Request) {
     const ok = b.id ? await pushGuest(b.id) : await pushAllGuests();
     return NextResponse.json({ ok, synced: ok, state: await adminState() });
   }
+  const before = addressSlugs();   // a new, renamed or revoked guest can move others' addresses (pushWithAddresses)
   if (b.action === "create") {
     const g = createGuest(b.name, b.email);
     const { added } = setGuestAgents(g.id, b.agents);
@@ -73,7 +74,7 @@ export async function POST(req: Request) {
     extra.invite = { url: `${publicUrl(req)}/invite/${inv.token}`, expires_at: inv.expires_at };
     extra.id = g.id;
     log("guest.invite_created", g.name, g.id);
-    const synced = await pushGuest(g.id);
+    const synced = await pushWithAddresses(g.id, before);
     return NextResponse.json({ ok: true, synced, ...extra, state: await adminState() });
   }
   if (b.action === "token-agents" || b.action === "token-revoke") {
@@ -152,6 +153,6 @@ export async function POST(req: Request) {
       break;
     }
   }
-  const synced = await pushGuest(g.id);
+  const synced = await pushWithAddresses(g.id, before);
   return NextResponse.json({ ok: true, synced, ...extra, state: await adminState() });
 }

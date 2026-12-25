@@ -97,18 +97,29 @@ export async function agentEvents(c: GuestCaller, agent: string, q: URLSearchPar
  * A guest (or their AI) writes in an agent's thread: relayed to the agent in the untrusted guest envelope. `to`
  * (optional): people's addresses for a note to them only, not the agent (the orchestrator checks them).
  */
-export async function postToAgent(c: GuestCaller, agent: string, b: { text: string; to?: string; client_id?: string; attachments?: string[]; sign?: string }, ip: string): Promise<Response> {
+export async function postToAgent(c: GuestCaller, agent: string, b: { text: string; to?: string | string[]; client_id?: string; attachments?: string[]; sign?: string }, ip: string): Promise<Response> {
   if (!c.agents.includes(agent)) return NextResponse.json({ error: "not one of your agents" }, { status: 404 });
   const limited = postLimit(c, agent, ip);
   if (limited) return limited;
+  const to = Array.isArray(b.to) ? (b.to.length ? b.to : undefined) : b.to?.trim() || undefined;
   const r = await call(`${agentPath(agent)}/messages`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ text: b.text, ...(b.to ? { to: b.to } : {}), ...(b.client_id ? { client_id: b.client_id } : {}), ...(b.attachments?.length ? { attachments: b.attachments } : {}) }),
+    body: JSON.stringify({ text: b.text, ...(to ? { to } : {}), ...(b.client_id ? { client_id: b.client_id } : {}), ...(b.attachments?.length ? { attachments: b.attachments } : {}) }),
   }, c, b.sign);
-  audit("guest.message", `${b.text.length} chars to ${agent}${b.to ? ` (to ${b.to})` : ""}${r.ok ? "" : ` (backend ${r.status})`}`, ip, { actor: actorId(c), group: agent });
+  audit("guest.message", `${b.text.length} chars to ${agent}${to ? ` (to ${[to].flat().join(", ")})` : ""}${r.ok ? "" : ` (backend ${r.status})`}`, ip, { actor: actorId(c), group: agent });
   return json(r);
 }
+
+/** What a guest's AI is told when it still writes to a room (or to "room"/"aetheris", or an agent it doesn't have). */
+export const roomsRemoved = (agents: string[]) => `Rooms were removed: write to an agent in its own thread. Your agents: ${agents.join(", ") || "none"}.`;
+
+/** A post's `to` as a list of trimmed names ("sam, sam-claude" or a list). */
+export const toList = (to: string | string[] | undefined): string[] =>
+  (Array.isArray(to) ? to : (to ?? "").split(",")).map((x) => x.trim()).filter(Boolean);
+
+/** The old rooms' targets: no longer anything to write to. */
+export const isRoomTarget = (x: string) => ["room", "aetheris"].includes(x.toLowerCase());
 
 /** One message by id among the caller's threads (a wake-up "agent=<agent> message_id=<id>"; old room ids map too). */
 export async function messageById(c: GuestCaller, id: number): Promise<{ agent: string; event: GuestApiEvent } | null> {

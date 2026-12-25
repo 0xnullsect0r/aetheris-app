@@ -42,7 +42,7 @@ const api = (url, body) => owner.evaluate(async ([u, b]) => {
 const name = `Guest A ${run}`;
 const a = await api("/api/guests", { action: "create", name, agents: ["lapboard", "aetheris-app"] });
 check(!!a.body.invite?.url && a.body.synced === true, "the owner adds a guest with two agents; the snapshot reaches the orchestrator");
-check((await api("/api/groups", { action: "create", name: "X" })).status === 404, "there is no groups admin any more");
+check((await api("/api/groups", { action: "create", name: "X" })).status === 410, "there is no groups admin any more (410)");
 await owner.reload();
 const shared = owner.locator(`.dk-row:has(.dk-row__name:text-is("lapboard")) .dk-row__shared`);
 await shared.waitFor({ timeout: 15000 });

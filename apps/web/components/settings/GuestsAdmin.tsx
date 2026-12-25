@@ -30,7 +30,7 @@ interface Guest {
   addresses: { id: string; kind: string; name: string }[];
   invite: { expires_at: number } | null;
   tokens: Token[];
-  sync: { ok: boolean; at: number; error?: string; pending?: boolean } | null;
+  sync: { ok: boolean; at: number; error?: string; pending?: boolean; clash?: boolean } | null;
 }
 export interface AdminState {
   guests: Guest[];
@@ -283,7 +283,9 @@ function GuestCard({ g, projects, actions, builtin, busy, U, onSecret }: { g: Gu
       </div>
       <Matrix g={g} title={title} actions={actions} builtin={builtin} busy={busy} onSet={(subject, perm, mode) => U({ action: "permission", id: g.id, subject, perm, mode }, "Saved")} />
       <div className="flex flex-wrap gap-2 items-center text-sm">
-        {g.sync ? (g.sync.ok ? <span className="text-paper">Sent to the orchestrator {when(g.sync.at)}</span> : <span className={g.sync.pending ? "text-paper" : "err"}>Not sent to the orchestrator: {g.sync.error}</span>) : <span className="text-paper">Not sent yet</span>}
+        {g.sync ? (g.sync.ok ? <span className="text-paper">Sent to the orchestrator {when(g.sync.at)}</span>
+          : g.sync.clash ? <span className="err" role="alert">Address taken: another guest already has {g.addresses.map((a) => a.id).join(" / ")} on the orchestrator ({g.sync.error}). Rename one of them so their addresses differ, then Sync.</span>
+          : <span className={g.sync.pending ? "text-paper" : "err"}>Not sent to the orchestrator: {g.sync.error}</span>) : <span className="text-paper">Not sent yet</span>}
         <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => U({ action: "sync", id: g.id }, "Sent")}>Sync</button>
       </div>
     </div>

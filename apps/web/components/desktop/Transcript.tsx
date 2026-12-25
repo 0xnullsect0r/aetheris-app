@@ -227,7 +227,8 @@ function QuestionBlock({ q, onAnswer, keys, chosen }: { q: Question; onAnswer: (
 
 /** One timeline item in the workspace's terminal style. */
 export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canInterrupt, keysFor, repeat, chosen }: { item: Item; repeat?: Repeated; chosen?: number | null; thread: string; who: string; receipt?: Receipt; act: ReceiptActions; onAnswer: (qid: string, text: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; canInterrupt: boolean; keysFor: string | null }) {
-  const viewer = useMode().guest?.me;
+  const guestMode = useMode().guest;
+  const viewer = guestMode?.me;
   switch (item.type) {
     case "turn":
       return <TurnView turn={item.turn} messages={item.messages} who={item.turn.actor === "aetheris" && thread !== "main" ? "Aetheris" : undefined} thread={thread} canInterrupt={canInterrupt} />;
@@ -238,7 +239,7 @@ export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canI
     case "message": {
       const m = item.message;
       const others = viewer ? !m.pending && !((m.actorType === "guest" || m.actorType === "guest_agent") && m.senderTag === viewer) : fromOthers(m);
-      const tag = toTag(m, viewer ? { guest: viewer } : null);
+      const tag = toTag(m, viewer ? { guest: viewer, addresses: guestMode?.addresses } : null);
       if (m.role === "user" && others) {
         return (
           <div className="dt-delivery" data-actor={m.actorType}>

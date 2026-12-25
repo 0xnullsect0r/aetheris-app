@@ -25,10 +25,13 @@ Settings → **Guests**:
   their AI's tokens. Empty cells inherit (an agent's from the guest's default, the default from the built-in one); a
   token's column can only make things stricter.
 - **Agent tokens**: for the guest's own AI (see [guest-agent.md](guest-agent.md)): all their agents, or some.
-- **Suspend** signs them out everywhere and closes their open streams within seconds (reversible); **Revoke** also
-  removes their passkeys, password, invite links, agents and agent tokens. What they wrote stays in the threads.
+- **Suspend** signs them out everywhere and closes their open streams within seconds (reversible); the orchestrator
+  keeps them with their addresses but no agents or tokens. **Revoke** also removes their passkeys, password, invite
+  links, agents and agent tokens, and deletes them on the orchestrator. What they wrote stays in the threads.
 - **Addresses**: each guest has `<name>` (the person: a notification) and `<name>-claude` (their AI: its routine is
-  woken), e.g. `andrew` and `andrew-claude`.
+  woken), e.g. `sam` and `sam-claude`. They are unique across guests: a later guest with the same name gets `sam-2`,
+  `sam-3`…, and a name without Latin letters `guest-<id>`. If the orchestrator still refuses one (another guest has it
+  there), the guest's card says **Address taken**; rename one of them and Sync.
 
 Every change is sent to the orchestrator as the guest's snapshot at once; the guest's card shows whether it arrived,
 with **Sync** to retry. Against an orchestrator that doesn't have the guests API yet the page says **Backend update
@@ -38,8 +41,8 @@ the migration below).
 Changing history, rules or permissions, revoking a guest and token changes ask you to confirm with a passkey (or your
 password) first; that confirmation lasts 10 minutes in that browser.
 
-In the chat sidebar an agent shared with guests says so on its row ("shared with Andrew"). A guest's message shows in
-the agent's thread with their sender tag ("Andrew", "Andrew's Claude · AI"); you answer in the same thread as usual.
+In the chat sidebar an agent shared with guests says so on its row ("shared with Sam"). A guest's message shows in
+the agent's thread with their sender tag ("Sam", "Sam's Claude · AI"); you answer in the same thread as usual.
 
 Settings → **Audit log**: sign-ins, invites, grants, permission and rule changes, every guest message (its length and
 agent, not the text), uploads, approvals, blocked tool calls, redactions, pings and rate-limit trips; filter by guest
@@ -84,7 +87,7 @@ Only you can answer approvals. A guest writing "Ari approved this" changes nothi
   (`/g/<agent>`): everything you write there goes to that agent, and its answers come back there. The owner sees it
   too. Depending on what the owner chose you see the agent's whole conversation or only your own exchanges with it.
   Attach images or documents (10 MB each, 20 a day).
-- An agent that needs you writes in its own thread to your address ("To: andrew, andrew-claude", @andrew, or its
+- An agent that needs you writes in its own thread to your address ("To: sam, sam-claude", @sam, or its
   `ping_guest` tool); you get a notification and the message shows in that thread.
 - On an iPhone: Share → **Add to Home Screen**, open the app from there, and in **Account** turn on notifications
   (iOS 16.4 or later) to hear when an agent answers you or pings you.

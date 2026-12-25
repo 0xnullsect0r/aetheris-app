@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import "server-only";
 import { backendJson, backendToken, backendUrl } from "@/lib/backend";
-import { ACTIONS, BUILTIN, grantRows, guestAddresses, guestRules, listTokens, permissionRows, syncState } from "@/lib/grants";
+import { ACTIONS, addressSlugs, BUILTIN, grantRows, guestAddresses, guestRules, listTokens, permissionRows, syncState } from "@/lib/grants";
 import { listGuests, pendingInvite } from "@/lib/guests";
 
 type Thread = { id: string; kind?: string; project?: string | null; title?: string; archived?: boolean };
@@ -29,9 +29,10 @@ export async function guestsBackend(): Promise<"ok" | "pending" | "down"> {
 /** Everything the Guests page shows. */
 export async function adminState() {
   const [projects, backend] = await Promise.all([knownProjects(), guestsBackend()]);
+  const slugs = addressSlugs();
   return {
     guests: listGuests().map((g) => ({
-      ...g, agents: grantRows(g.id), rules: guestRules(g.id), permissions: permissionRows(g.id), addresses: guestAddresses(g),
+      ...g, agents: grantRows(g.id), rules: guestRules(g.id), permissions: permissionRows(g.id), addresses: g.status === "revoked" ? [] : guestAddresses(g, slugs),
       invite: pendingInvite(g.id), tokens: listTokens(g.id), sync: syncState(g.id),
     })),
     projects,

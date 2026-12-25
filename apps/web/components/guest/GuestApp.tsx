@@ -44,7 +44,7 @@ async function guestUpload(file: File): Promise<Attachment> {
   return att;
 }
 
-export function GuestApp({ me, agents, backend = "ok" }: { me: string; agents: GuestAgent[]; backend?: "ok" | "pending" | "down" }) {
+export function GuestApp({ me, addresses, agents, backend = "ok" }: { me: string; addresses?: string[]; agents: GuestAgent[]; backend?: "ok" | "pending" | "down" }) {
   const app = useGuestAetheris(agents);
   const pathname = usePathname();
   const parts = pathname.split("/").filter(Boolean).map((p) => decodeURIComponent(p)); // ["g", agent?]
@@ -52,10 +52,10 @@ export function GuestApp({ me, agents, backend = "ok" }: { me: string; agents: G
   const known = current ? app.threads?.find((t) => t.id === current) ?? null : null;
   const notice = backendNote(backend);
   const mode = useMemo((): Mode => ({
-    guest: { me, uploader: guestUpload, notice },
+    guest: { me, addresses, uploader: guestUpload, notice },
     href: (id) => `/g/${encodeURIComponent(id)}`,
     settingsHref: "/g/account",
-  }), [me, notice]);
+  }), [me, addresses, notice]);
 
   const desk = useSyncExternalStore(subscribeDesk, () => matchMedia(DESKTOP).matches, () => false);
   if (desk) {
@@ -95,7 +95,7 @@ export function GuestApp({ me, agents, backend = "ok" }: { me: string; agents: G
           </div>
         </nav>
         {known ? (
-          <Conversation key={known.id} me={me} info={known} state={app.states[known.id]}
+          <Conversation key={known.id} me={me} addresses={addresses} info={known} state={app.states[known.id]}
             onSend={(t, atts) => void app.send(known.id, t, undefined, atts)} onOlder={() => void app.loadOlder(known.id)} />
         ) : (
           <section className="main">
@@ -111,7 +111,7 @@ export function GuestApp({ me, agents, backend = "ok" }: { me: string; agents: G
   );
 }
 
-function Conversation({ me, info, state, onSend, onOlder }: { me: string; info: ThreadInfo; state: ThreadState | undefined; onSend: (text: string, attachments: Attachment[]) => void; onOlder: () => void }) {
+function Conversation({ me, addresses, info, state, onSend, onOlder }: { me: string; addresses?: string[]; info: ThreadInfo; state: ThreadState | undefined; onSend: (text: string, attachments: Attachment[]) => void; onOlder: () => void }) {
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const prevHeight = useRef(0);
@@ -161,7 +161,7 @@ function Conversation({ me, info, state, onSend, onOlder }: { me: string; info: 
             </div>
           ) : null}
           {items.map((it) => (
-            <ItemView key={it.key} item={it} showThinking={false} who={info.title} onAnswer={async () => ({ ok: false, data: {} })} act={NO_RECEIPTS} viewer={{ guest: me }} />
+            <ItemView key={it.key} item={it} showThinking={false} who={info.title} onAnswer={async () => ({ ok: false, data: {} })} act={NO_RECEIPTS} viewer={{ guest: me, addresses }} />
           ))}
           {working ? <LiveWorkingRow activity="" label={info.title} /> : null}
         </div>

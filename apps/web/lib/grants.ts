@@ -68,7 +68,7 @@ export function setGuestRules(guestId: number, rules: string) {
 
 export const guestRules = (guestId: number) => one<{ rules: string }>("SELECT rules FROM guests WHERE id = ?", guestId)?.rules ?? "";
 
-/** For the owner's sidebar ("shared with Andrew"): each agent → the active guests granted it, by name. */
+/** For the owner's sidebar ("shared with Sam"): each agent → the active guests granted it, by name. */
 export function sharedWith(): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const r of all<{ project: string; name: string }>("SELECT a.project, g.name FROM guest_agents a JOIN guests g ON g.id = a.guest_id WHERE g.status = 'active' ORDER BY g.name")) {
@@ -230,13 +230,32 @@ export function tokenAgentsNow(tokenId: number): string[] | null {
 
 /**
  * A guest's addresses (Ari, 2026-12-24): `<name>` for the person (a notification) and `<name>-claude` for their own
- * AI (the orchestrator wakes its routine). An agent pings them in its own thread ("To: andrew, andrew-claude" as the
- * first line, @andrew, or its ping_guest tool).
+ * AI (the orchestrator wakes its routine). An agent pings them in its own thread ("To: sam, sam-claude" as the
+ * first line, @sam, or its ping_guest tool). Unique across guests (the orchestrator refuses a clash with a 422): the
+ * earlier guest keeps the plain slug, later ones get -2, -3…; a name without Latin letters is "guest-<id>".
  */
-export const addressSlug = (name: string) => name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "guest";
+export const addressSlug = (name: string, id?: number) => {
+  const s = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  return /[a-z]/.test(s) ? s : id != null ? `guest-${id}` : "guest";
+};
 export interface Address { id: string; kind: "person" | "ai"; name: string }
-export function guestAddresses(g: Pick<Guest, "name">): Address[] {
-  const slug = addressSlug(g.name);
+
+/** Each guest's address slug (revoked guests have none: they're gone from the orchestrator), unique across guests. */
+export function addressSlugs(guests: Pick<Guest, "id" | "name" | "status">[] = listGuests()): Map<number, string> {
+  const taken = new Set<string>();
+  const out = new Map<number, string>();
+  for (const g of guests.filter((x) => x.status !== "revoked").sort((a, b) => a.id - b.id)) {
+    const base = addressSlug(g.name, g.id);
+    let slug = base;
+    for (let n = 2; taken.has(slug) || taken.has(`${slug}-claude`); n++) slug = `${base}-${n}`;
+    taken.add(slug).add(`${slug}-claude`);
+    out.set(g.id, slug);
+  }
+  return out;
+}
+
+export function guestAddresses(g: Pick<Guest, "id" | "name">, slugs: Map<number, string> = addressSlugs()): Address[] {
+  const slug = slugs.get(g.id) ?? addressSlug(g.name, g.id);
   return [
     { id: slug, kind: "person", name: g.name },
     { id: `${slug}-claude`, kind: "ai", name: `${g.name}'s Claude` },
@@ -245,10 +264,14 @@ export function guestAddresses(g: Pick<Guest, "name">): Address[] {
 
 /* ---------------------------------------------------------------- snapshot to the orchestrator */
 
-/** The orchestrator's guest snapshot (groups.validate), or null when the guest isn't active (then it is deleted there). */
+/**
+ * The orchestrator's guest snapshot (groups.validate), or null when the guest is revoked (then it is deleted there).
+ * A suspended guest keeps their addresses there (so nobody else takes them) with no agents and no tokens.
+ */
 export function snapshot(guestId: number) {
   const g = getGuest(guestId);
-  if (!g || g.status !== "active") return null;
+  if (!g || g.status === "revoked") return null;
+  if (g.status !== "active") return { name: g.name, agents: [] as string[], tokens: [] as { id: string; name: string }[], addresses: guestAddresses(g) };
   const grants = grantRows(guestId);
   const rows = permissionRows(guestId);
   const agents: Record<string, Partial<Record<Action, Mode>>> = {};
@@ -271,7 +294,7 @@ export function snapshot(guestId: number) {
   };
 }
 
-export type SyncState = { ok: boolean; at: number; error?: string; pending?: boolean };
+export type SyncState = { ok: boolean; at: number; error?: string; pending?: boolean; clash?: boolean };
 
 /** The last push of each guest: ok, or the error (shown in Settings; retried on the next change or by "Sync"). */
 export function syncState(guestId: number): SyncState | null {
@@ -282,7 +305,7 @@ export function syncState(guestId: number): SyncState | null {
 /** An orchestrator without /app/v1/guests (older than 2026-12-24): its 404 or 405, said plainly. */
 export const PENDING = "backend update pending: the orchestrator doesn't have the guests API (/app/v1/guests) yet";
 
-async function call(method: "PUT" | "DELETE", id: number, body?: unknown): Promise<{ error: string | null; pending?: boolean }> {
+async function call(method: "PUT" | "DELETE", id: number, body?: unknown): Promise<{ error: string | null; pending?: boolean; clash?: boolean }> {
   const token = backendToken();
   if (!token) return { error: "AETHERIS_APP_TOKEN is not set" };
   try {
@@ -295,18 +318,39 @@ async function call(method: "PUT" | "DELETE", id: number, body?: unknown): Promi
     const text = (await r.text()).slice(0, 200);
     if (method === "DELETE" && r.status === 404 && text.includes("unknown guest")) return { error: null };   // not there: fine
     if (r.status === 404 || r.status === 405) return { error: PENDING, pending: true };
+    const reason = (() => { try { return String(JSON.parse(text).error ?? text); } catch { return text; } })();
+    // the orchestrator's "address sam belongs to Sam": another guest has it there
+    if (r.status === 422 && /^address \S+ belongs to /.test(reason)) return { error: `address clash: ${reason}; rename one of the guests (or Sync the other one first)`, clash: true };
     return { error: `backend ${r.status}: ${text}` };
   } catch (e) {
     return { error: `backend unreachable (${(e as Error).message})` };
   }
 }
 
-/** Pushes a guest's snapshot (or deletes them there when not active). Never throws: the result is kept in syncState. */
+/** Pushes a guest's snapshot (or deletes them there when revoked). Never throws: the result is kept in syncState. */
 export async function pushGuest(guestId: number): Promise<boolean> {
   const snap = snapshot(guestId);
   const r = snap ? await call("PUT", guestId, snap) : await call("DELETE", guestId);
-  kvSet(`guests.sync.${guestId}`, JSON.stringify(r.error ? { ok: false, at: now(), error: r.error, ...(r.pending ? { pending: true } : {}) } : { ok: true, at: now() }));
+  kvSet(`guests.sync.${guestId}`, JSON.stringify(r.error ? { ok: false, at: now(), error: r.error, ...(r.pending ? { pending: true } : {}), ...(r.clash ? { clash: true } : {}) } : { ok: true, at: now() }));
   return !r.error;
+}
+
+/**
+ * After a change to one guest (`guestId`; a rename, a new or revoked guest), other guests' addresses may have moved
+ * (`before`: addressSlugs() from before it). Pushes that guest and every guest whose address changed; a second round
+ * retries the ones that clashed with an address another of them had only just given up.
+ */
+export async function pushWithAddresses(guestId: number, before: Map<number, string>): Promise<boolean> {
+  const after = addressSlugs();
+  const ids = [guestId, ...[...after.keys()].filter((id) => id !== guestId && before.get(id) !== after.get(id))];
+  let failed: number[] = [];
+  for (const id of ids) if (!(await pushGuest(id))) failed.push(id);
+  if (failed.length && failed.length < ids.length) {
+    const again = failed.filter((id) => syncState(id)?.clash);
+    failed = failed.filter((id) => !again.includes(id));
+    for (const id of again) if (!(await pushGuest(id))) failed.push(id);
+  }
+  return !failed.includes(guestId);
 }
 
 /** Pushes every guest (Settings → Sync all; also once after the groups were turned into grants). */

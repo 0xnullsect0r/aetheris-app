@@ -239,13 +239,13 @@ describe("the admin scope", () => {
     const d = await pair();
     jar.cookie = undefined;
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ threads: [{ id: "main", kind: "main" }, { id: "project:cei", kind: "project", project: "cei" }, { id: "project:other", kind: "project", project: "other" }] }), { status: 200, headers: { "content-type": "application/json" } }));
-    const g = (await import("@/lib/guests")).createGuest("Andrew");
+    const g = (await import("@/lib/guests")).createGuest("Sam");
     (await import("@/lib/grants")).setGuestAgents(g.id, ["cei"]);
     const plain = await (await api("threads", bearer(d.token))).json();
     expect(plain.threads.some((t: { shared_with?: string[] }) => t.shared_with)).toBe(false);
     for (const q of ["threads?shares=1", "threads?rooms=1"]) {
       const marked = await (await api(q, bearer(d.token))).json();
-      expect(marked.threads.map((t: { id: string; shared_with?: string[] }) => [t.id, t.shared_with ?? null])).toEqual([["main", null], ["project:cei", ["Andrew"]], ["project:other", null]]);
+      expect(marked.threads.map((t: { id: string; shared_with?: string[] }) => [t.id, t.shared_with ?? null])).toEqual([["main", null], ["project:cei", ["Sam"]], ["project:other", null]]);
     }
   });
 

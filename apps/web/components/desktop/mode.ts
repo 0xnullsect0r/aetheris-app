@@ -12,6 +12,8 @@ import type { Attachment } from "@/lib/timeline";
  */
 export interface GuestMode {
   me: string;
+  /** The guest's own (person) address(es): a message naming one is tagged "to you". */
+  addresses?: string[];
   uploader: (file: File) => Promise<Attachment>;
   /** Shown above their agents when the orchestrator can't list them ("backend update pending"). */
   notice?: string | null;

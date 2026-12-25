@@ -159,7 +159,7 @@ export function ReceiptLine({ r, clientId, text, act }: { r: Receipt; clientId?:
  * One item of a thread. `viewer`: a guest reading their agent chat (docs/guests.md): their own messages are "You",
  * the owner's are the owner's name, nothing else changes.
  */
-export function ItemView({ item, showThinking, who, onAnswer, receipt, act, repeat, viewer }: { item: Item; repeat?: Repeated; showThinking: boolean; who: string; onAnswer: (q: string, a: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; receipt?: Receipt; act: ReceiptActions; viewer?: { guest: string } }) {
+export function ItemView({ item, showThinking, who, onAnswer, receipt, act, repeat, viewer }: { item: Item; repeat?: Repeated; showThinking: boolean; who: string; onAnswer: (q: string, a: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; receipt?: Receipt; act: ReceiptActions; viewer?: { guest: string; addresses?: string[] } }) {
   switch (item.type) {
     case "turn":
       return <TurnBlock turn={item.turn} messages={item.messages} showThinking={showThinking} who={item.turn.actor && item.turn.actor !== "aetheris" ? who : "Aetheris"} />;

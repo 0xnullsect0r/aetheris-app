@@ -24,7 +24,7 @@ const cookieOf = (res: Response, name: string) => new RegExp(`${name}=([^;]*)`).
 
 // A stand-in orchestrator recording what the web sends it; `old`: one without the guest API (404).
 const seen: { method: string; path: string; actor: unknown; body: unknown }[] = [];
-const backend = { old: false };
+const backend: { old: boolean; events: unknown[] | null } = { old: false, events: null };
 let server: Server;
 beforeAll(async () => {
   server = createServer((r, s) => {
@@ -44,6 +44,8 @@ beforeAll(async () => {
           { id: "project:secret", agent: "secret", title: "Not theirs" },
         ] });
       }
+      if (r.url!.includes("/events") && backend.events) return json(200, { events: backend.events, more: false });
+      if (r.url!.includes("/messages") && r.method === "POST" && data.includes('"to":["nobody"]')) return json(422, { error: "to: unknown nobody (the agent, or people's addresses here: guest-a, guest-a-claude)" });
       if (r.url!.includes("/events")) {
         return json(200, { events: [
           { id: 5, ts: 1, thread: "project:launcher", agent: "launcher", kind: "message", data: { role: "assistant", text: "hi", sender_tag: "Launcher (agent)", actor: { type: "agent" }, internal: "x" } },
@@ -71,6 +73,7 @@ async function setup() {
   jar.cookies = {};
   seen.length = 0;
   backend.old = false;
+  backend.events = null;
   const grants = await import("@/lib/grants");
   const guests = await import("@/lib/guests");
   const g = guests.createGuest("Guest A");
@@ -90,12 +93,25 @@ describe("a guest in their agents' threads", () => {
   beforeEach(setup);
 
   it("posts to a granted agent; the orchestrator's guest route is told who acts", async () => {
-    const r = await post("launcher", { text: "How's the build?", client_id: "c1", to: "room" });
+    const r = await post("launcher", { text: "How's the build?", client_id: "c1" });
     expect(r.status).toBe(202);
     const last = seen.at(-1)!;
     expect(last.path).toBe("/app/v1/guest/threads/launcher/messages");
     expect(last.actor).toMatchObject({ type: "guest", name: "Guest A" });
-    expect(last.body).toEqual({ text: "How's the build?", client_id: "c1" }); // no room addressing any more
+    expect(last.body).toEqual({ text: "How's the build?", client_id: "c1" });
+  });
+
+  it("`to`: people's addresses go to the orchestrator as they are; the old room targets are refused plainly", async () => {
+    expect((await post("launcher", { text: "fyi", to: "sam, sam-claude" })).status).toBe(202);
+    expect(seen.at(-1)!.body).toEqual({ text: "fyi", to: "sam, sam-claude" });
+    expect((await post("launcher", { text: "fyi", to: ["sam"] })).status).toBe(202);
+    expect(seen.at(-1)!.body).toEqual({ text: "fyi", to: ["sam"] });
+    const n = seen.length;
+    const room = await post("launcher", { text: "hi all", to: "room" });
+    expect(room.status).toBe(422);
+    expect((await room.json()).error).toBe("Rooms were removed: write to an agent in its own thread. Your agents: docker-stack, launcher.");
+    expect((await post("launcher", { text: "x", to: Array(21).fill("sam") })).status).toBe(422);
+    expect(seen.length).toBe(n);
   });
 
   it("an agent they aren't granted is 404, and nothing reaches the orchestrator", async () => {
@@ -307,11 +323,27 @@ describe("the MCP server for a guest's AI", () => {
       { agent: "launcher", title: "Launcher", state: "working", history: "full" },
     ]);
     expect(agents.json.addresses.map((a: { address: string }) => a.address)).toEqual(["guest-a", "guest-a-claude"]);
-    // post: `to` is an agent; an old `group` argument is ignored
-    const sent = await tool(token, "post_message", { group: "dad", to: "launcher", text: "Any news?", sign: "Helper" });
+    // post: `agent` names the agent; an old `group` argument is ignored
+    const sent = await tool(token, "post_message", { group: "old-room", agent: "launcher", text: "Any news?", sign: "Helper" });
     expect(sent.json).toMatchObject({ ok: true, agent: "launcher", event_id: 9 });
     expect(seen.at(-1)).toMatchObject({ path: "/app/v1/guest/threads/launcher/messages", actor: { type: "guest_agent", sign: "Helper" }, body: { text: "Any news?" } });
-    expect((await tool(token, "post_message", { to: "room", text: "x" })).error).toBe(true);
+    expect((seen.at(-1)!.body as Record<string, unknown>).to).toBeUndefined();
+    // the old form: `to` naming one of its agents means that agent
+    expect((await tool(token, "post_message", { to: "docker-stack", text: "Old form" })).json).toMatchObject({ ok: true, agent: "docker-stack" });
+    expect(seen.at(-1)).toMatchObject({ path: "/app/v1/guest/threads/docker-stack/messages", body: { text: "Old form" } });
+    // `to` with an agent: people's addresses, passed through
+    expect((await tool(token, "post_message", { agent: "launcher", to: "guest-a, guest-a-claude", text: "Note" })).json).toMatchObject({ ok: true, to: ["guest-a", "guest-a-claude"] });
+    expect(seen.at(-1)!.body).toEqual({ text: "Note", to: ["guest-a", "guest-a-claude"] });
+    // rooms: "room"/"aetheris", an unknown agent or old room id, a `to` nobody knows
+    const ROOMS = "Rooms were removed: write to an agent in its own thread. Your agents: docker-stack, launcher.";
+    for (const args of [{ to: "room" }, { agent: "launcher", to: "aetheris" }, { agent: "old-room" }]) {
+      const r = await tool(token, "post_message", { ...args, text: "x" });
+      expect(r).toMatchObject({ error: true, text: ROOMS });
+    }
+    expect((await tool(token, "post_message", { to: "old-room", text: "x" })).text).toContain(ROOMS);
+    expect((await tool(token, "post_message", { agent: "launcher", to: "nobody", text: "x" })).text).toBe(`to: unknown nobody (the agent, or people's addresses here: guest-a, guest-a-claude) ${ROOMS}`);
+    expect((await tool(token, "read_messages", { agent: "old-room" })).text).toBe(ROOMS);
+    expect((await tool(token, "wait_for_messages", { agent: "old-room", after_id: 1 })).text).toBe(ROOMS);
     expect((await tool(token, "post_message", { text: "to whom?" })).text).toContain("Say which agent");
     const read = await tool(token, "read_messages", { agent: "launcher", after_id: 4 });
     expect(read.json).toEqual([expect.objectContaining({ id: 5, agent: "launcher", from: "Launcher (agent)", text: "hi" })]);
@@ -324,5 +356,26 @@ describe("the MCP server for a guest's AI", () => {
     expect((await tool(one2.token, "post_message", { text: "hi" })).json).toMatchObject({ agent: "docker-stack" });
     grants.revokeToken(one2.row.id);
     expect((await rpc(one2.token, "tools/list")).status).toBe(401);
+  });
+
+  it("wait_for_messages skips the person's and the token's own posts (`mine`), returning only others'", async () => {
+    const { g, grants } = await import("@/lib/grants").then(async (m) => ({ grants: m, g: (await import("@/lib/guests")).listGuests()[0] }));
+    const { token, row } = grants.createToken(g.id, "Guest A's Claude", null);
+    const ev = (id: number, data: Record<string, unknown>) => ({ id, ts: id, thread: "project:launcher", agent: "launcher", kind: "message", data: { role: "user", text: `m${id}`, ...data } });
+    backend.events = [
+      ev(10, { mine: true, actor: { type: "guest", id: String(g.id) } }),                // the person
+      ev(11, { mine: true, actor: { type: "guest_agent", id: "999" } }),                 // another of the guest's tokens
+      ev(12, { actor: { type: "guest_agent", id: String(row.id) } }),                    // this token
+      ev(13, { role: "assistant", sender_tag: "Launcher (agent)", actor: { type: "agent" } }),
+    ];
+    const w = await tool(token, "wait_for_messages", { agent: "launcher", after_id: 9, timeout_s: 1 });
+    expect(w.json.map((m: { id: number }) => m.id)).toEqual([13]);
+    backend.events = [ev(20, { mine: true })];
+    expect((await tool(token, "wait_for_messages", { agent: "launcher", after_id: 19, timeout_s: 1 })).json).toEqual([]);
+  });
+
+  it("/api/g/me tells the guest their own addresses", async () => {
+    const me = await (await (await import("@/app/api/g/me/route")).GET(req("/api/g/me"))).json();
+    expect(me.guest.addresses).toEqual([{ id: "guest-a", kind: "person", name: "Guest A" }, { id: "guest-a-claude", kind: "ai", name: "Guest A's Claude" }]);
   });
 });

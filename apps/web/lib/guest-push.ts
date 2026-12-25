@@ -10,7 +10,7 @@ import { publicUrl } from "@/lib/public-url";
 /**
  * Web Push for guests (docs/guests.md): the installed guest app (iOS 16.4+ only from the home screen) subscribes; the
  * orchestrator says whom to notify with a live `guest_notify` event (an agent's answer to the guest's message, or a
- * message in an agent's thread that pings them: "To: andrew", @andrew, ping_guest; never for their own messages). The
+ * message in an agent's thread that pings them: "To: sam", @sam, ping_guest; never for their own messages). The
  * payload is the agent and a short line; the service worker (/g/sw.js) shows it and opens that agent's thread.
  */
 export interface GuestPushPayload { title: string; body: string; url: string; tag: string }

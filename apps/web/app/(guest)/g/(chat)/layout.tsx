@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { redirect } from "next/navigation";
 import { GuestApp } from "@/components/guest/GuestApp";
-import { guestAgents } from "@/lib/grants";
+import { guestAddresses, guestAgents } from "@/lib/grants";
 import { currentGuest } from "@/lib/guests";
 import { guestAgentList } from "@/lib/guest-view";
 
@@ -15,7 +15,7 @@ export default async function GuestChatLayout({ children }: { children: React.Re
   const { agents, backend } = await guestAgentList({ kind: "guest", guest: s.guest, session: s, agents: guestAgents(s.guest.id) });
   return (
     <>
-      <GuestApp me={s.guest.name} agents={agents} backend={backend} />
+      <GuestApp me={s.guest.name} addresses={guestAddresses(s.guest).filter((a) => a.kind === "person").map((a) => a.id)} agents={agents} backend={backend} />
       {children}
     </>
   );

@@ -493,22 +493,30 @@ const NO_TARGET = new Set(["room", "worker", "agent", "people"]);
 
 /**
  * The small "to …" tag on a message: "to Sam", "to Sam's Claude", or "to you" when it names the viewer (the
- * owner, or a guest by name). From `reply_to`; without it, from `to_all` / `addresses` (a ping) / `to`.
+ * owner, or a guest by name; for a guest also by their own address, `viewer.addresses`: "to you, Sam's Claude").
+ * From `reply_to`; without it, from `to_all` / `addresses` (a ping) / `to`. A message without an actor (a plain thread
+ * message, e.g. the owner's or an agent's) is tagged only when it names people (`addresses` / `to_names`).
  */
-export function toTag(m: Pick<Message, "replyTo" | "to" | "addresses" | "toAll" | "actorType"> & Partial<Pick<Message, "toNames">>, viewer?: { guest?: string } | null): string | null {
+export function toTag(m: Pick<Message, "replyTo" | "to" | "addresses" | "toAll" | "actorType"> & Partial<Pick<Message, "toNames">>, viewer?: { guest?: string; addresses?: string[] } | null): string | null {
   const isViewer = (p: Party) => (viewer?.guest ? p.type === "guest" && p.name === viewer.guest : p.type === "owner");
   if (m.replyTo?.name || m.replyTo?.type === "owner") return isViewer(m.replyTo) ? "to you" : `to ${m.replyTo.name || "the owner"}`;
-  if (!m.actorType) return null;   // a plain thread message: no addressing to show
+  const addrs = m.addresses ?? [];
+  if (!m.actorType && !addrs.length && !m.toNames?.length) return null;   // a plain thread message: no addressing to show
   if (m.toAll) return "to everyone";
+  const mine = viewer?.addresses ?? [];
+  if (addrs.some((a) => mine.includes(a))) {
+    const names = m.toNames?.length === addrs.length ? m.toNames : addrs;
+    return `to ${[...new Set(addrs.map((a, i) => (mine.includes(a) ? "you" : names[i])))].join(", ")}`;
+  }
   if (m.toNames?.length) return `to ${m.toNames.join(", ")}`;
-  if (m.addresses?.length) return `to ${m.addresses.join(", ")}`;
-  if (m.to && !NO_TARGET.has(m.to)) return `to ${m.to === "aetheris" ? "Aetheris" : m.to}`;
+  if (addrs.length) return `to ${addrs.join(", ")}`;
+  if (m.actorType && m.to && !NO_TARGET.has(m.to)) return `to ${m.to === "aetheris" ? "Aetheris" : m.to}`;
   return null;
 }
 
 /**
  * The display names of whom a message was addressed to, from its raw ids (`addresses`, else `to`): an agent's project id
- * → its title, a guest's address ("andrew", "andrew-claude") → "Andrew", "Andrew's Claude". `nameOf` answers what the
+ * → its title, a guest's address ("sam", "sam-claude") → "Sam", "Sam's Claude". `nameOf` answers what the
  * app knows; an id it doesn't know stays as it is. Undefined when there is nothing to name (no addressing).
  */
 export function targetNames(m: Pick<Message, "to" | "addresses">, nameOf: (id: string) => string | undefined): string[] | undefined {

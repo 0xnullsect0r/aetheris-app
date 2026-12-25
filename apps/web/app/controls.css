@@ -65,7 +65,7 @@
 
 /* a group with no agents yet */
 
-/* "to Andrew" / "to you" beside a message's sender */
+/* "to Sam" / "to you" beside a message's sender */
 .msg__to, .dt-to { font-family: var(--mono); font-size: var(--text-label); color: var(--label); border: var(--border) solid var(--line); padding: 0 4px; }
 .msg__to[data-you], .dt-to[data-you] { color: var(--accent-bright); border-color: var(--accent); }
 .ctl-bar--inline { padding: 0; flex-wrap: nowrap; }

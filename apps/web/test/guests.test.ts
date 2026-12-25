@@ -133,7 +133,8 @@ function routeFiles(dir: string): string[] {
   });
 }
 // Open by design: sign-in, the guests' own API, health, the instance name, the public testers form, pairing with a code.
-const OPEN = [/^g\//, /^auth\//, /^health\//, /^instance\//, /^testers\//, /^device\/pair\//];
+// groups/: the removed groups API, a fixed 410 for anyone (no data; lib/groups-gone.ts)
+const OPEN = [/^g\//, /^auth\//, /^health\//, /^instance\//, /^testers\//, /^device\/pair\//, /^groups\//];
 const params = { path: ["threads"], thread: "main", id: "1", agent: "launcher" };
 
 describe("every owner and device route refuses guests and agent tokens", () => {

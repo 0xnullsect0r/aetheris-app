@@ -6,7 +6,7 @@ import { apply, emptyThread } from "@/lib/timeline";
 
 const agents: GuestAgent[] = [
   { project: "docs", title: "Docs", state: "idle", history: "own" },
-  { project: "site", title: "Site", state: "working", history: "full", people: [{ id: "andrew", name: "Andrew" }, { id: "andrew-claude", name: "Andrew's Claude" }] },
+  { project: "site", title: "Site", state: "working", history: "full", people: [{ id: "sam", name: "Sam" }, { id: "sam-claude", name: "Sam's Claude" }] },
 ];
 const msg = (id: number, thread: string, text: string): GuestEvent => ({ id, ts: 1000 + id, thread, kind: "message", data: { role: "assistant", text } });
 
@@ -32,11 +32,11 @@ describe("a guest's threads (docs/guests.md)", () => {
   it("names message targets from the agents and the people pinged in that thread", () => {
     const n = targetNamer(agents, "site");
     expect(n("docs")).toBe("Docs");
-    expect(n("andrew")).toBe("Andrew");
-    expect(n("andrew-claude")).toBe("Andrew's Claude");
+    expect(n("sam")).toBe("Sam");
+    expect(n("sam-claude")).toBe("Sam's Claude");
     expect(n("aetheris")).toBe("Aetheris");
     expect(n("nobody")).toBeUndefined();
-    expect(targetNamer(agents, "docs")("andrew")).toBeUndefined();
+    expect(targetNamer(agents, "docs")("sam")).toBeUndefined();
   });
 
   it("history pages come by id but render by time: a copied-in page (high ids, old times) lands at the top, deduped", () => {

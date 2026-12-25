@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * The owner's browser sees which agents are shared with guests (docs/guests.md): each project thread a guest is granted
- * gets `shared_with: ["Andrew"]` (active guests' names). A device gets it when it asks (`?shares=1`; `?rooms=1`, the
+ * gets `shared_with: ["Sam"]` (active guests' names). A device gets it when it asks (`?shares=1`; `?rooms=1`, the
  * eDEX-DE flag from when there were group rooms, too); phones keep the plain list.
  */
 async function withShares(res: Response): Promise<Response> {

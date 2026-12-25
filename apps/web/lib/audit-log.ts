@@ -42,7 +42,7 @@ export async function auditRows(f: { guest?: number | null; group?: string | nul
     .filter((r) => f.guest == null || r.actor === `guest:${f.guest}` || r.group_id === `guest:${f.guest}` || tokenOf(r.actor, f.guest))
     .map((r): AuditRow => ({ ts: r.ts, source: "web", action: r.action, actor: r.actor, group: r.group_id?.startsWith("guest:") ? null : r.group_id, detail: r.detail, ip: r.ip }));
   const oldest = web.length ? web[web.length - 1].ts : 0;
-  const b = await backendJson<{ entries?: BEntry[] }>(`groups-audit?after=${Math.max(0, oldest - 1)}`);
+  const b = await backendJson<{ entries?: BEntry[] }>(`guests-audit?after=${Math.max(0, oldest - 1)}`);
   const back = (b?.entries ?? [])
     .filter((e) => (!f.group || (e.detail ?? "").includes(f.group)) && (f.guest == null || String(e.guest_id ?? e.group_id ?? "") === String(f.guest)) && (!f.before || e.ts < f.before))
     .map((e): AuditRow => ({ ts: e.ts, source: "backend", action: e.action, actor: actorText(e.actor), group: null, detail: e.detail ?? "", ip: null }));

@@ -13,7 +13,7 @@ export interface GuestAgent {
   state: string;
   /** "full": the guest sees the agent's whole conversation; "own": only their own exchanges with it. */
   history?: "full" | "own";
-  /** People pinged in this thread ("andrew" → "Andrew", "andrew-claude" → "Andrew's Claude"), to name a message's `to`. */
+  /** People pinged in this thread ("sam" → "Sam", "sam-claude" → "Sam's Claude"), to name a message's `to`. */
   people?: { id: string; name: string }[];
 }
 export interface GuestEvent { id?: number; ts: number; thread: string; agent?: string; kind: string; data: Record<string, unknown> }
