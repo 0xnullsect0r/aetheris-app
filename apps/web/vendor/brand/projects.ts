@@ -2,7 +2,7 @@
 // is content (`site.projects[]` in the CMS, served at GET https://www.aricummings.com/api/projects);
 // this copy is the fallback baked in at build, used when the live one cannot be read.
 
-export type SiteSlug = "main" | "slate-rain" | "lapboard" | "enclave" | "multiforge" | "aetheris" | "inis" | "blindspot" | "obelisk" | "ghost-kit" | "edex" | "edex-launcher" | "share";
+export type SiteSlug = "main" | "slate-rain" | "lapboard" | "enclave" | "multiforge" | "aetheris" | "inis" | "blindspot" | "obelisk" | "ghost-kit" | "edex" | "edex-launcher" | "share" | "ironkey" | "jobrythm";
 
 export interface ProjectEntry {
   /** One of the known sites; anything else is dropped (the accents are keyed on it). */
@@ -30,9 +30,11 @@ export const FALLBACK_PROJECTS: readonly ProjectEntry[] = [
   { slug: "edex", name: "eDEX-DE", url: "https://edex.aricummings.com", line: "A sci-fi desktop shell for Hyprland, in the style of eDEX-UI. Installs as a session next to your desktop.", status: "released" },
   { slug: "edex-launcher", name: "eDEX Launcher", url: "https://edex.aricummings.com/launcher", line: "A search-first Android launcher with the eDEX look: themes, live backgrounds, icon packs and Aetheris.", status: "released" },
   { slug: "share", name: "Share", url: "https://share.aricummings.com", line: "Papers, pages and files Ari puts online: read, download, comment.", status: "in use" },
+  { slug: "ironkey", name: "IronKey", url: "https://www.aricummings.com/ironkey", line: "A bootable USB forensics and drive-recovery OS in Rust: open any drive, recover files, reset local passwords.", status: "beta" },
+  { slug: "jobrythm", name: "Jobrythm", url: "https://jobrythm.io", line: "Run your service business: quotes, scheduling, invoicing, payments.", status: "in development" },
 ];
 
-const KNOWN = new Set<string>(["slate-rain", "lapboard", "enclave", "multiforge", "aetheris", "inis", "blindspot", "obelisk", "ghost-kit", "edex", "edex-launcher", "share"]);
+const KNOWN = new Set<string>(["slate-rain", "lapboard", "enclave", "multiforge", "aetheris", "inis", "blindspot", "obelisk", "ghost-kit", "edex", "edex-launcher", "share", "ironkey", "jobrythm"]);
 
 /**
  * Cleans a list from content: known slugs only, once each, https URLs only, text fields as
