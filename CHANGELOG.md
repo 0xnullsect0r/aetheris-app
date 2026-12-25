@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.34 (2026-12-25)
+
+- Android (GitHub APK): an in-app self-updater. On open and from Settings → About ("Update available: <version>" / "Check for updates") it checks the latest GitHub release, downloads the phone APK, refuses it unless its SHA-256 matches the release's SHA256SUMS, and installs it through Android's installer (one-time "Install unknown apps" permission). The Play build has no self-updater and no install permission; Play updates it
+
 ## v0.5.33 (2026-12-25)
 
 - Releases attach the newest APKs under fixed names too (`Aetheris.apk`, `Aetheris-wear.apk`), so `releases/latest/download/Aetheris.apk` always works; the site's "Android APK" button and /test link straight to the APK (and the watch app), with the releases page for checksums and older versions
