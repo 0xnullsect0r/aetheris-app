@@ -110,6 +110,7 @@ import dev.nullsect0r.aetheris.core.Format
 import dev.nullsect0r.aetheris.core.Item
 import dev.nullsect0r.aetheris.core.MessageItem
 import dev.nullsect0r.aetheris.core.Sender
+import dev.nullsect0r.aetheris.core.Timeline
 import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.SystemItem
 import dev.nullsect0r.aetheris.core.StaleTurns
@@ -543,7 +544,7 @@ private fun AssistantMessage(m: MessageItem, isMain: Boolean, threadId: String, 
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         val to = remember(m) { Sender.toTag(m) }
         if (!isMain || m.source == "worker" || to != null) {
-            val who = if (m.source == "worker") "WORKER" else "AETHERIS"
+            val who = Sender.who(m).uppercase()
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
                 Text(who, style = AeType.labelBold, color = Ae.c.label)
                 if (to != null) ToTag(to)
@@ -1011,13 +1012,7 @@ private fun SearchResults(ui: ThreadUi, query: String, isMain: Boolean, threadId
             Text(line, style = AeType.small, color = Ae.c.label, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
         }
         items(matches, key = { it.key }) { m ->
-            val who = when {
-                m.role == "user" && m.source == "aetheris" -> "AETHERIS → WORKER"
-                m.role == "user" && Sender.fromOthers(m) -> Sender.label(m).uppercase()
-                m.role == "user" -> "YOU"
-                m.source == "worker" -> "WORKER"
-                else -> "AETHERIS"
-            }
+            val who = Sender.who(m).uppercase()
             val snippet = remember(m.text, query) { TextSearch.snippet(TextSearch.plain(m.text), query, 70) }
             Column(
                 Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Show in the conversation") { onOpen(m.key) }
@@ -1038,13 +1033,7 @@ private fun SearchResults(ui: ThreadUi, query: String, isMain: Boolean, threadId
                 Text("OLDER MESSAGES", style = AeType.labelBold, color = Ae.c.label, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp))
             }
             items(olderHits, key = { "o${it.id}" }) { e ->
-                val role = e.str("role")
-                val who = when {
-                    role == "user" && e.str("source") == "aetheris" -> "AETHERIS → WORKER"
-                    role == "user" -> "YOU"
-                    e.str("source") == "worker" -> "WORKER"
-                    else -> "AETHERIS"
-                }
+                val who = remember(e) { Sender.who(Timeline.message(e)).uppercase() }
                 val text = e.str("text").orEmpty()
                 val snippet = remember(text, query) { TextSearch.snippet(TextSearch.plain(text), query, 70) }
                 Column(

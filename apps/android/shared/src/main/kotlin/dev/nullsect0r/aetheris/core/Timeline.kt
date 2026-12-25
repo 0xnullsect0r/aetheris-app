@@ -65,7 +65,10 @@ object Sender {
      */
     private val NO_TARGET = setOf("room", "worker", "agent", "people", "everyone", "all")
 
-    /** Written by someone other than the owner: a guest or a guest's AI (or a non-owner actor relayed from a group). */
+    /**
+     * Written by someone other than the owner: a guest or a guest's AI. source "group" is what a guest's post carries
+     * (and what messages moved from the old rooms keep), so a non-owner actor with it is someone else's too.
+     */
     fun fromOthers(m: MessageItem): Boolean =
         m.actorType == "guest" || m.actorType == "guest_agent" ||
             (m.source in setOf("group", "guest") && m.actorType != null && m.actorType != "owner")
@@ -77,19 +80,36 @@ object Sender {
         return if (m.actorType == "guest_agent" && !Regex("\\bAI\\b").containsMatchIn(name)) "$name · AI" else name
     }
 
+    /** Written by one of the owner's agents: its worker's reply, or its ping to guests (ping_guest: agent_ping). */
+    fun byAgent(m: MessageItem): Boolean = m.source == "worker" || m.source == "agent_ping" || m.actorType == "agent"
+
+    /**
+     * Who a message is from, for a row's header: "You", "Sam", "Sam's Claude · AI", "Worker", "Aetheris",
+     * "Aetheris → worker" (what Aetheris writes to a worker). The phone upper-cases it.
+     */
+    fun who(m: MessageItem): String = when {
+        m.role == "user" && m.source == "aetheris" -> "Aetheris → worker"
+        m.role == "user" && fromOthers(m) -> label(m)
+        m.role == "user" -> "You"
+        byAgent(m) -> "Worker"
+        else -> "Aetheris"
+    }
+
     /**
      * The small "to …" tag, seen by the owner: "to you" for a reply to the owner, else "to Sam", "to Sam's Claude".
-     * From reply_to; else (for a message with an actor) to_all / to_names / addresses / to. Null: nothing to show.
+     * From reply_to; else to_all / to_names / addresses (an agent's or Aetheris's ping names people even without an
+     * actor); the raw `to` only for a message with an actor. Null: nothing to show.
      */
     fun toTag(m: MessageItem): String? {
         m.replyTo?.let { r ->
             if (r.type == "owner") return "to you"
             if (r.name.isNotBlank()) return "to ${r.name}"
         }
-        if (m.actorType == null) return null
+        if (m.actorType == null && m.addresses.isEmpty() && m.toNames.isEmpty()) return null
         if (m.toAll) return "to everyone"
         if (m.toNames.isNotEmpty()) return "to ${m.toNames.joinToString(", ")}"
         if (m.addresses.isNotEmpty()) return "to ${m.addresses.joinToString(", ")}"
+        if (m.actorType == null) return null
         val to = m.to?.takeIf { it.isNotBlank() && it.lowercase() !in NO_TARGET } ?: return null
         return "to ${if (to == "aetheris") "Aetheris" else to}"
     }
@@ -374,7 +394,9 @@ class ThreadStore(val threadId: String) {
     }
 
     private fun rebuild() {
-        val items = Timeline.build(events.values)
+        // Held by id (pages and the stream overlap by id; paging older asks before=[oldestId]) but shown by time:
+        // messages moved from the old rooms got new ids and kept their original ts.
+        val items = Timeline.build(Timeline.byTime(events.values))
         val known = items.filterIsInstance<TurnItem>().map { it.turn }.toSet()
         val extra = liveOnlyTurns.filterKeys { it !in known }.map { (t, ts) -> TurnItem("t$t", t, null, null, ts, emptyList(), null) }
         timeline = items + extra + pending
@@ -421,6 +443,16 @@ object Timeline {
         }
     }
 
+    /** [events] by ts, ties by id (a stable sort: events without an id keep their place among equal ts). */
+    fun byTime(events: Collection<Event>): List<Event> = events.sortedWith(compareBy<Event> { it.ts }.thenBy { it.id ?: Long.MAX_VALUE })
+
+    /** A message event as a chat message (search hits outside the timeline). */
+    fun message(e: Event): MessageItem = Sender.parse(MessageItem(
+        "m${e.id}", e.id, e.ts, e.str("role") ?: "system", e.str("text") ?: "",
+        e.str("source"), e.str("client_id"), e.turn, attachments = e.attachments(), urgency = e.str("urgency"),
+    ), e)
+
+    /** Persisted [events], in the order given (a [ThreadStore] passes them [byTime]). */
     fun build(events: Collection<Event>): List<Item> {
         val out = ArrayList<Any>() // Item or TurnB, in order
         val turns = HashMap<String, TurnB>()
@@ -434,10 +466,7 @@ object Timeline {
         for (e in events) {
             e.turn?.let { t -> turns[t]?.let { if (e.ts > it.lastTs) it.lastTs = e.ts } }
             when (e.kind) {
-                "message" -> out += Sender.parse(MessageItem(
-                    "m${e.id}", e.id, e.ts, e.str("role") ?: "system", e.str("text") ?: "",
-                    e.str("source"), e.str("client_id"), e.turn, attachments = e.attachments(), urgency = e.str("urgency"),
-                ), e)
+                "message" -> out += message(e)
                 "turn_start" -> {
                     val actor = e.str("actor")
                     turns.values.filter { it.end == null && !it.superseded && it.actor == actor }.forEach { it.superseded = true }
