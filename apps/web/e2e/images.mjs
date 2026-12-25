@@ -10,7 +10,8 @@ const OUT = process.env.OUT || "/tmp/aetheris-images";
 const PW = "correct horse battery";
 mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch();
-const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+// 1024 wide: the two-pane tablet layout (ChatApp: .tlink rows, .composer, .bar__actions); the desktop workspace (>= 1100) is e2e/desktop.mjs.
+const ctx = await browser.newContext({ viewport: { width: 1024, height: 900 } });
 const page = await ctx.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));

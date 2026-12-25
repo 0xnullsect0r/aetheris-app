@@ -19,6 +19,9 @@ await page.goto(`${BASE}/login`);
 await page.fill("#password", PW);
 await page.click("form button:has-text('Sign in')");
 await page.waitForURL(/\/chat/);
+// The mock keeps state across runs: back to its 58% (this script sets 71) before reading the widget.
+await page.evaluate(() => fetch("/api/a/usage", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "set", percent: 58 }) }));
+await page.reload();
 await page.waitForSelector(".dk-row");
 await page.waitForTimeout(1200);
 
@@ -47,7 +50,10 @@ await page.waitForTimeout(600);
 check((await page.textContent(".up__pct"))?.includes("71%"), "set percent updates the panel");
 await page.screenshot({ path: `${OUT}/usage-panel.png` });
 
-// priorities: choose two, reorder, save
+// priorities: choose two, reorder, save. Start from none (e2e/devices.mjs sets lapboard on the same mock).
+await page.evaluate(() => fetch("/api/a/usage/priority", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ projects: [] }) }));
+await page.click(".dk-status .uw");
+await page.click(".dk-status .uw");
 await page.click(".up button:has-text('Choose')");
 check(await page.isVisible(".pp"), "priority picker opens");
 await page.click(".pp__list--rest label:has-text('lapboard')");

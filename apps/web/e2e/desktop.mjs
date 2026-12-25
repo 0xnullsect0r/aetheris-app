@@ -28,8 +28,11 @@ page.on("dialog", (d) => void d.accept());
 
 await page.goto(`${BASE}/login`);
 await page.fill("#password", PW);
-await page.click("form button:has-text('Sign in')");
-await page.waitForURL(/\/chat/);
+// Sign-in is rate limited (8 tries per IP per 5 min, successes too, with backoff): after a run of e2e scripts it
+// answers 429 and the wait for /chat used to time out with nothing to go on. Say so; a cold dev server gets 2 min.
+const [login] = await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/auth/login")), page.click("form button:has-text('Sign in')")]);
+if (login.status() === 429) throw new Error("sign-in rate limited (429): wait a few minutes or restart the dev server");
+await page.waitForURL(/\/chat/, { timeout: 120000 });
 await page.waitForSelector(".dk-row");
 await page.waitForTimeout(1500);
 check(await page.isVisible(".dk-insp"), "desktop workspace with inspector at 1440");
@@ -150,19 +153,26 @@ await page.keyboard.press("Enter");
 await page.waitForTimeout(1500);
 check(!(await page.textContent(".dk-pane__bar"))?.includes("paused"), "/resume resumes it");
 
-// A question answered with "1" (focus outside the prompt).
+// A question answered with "1" (focus outside the prompt). "#ask" has the mock raise a fresh one: the seeded question
+// is answered by the first run and, after a few runs' #long turns, out of the loaded history (it used to time out here).
+await page.keyboard.type("#ask");
+await page.keyboard.press("Enter");
+const openQ = page.locator(".dt-q:not(:has(.dt-q__answer))").last();
+await openQ.waitFor({ timeout: 10000 });
+const answered = () => page.locator(".dt-q__answer").count();
+const answered0 = await answered();
 await page.click(".dk-pane__bar");
-await page.locator(".dt-q").first().scrollIntoViewIfNeeded();
+await openQ.scrollIntoViewIfNeeded();
 await page.keyboard.press("1");
 await page.waitForSelector(".dt-q__opt[data-chosen]", { timeout: 3000 });
-check(!(await page.isVisible(".dt-q__answer")), "key 1 only selects the first option");
+check((await answered()) === answered0, "key 1 only selects the first option");
 await shot(page, "1440-question-chosen");
 await page.keyboard.press("Escape");
 await page.waitForTimeout(200);
 check(!(await page.isVisible(".dt-q__opt[data-chosen]")), "Esc clears the selection");
 await page.keyboard.press("1");
 await page.keyboard.press("Enter");
-await page.waitForSelector(".dt-q__answer", { timeout: 5000 });
+await page.waitForFunction((n) => document.querySelectorAll(".dt-q__answer").length > n, answered0, { timeout: 5000 });
 check(true, "1 then Enter answers with the first option");
 
 // Repeated host events fold into one line; the palette searches message text and jumps to the hit.
