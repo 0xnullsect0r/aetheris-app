@@ -405,33 +405,81 @@ async function call(method: "PUT" | "DELETE", id: number, body?: unknown): Promi
 
 /** Pushes a guest's snapshot (or deletes them there when revoked). Never throws: the result is kept in syncState. */
 export async function pushGuest(guestId: number): Promise<boolean> {
+  return record(guestId, await sendGuest(guestId));
+}
+
+async function sendGuest(guestId: number, noAddresses = false) {
   const snap = snapshot(guestId);
-  const r = snap ? await call("PUT", guestId, snap) : await call("DELETE", guestId);
+  return snap ? call("PUT", guestId, noAddresses ? { ...snap, addresses: [] } : snap) : call("DELETE", guestId);
+}
+
+function record(guestId: number, r: Awaited<ReturnType<typeof call>>): boolean {
   kvSet(`guests.sync.${guestId}`, JSON.stringify(r.error ? { ok: false, at: now(), error: r.error, ...(r.pending ? { pending: true } : {}), ...(r.clash ? { clash: true } : {}) } : { ok: true, at: now() }));
   return !r.error;
 }
 
+/** Who holds each address on the orchestrator (address -> guest id), or null when it can't say. */
+async function heldAddresses(): Promise<Map<string, string> | null> {
+  const token = backendToken();
+  if (!token) return null;
+  try {
+    const r = await fetch(`${backendUrl()}/app/v1/guests`, { cache: "no-store", signal: AbortSignal.timeout(8000), headers: { authorization: `Bearer ${token}` } });
+    if (!r.ok) return null;
+    const { guests } = (await r.json()) as { guests?: { id: string | number; addresses?: { id: string }[] }[] };
+    return new Map((guests ?? []).flatMap((g) => (g.addresses ?? []).map((a) => [a.id, String(g.id)] as [string, string])));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pushes these guests one at a time (revoked ones first: their DELETE frees their addresses), then sorts out address
+ * clashes among them. Addresses move between guests on a rename ("Sam" renamed "Sam 2": guest 1 now wants sam-2, which
+ * guest 2 still holds there, and guest 2 wants sam): each PUT clashes with the other's old address. Retries settle a
+ * chain (the holder has moved on since); what still clashes is a cycle (2 guests or more): the guests holding an
+ * address another of them wants first give theirs up there (their snapshot with no addresses), then all get their
+ * own. A guest is without addresses only between those two PUTs (or until the next sync, if the second fails); one
+ * whose address is held by someone not being pushed keeps its old ones. -> the ids that failed.
+ */
+export async function pushGuests(ids: number[]): Promise<number[]> {
+  const order = [...new Set(ids)].sort((a, b) => Number(snapshot(a) != null) - Number(snapshot(b) != null));
+  let failed: number[] = [];
+  for (const id of order) if (!(await pushGuest(id))) failed.push(id);
+  const round = async (clashed: number[]) => {
+    const still: number[] = [];
+    for (const id of clashed) if (!(await pushGuest(id))) still.push(id);
+    failed = failed.filter((id) => !clashed.includes(id)).concat(still);
+    return still.length < clashed.length;
+  };
+  const clashing = () => failed.filter((id) => syncState(id)?.clash);
+  const settle = async () => { while (clashing().length && (await round(clashing()))); };
+  await settle();   // a chain: each retry frees what the next one needs
+  const cycle = clashing();
+  if (cycle.length < 2) return failed;   // one guest alone isn't a cycle
+  const held = await heldAddresses();
+  const wanted = (id: number) => (snapshot(id)?.addresses ?? []).map((a) => a.id);
+  const release = held
+    ? cycle.filter((g) => cycle.some((h) => h !== g && wanted(h).some((a) => held.get(a) === String(g))))
+    : cycle;   // an orchestrator that can't say who holds what: all of them
+  for (const id of release) await sendGuest(id, true);   // a failure here: its own push below clashes again
+  await round(cycle);
+  await settle();
+  return failed;
+}
+
 /**
  * After a change to one guest (`guestId`; a rename, a new or revoked guest), other guests' addresses may have moved
- * (`before`: addressSlugs() from before it). Pushes that guest and every guest whose address changed; a second round
- * retries the ones that clashed with an address another of them had only just given up.
+ * (`before`: addressSlugs() from before it). Pushes that guest and every guest whose address changed (pushGuests).
  */
 export async function pushWithAddresses(guestId: number, before: Map<number, string>): Promise<boolean> {
   const after = addressSlugs();
   const ids = [guestId, ...[...after.keys()].filter((id) => id !== guestId && before.get(id) !== after.get(id))];
-  let failed: number[] = [];
-  for (const id of ids) if (!(await pushGuest(id))) failed.push(id);
-  if (failed.length && failed.length < ids.length) {
-    const again = failed.filter((id) => syncState(id)?.clash);
-    failed = failed.filter((id) => !again.includes(id));
-    for (const id of again) if (!(await pushGuest(id))) failed.push(id);
-  }
-  return !failed.includes(guestId);
+  return !(await pushGuests(ids)).includes(guestId);
 }
 
-/** Pushes every guest (Settings → Sync all; also once after the groups were turned into grants). */
+/** Pushes every guest (Settings → Sync all; the background sync after the groups were turned into grants). */
 export async function pushAllGuests(): Promise<boolean> {
-  return (await Promise.all(listGuests().map((g) => pushGuest(g.id)))).every(Boolean);
+  return !(await pushGuests(listGuests().map((g) => g.id))).length;
 }
 
 /**

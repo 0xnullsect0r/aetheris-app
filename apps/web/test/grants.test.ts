@@ -25,6 +25,8 @@ const cookieOf = (res: Response, name: string) => new RegExp(`${name}=([^;]*)`).
 // A stand-in orchestrator: records the snapshots pushed to it; `old` makes it one without the guests API (404).
 const pushed: { method: string; path: string; body: unknown }[] = [];
 const backend = { old: false, clash: "" };
+// `strict`: it keeps each guest's addresses and refuses one another guest has (groups.put), like the real one
+const store = { strict: false, guests: new Map<string, { name: string; addresses: string[] }>() };
 let server: Server;
 beforeAll(async () => {
   server = createServer((r, s) => {
@@ -43,9 +45,21 @@ beforeAll(async () => {
           return s.end(JSON.stringify({ error: `address ${backend.clash} belongs to Someone` }));
         }
       }
+      const gid = /^\/app\/v1\/guests\/([^/]+)$/.exec(r.url!)?.[1];
+      if (store.strict && gid && r.method === "DELETE") store.guests.delete(gid);
+      if (store.strict && gid && r.method === "PUT") {
+        const snap = JSON.parse(data);
+        const mine: string[] = (snap.addresses ?? []).map((a: { id: string }) => a.id);
+        const holder = [...store.guests].find(([k, g]) => k !== gid && g.addresses.some((x) => mine.includes(x)));
+        if (holder) {
+          s.writeHead(422, { "content-type": "application/json" });
+          return s.end(JSON.stringify({ error: `address ${mine.find((x) => holder[1].addresses.includes(x))} belongs to ${holder[1].name}` }));
+        }
+        store.guests.set(gid, { name: snap.name, addresses: mine });
+      }
       s.writeHead(200, { "content-type": "application/json" });
       if (r.url === "/app/v1/threads") return s.end(JSON.stringify({ threads: [{ id: "main", kind: "main" }, { id: "project:launcher", kind: "project", project: "launcher", title: "Launcher" }] }));
-      if (r.url === "/app/v1/guests") return s.end('{"guests":[]}');
+      if (r.url === "/app/v1/guests") return s.end(JSON.stringify({ guests: [...store.guests].map(([id, g]) => ({ id, name: g.name, addresses: g.addresses.map((x) => ({ id: x, kind: "person", name: "" })) })) }));
       s.end('{"ok":true}');
     });
   });
@@ -66,6 +80,8 @@ async function owner() {
   pushed.length = 0;
   backend.old = false;
   backend.clash = "";
+  store.strict = false;
+  store.guests.clear();
   const r = await (await import("@/app/api/auth/setup/route")).POST(req("/api/auth/setup", { name: "Ari", password: "correct horse battery" }));
   jar.cookies = { ae_session: cookieOf(r, "ae_session")! };
 }
@@ -211,6 +227,44 @@ describe("guests admin", () => {
     const r = await (await guestsApi({ action: "rules", id: a.id, rules: "x" })).json();
     expect(r.synced).toBe(false);
     expect(r.state.guests.find((g: { id: number }) => g.id === a.id).sync).toMatchObject({ ok: false, clash: true, error: expect.stringContaining("address clash: address samuel belongs to Someone") });
+  });
+
+  it("addresses that swap between guests on a rename don't deadlock: both give theirs up there, then get their own", async () => {
+    store.strict = true;
+    const a = await (await guestsApi({ action: "create", name: "Sam", agents: ["cei"] })).json();
+    const b = await (await guestsApi({ action: "create", name: "Sam", agents: ["cei"] })).json();
+    expect(store.guests.get(String(a.id))?.addresses).toEqual(["sam", "sam-claude"]);
+    expect(store.guests.get(String(b.id))?.addresses).toEqual(["sam-2", "sam-2-claude"]);
+    // the first now wants sam-2 (the second's), the second wants sam (the first's)
+    const r = await (await guestsApi({ action: "rename", id: a.id, name: "Sam 2" })).json();
+    expect(r.synced).toBe(true);
+    expect(store.guests.get(String(a.id))).toEqual({ name: "Sam 2", addresses: ["sam-2", "sam-2-claude"] });
+    expect(store.guests.get(String(b.id))).toEqual({ name: "Sam", addresses: ["sam", "sam-claude"] });
+    expect(r.state.guests.every((g: { sync: { ok: boolean } }) => g.sync.ok)).toBe(true);
+  });
+
+  it("the background sync settles longer cycles and chains of moved addresses, and leaves an outside clash alone", async () => {
+    const grants = await import("@/lib/grants");
+    const mk = async (name: string) => (await (await guestsApi({ action: "create", name, agents: ["cei"] })).json()).id as number;
+    const [x, y, z] = [await mk("Xa"), await mk("Ya"), await mk("Za")];
+    const held = (id: number, slug: string) => store.guests.set(String(id), { name: `old ${id}`, addresses: [slug, `${slug}-claude`] });
+    const want = (id: number, slug: string) => expect(store.guests.get(String(id))?.addresses).toEqual([slug, `${slug}-claude`]);
+    store.strict = true;
+    // a 3-cycle: each holds the address the next one wants
+    held(x, "ya"); held(y, "za"); held(z, "xa");
+    expect(await grants.pushAllGuests()).toBe(true);
+    want(x, "xa"); want(y, "ya"); want(z, "za");
+    // a chain: x wants y's, y wants z's, z wants a free one (pushed in that order, so each retry frees the next)
+    store.guests.clear();
+    held(x, "q"); held(y, "xa"); held(z, "ya");
+    expect(await grants.pushAllGuests()).toBe(true);
+    want(x, "xa"); want(y, "ya"); want(z, "za");
+    // someone not being pushed holds x's address: x keeps its old ones there (no point giving them up), the rest go
+    store.guests.clear();
+    held(x, "old-x"); store.guests.set("999", { name: "Stray", addresses: ["xa"] }); held(y, "za"); held(z, "ya");
+    expect(await grants.pushAllGuests()).toBe(false);
+    want(x, "old-x"); want(y, "ya"); want(z, "za");
+    expect(grants.syncState(x)).toMatchObject({ ok: false, clash: true, error: expect.stringContaining("address xa belongs to Stray") });
   });
 
   it("an orchestrator without the guests API: saved here, 'backend update pending', sent by Sync once it's updated", async () => {
