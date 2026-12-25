@@ -56,6 +56,19 @@ export function classify(e: AeEvent, settings = { notifyMessages: true, notifyQu
     if (!body) return null;
     return { v: 1, kind: "message", thread: e.thread, title: e.thread === "main" ? "Aetheris" : `Aetheris · ${threadTitle(e.thread)}`, body, event_id: e.id };
   }
+  // A guest (or a guest's AI) writing in an agent's thread: the owner hears of it (as the Android live rule does).
+  if (e.kind === "message" && e.thread.startsWith("project:") && settings.notifyMessages) {
+    const actor = (d.actor ?? null) as { type?: unknown; name?: unknown } | null;
+    const type = str(actor?.type);
+    if (type === "guest" || type === "guest_agent") {
+      const imgs = Array.isArray(d.attachments) ? d.attachments.length : 0;
+      const body = clip(str(d.text)) || (imgs ? `Sent ${imgs === 1 ? "an image" : `${imgs} images`}` : "");
+      if (!body) return null;
+      const name = str(d.sender_tag) || str(actor?.name) || (type === "guest_agent" ? "Guest's AI" : "Guest");
+      const who = type === "guest_agent" && !/\bAI\b/.test(name) ? `${name} · AI` : name;
+      return { v: 1, kind: "message", thread: e.thread, title: `${who} → ${threadTitle(e.thread)}`, body, event_id: e.id };
+    }
+  }
   // Guests (docs/guests.md): "major things" (an approval asked, a blocked action, an injection-looking guest message,
   // a redaction) come as main-thread notices marked for push. Always pushed: they need the owner.
   if (e.kind === "notice" && str(d.source) === "group_alert" && d.push === true) {

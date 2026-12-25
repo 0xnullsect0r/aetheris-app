@@ -29,3 +29,17 @@ describe("what gets pushed", () => {
     expect(classify(ev("message", { role: "assistant", source: "aetheris", text: "", attachments: [{ id: "a" }] }))?.body).toBe("Sent an image");
   });
 });
+
+describe("a guest writing in an agent's thread", () => {
+  const g = (actor: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+    ({ id: 9, ts: 1, thread: "project:lapboard", kind: "message", data: { role: "user", text: "Hi there", source: "group", actor, ...extra } });
+  it("notifies the owner, titled with the guest and the agent", () => {
+    expect(classify(g({ type: "guest", name: "Sam" }))).toMatchObject({ kind: "message", title: "Sam → lapboard", body: "Hi there", event_id: 9 });
+    expect(classify(g({ type: "guest_agent", name: "Sam's Claude" }, { sender_tag: "Helper (via Sam's Claude)" }))?.title).toBe("Helper (via Sam's Claude) · AI → lapboard");
+  });
+  it("not for the owner's own messages, the main thread, or with messages off", () => {
+    expect(classify(g({ type: "owner", name: "Owner" }))).toBeNull();
+    expect(classify({ ...g({ type: "guest", name: "Sam" }), thread: "main" })).toBeNull();
+    expect(classify(g({ type: "guest", name: "Sam" }), { notifyMessages: false, notifyQuestions: true, notifyMilestones: true })).toBeNull();
+  });
+});
