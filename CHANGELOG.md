@@ -4,6 +4,13 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.43 (2026-12-25)
+
+- Guests can write a note to people in an agent's thread: a small "To: <agent> ▾" picker in the composer (the thread's people and their own AI; back to the agent after one send); while the orchestrator is behind, the guest header shows one grey "update pending" instead of red "offline"
+- Notifications when a guest or a guest's AI writes in an agent's thread ("Sam → lapboard"): pushed to the owner's devices and shown by the Android app while connected, behind the messages switch
+- Guests whose addresses swap (renaming one "Sam" to "Sam 2") sync again: pushes free addresses first and break cycles, where each retry used to clash forever
+- Voice: when only "Aetheris" was heard, the listening tone plays and it waits 12 s for the request
+
 ## v0.5.42 (2026-12-25)
 
 - Owner controls through the control service: Stop Aetheris and Stop all agents wait up to 25 s for it (its forced paths take ~20 s); a stop that was sent and then timed out is never re-sent to the hung orchestrator ("The control service is still working; check status in a moment"); it falls back to the orchestrator only when the service can't be reached or crashes, and its real answers (a failed resume, a stop that could do nothing, processes left) are shown as they are, failures in red. At phone width the main thread's Stop shows its result below the header; Resume shows the service's own text
