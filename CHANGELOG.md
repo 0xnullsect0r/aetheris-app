@@ -4,6 +4,13 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.38 (2026-12-25)
+
+- Fixed: an agent the sidebar listed as stopped, suspended or new could still show "working" inside its thread. The backend can leave a turn open (a start that waited for capacity and failed, a kill or restart without a turn end); an agent's open turn now reads as interrupted once the agent isn't working and the turn has been quiet for 90 s, or as soon as a later turn of the same agent has ended, so the thread, its header and Interrupt agree with the list (desktop and phone-width web)
+- The thread list is re-read every 20 s while the tab shows (was 5 min), and at once when a thread shows activity while its agent is listed as not working; an unchanged list re-renders nothing
+- Sidebar: a palette jump, a reload or the first load brings the selected row into view (nearest edge), without moving a list that already shows it
+- e2e: `e2e/rail-nav.mjs` (clicks, polls, palette jump and reload keep the sidebar's place)
+
 ## v0.5.37 (2026-12-25)
 
 - Fixed: the sidebar's agent list (desktop web) jumped back toward the top every few seconds while scrolled down, and a collapsed group opened again by itself. Each poll rebuilt the whole group tree; it now updates in place, and the 10 s owner-controls poll no longer re-renders the app when nothing changed

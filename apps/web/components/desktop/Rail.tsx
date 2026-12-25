@@ -3,6 +3,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import { ago, plain, stateWord, threadState } from "@/components/chat/ChatApp";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
 import { modKey } from "@/components/desktop/context";
@@ -62,11 +63,22 @@ export function Rail({ threads, current, split, unread, open, onToggle, onPalett
   const live = mode.guest ? [] : threads?.filter((t) => !t.archived && t.kind !== "group" && !inGroup(t)) ?? [];
   const archived = mode.guest ? [] : threads?.filter((t) => t.archived && !inGroup(t)) ?? [];
   const mod = modKey();
+  // The rail lives in the chat layout, so a click keeps its scroll; when the selected row is out of view (a palette
+  // jump, a reload, the first load) bring it in, nearest edge, without moving a list that already shows it.
+  const list = useRef<HTMLDivElement>(null);
+  const loaded = threads != null;
+  useEffect(() => {
+    const row = list.current?.querySelector<HTMLElement>(".dk-row[aria-current='page']");
+    const box = list.current?.getBoundingClientRect();
+    if (!row || !box) return;
+    const r = row.getBoundingClientRect();
+    if (r.top < box.top || r.bottom > box.bottom) row.scrollIntoView({ block: "nearest" });
+  }, [current, loaded, open]);
   if (!open) {
     return (
       <nav className="dk-rail dk-rail--compact" aria-label="Threads">
         <button type="button" className="dk-rail__mark" onClick={onToggle} title={`Show the sidebar (${mod}+B)`} aria-label="Show the sidebar"><Mark size={18} /></button>
-        <div className="dk-rail__list">
+        <div className="dk-rail__list" ref={list}>
           {(mode.guest ? (threads ?? []) : [...live, ...[...grouped].map((p) => byProject.get(p)).filter((t): t is ThreadInfo => !!t && !t.archived)]).map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact />)}
         </div>
       </nav>
@@ -83,7 +95,7 @@ export function Rail({ threads, current, split, unread, open, onToggle, onPalett
         <span>Jump to…</span>
         <span className="dk-key">{mod}+K</span>
       </button>
-      <div className="dk-rail__list">
+      <div className="dk-rail__list" ref={list}>
         {top}
         {threads == null ? <p className="dk-rail__label">Loading…</p> : null}
         {live.map((t, i) => (

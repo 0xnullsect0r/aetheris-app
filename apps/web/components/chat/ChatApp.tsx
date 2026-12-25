@@ -29,6 +29,7 @@ import { PriorityPicker, PriorityPrompt, UsagePanel, UsageWidget } from "@/compo
 import { useQuiet } from "@/lib/quiet";
 import { shownUsage, type UsageAction } from "@/lib/usage";
 import { groupRepeats, itemTs, repeatStamp, sysText, systemPreview, type Repeated } from "@/lib/workspace";
+import { useSettledState } from "@/components/chat/useSettled";
 import { backgroundFooter, badgeState, isWorking, needsLiveRow, plainActivity, rowLine } from "@/lib/worker-status";
 
 export const ago = (ts: number) => {
@@ -245,7 +246,9 @@ export function ItemView({ item, showThinking, who, onAnswer, receipt, act, repe
   }
 }
 
-function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string; state: ThreadState | undefined; app: ReturnType<typeof useAetheris> }) {
+function ThreadView({ info, state: rawState, app }: { info: ThreadInfo | null; id: string; state: ThreadState | undefined; app: ReturnType<typeof useAetheris> }) {
+  // An agent's turn the backend left open reads as ended once the agent isn't working (lib/stale-turns.ts).
+  const state = useSettledState(rawState, info);
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const prevHeight = useRef(0);

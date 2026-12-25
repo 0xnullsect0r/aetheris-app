@@ -15,6 +15,8 @@ import { useControls } from "@/components/chat/useControl";
 import { useWorkspace } from "@/components/desktop/context";
 import { computeReceipts, entriesOf } from "@/lib/receipts";
 import type { AeEvent } from "@/lib/timeline";
+import { useSettledState } from "@/components/chat/useSettled";
+import { settleTurns } from "@/lib/stale-turns";
 import { backgroundFooter, isWorking, needsLiveRow, plainActivity } from "@/lib/worker-status";
 import { openQuestions } from "@/lib/workspace";
 
@@ -23,7 +25,7 @@ export const titleOf = (t: ThreadInfo | null | undefined) => (!t ? "…" : t.kin
 /** Whether a thread can be interrupted right now: a project whose worker or a turn is running. */
 export function interruptible(info: ThreadInfo | null | undefined, app: App): boolean {
   if (!info || info.kind !== "project" || info.archived) return false;
-  const st = app.states[info.id];
+  const st = settleTurns(app.states[info.id], info.worker?.state, Date.now() / 1000);
   const open = !!st && Object.values(st.turns).some((t) => !t.end);
   return info.worker?.state === "running" || open;
 }
@@ -43,7 +45,7 @@ interface PaneProps {
 
 /** One thread in the workspace: a slim header, the transcript, the prompt box. */
 export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, app, active, onClose, onFocus, onCommand, corner }, ref) {
-  const state = app.states[id];
+  const state = useSettledState(app.states[id], info);
   const scroller = useRef<HTMLDivElement>(null);
   const prompt = useRef<PromptHandle>(null);
   const atBottom = useRef(true);

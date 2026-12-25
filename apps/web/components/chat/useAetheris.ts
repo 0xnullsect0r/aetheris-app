@@ -8,6 +8,7 @@ import { getJson, postJson } from "@/components/api";
 import type { Usage, UsageAction } from "@/lib/usage";
 import type { WorkerBackground } from "@/lib/worker-status";
 import { askText } from "@/lib/receipts";
+import { listLags, shareThreads } from "@/lib/thread-list";
 import { addPending, apply, cloneThread, emptyThread, markFailed, type AeEvent, type Attachment, type ThreadState } from "@/lib/timeline";
 
 export interface WorkerInfo {
@@ -49,6 +50,9 @@ export interface AppSettings {
 
 /** Live events that never come back (deltas) don't move the resume point. */
 const LIVE = new Set(["thinking_delta", "text_delta", "threads_changed", "control"]);
+/** Events that mean a worker is busy right now. */
+const ACTIVITY = new Set(["turn_start", "thinking_delta", "text_delta", "thinking", "tool_call", "tool_result"]);
+const LIST_POLL_MS = 20_000;
 
 /**
  * One connection to the instance: the thread list, every thread's state, and the event stream
@@ -67,20 +71,26 @@ export function useAetheris() {
   const loaded = useRef(new Set<string>());
   const refetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listeners = useRef(new Set<(e: AeEvent) => void>());
+  const threadsRef = useRef<ThreadInfo[] | null>(null);
+  threadsRef.current = threads;
+  const lagRefetchAt = useRef(0);
 
   const loadThreads = useCallback(async () => {
     const r = await getJson<{ threads: ThreadInfo[] }>("/api/a/threads");
     if (r) {
-      setThreads(r.threads);
+      // Unchanged threads keep their old objects (and an unchanged list the old array): the frequent re-reads below
+      // then re-render nothing.
+      setThreads((cur) => shareThreads(cur, r.threads));
       setBackendDown(false);
     } else setBackendDown(true);
     return r?.threads ?? null;
   }, []);
 
-  // The usage reading (main thread) changes without a threads_changed: re-read the list every 5 min
-  // while the tab shows, and at once when it shows again.
+  // Worker states and the usage reading can change without a threads_changed (Ari saw agents listed as "new" or
+  // "suspended" that were working, 2026-12-25): re-read the list every 20 s while the tab shows, and at once when it
+  // shows again. Unchanged lists cost no render (shareThreads).
   useEffect(() => {
-    const every = setInterval(() => void (!document.hidden && loadThreads()), 300_000);
+    const every = setInterval(() => void (!document.hidden && loadThreads()), LIST_POLL_MS);
     const shown = () => void (!document.hidden && loadThreads());
     document.addEventListener("visibilitychange", shown);
     return () => (clearInterval(every), document.removeEventListener("visibilitychange", shown));
@@ -123,6 +133,11 @@ export function useAetheris() {
         if (e.kind === "threads_changed") return refetchSoon();
         applyEvents([e]);
         for (const l of listeners.current) l(e);
+        // Activity in a thread whose listed worker isn't working: the list is stale, read it again (at most every 5 s).
+        if (ACTIVITY.has(e.kind) && listLags(threadsRef.current, e.thread) && Date.now() - lagRefetchAt.current > 5_000) {
+          lagRefetchAt.current = Date.now();
+          refetchSoon();
+        }
         if (!LIVE.has(e.kind) && ["message", "question", "question_answered", "worker_state", "turn_end", "turn_start"].includes(e.kind)) refetchSoon();
       };
       for (const k of ["message", "turn_start", "thinking_delta", "text_delta", "thinking", "tool_call", "tool_result", "turn_end", "question", "question_answered", "worker_state", "notice", "threads_changed", "control"]) {
