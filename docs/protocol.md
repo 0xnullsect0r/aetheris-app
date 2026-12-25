@@ -247,11 +247,15 @@ and hide the controls while it answers `404` (an older backend). Web `lib/contro
 | `POST control/read-now` | `chat` | → `{"ok": true, "text"}`: interrupts what Aetheris is doing and answers every waiting message now. |
 
 **The control service.** `control/hold`, `control/stop-agents` and `GET control/health` are sent by the web server to
-the backend's control service first (`aetheris/control_service.py`: a tiny process beside the orchestrator, same
-paths and token, `AETHERIS_CONTROL_URL`, default `AETHERIS_API_URL` on port 8788), with an 8 s timeout; when it can't
-be reached (or answers `404`/`405`: not installed or older) the orchestrator's own route answers. The response header
-`x-aetheris-control` says which (`service` / `brain`). The control service asks the orchestrator first and, when it
-doesn't answer in 3 s or its turn is still running 5 s later, acts on the real processes:
+the backend's control service first (`aetheris/control_service.py`: a tiny process beside the orchestrator serving the
+same `/app/v1/control/*` paths with the same Bearer token; `AETHERIS_CONTROL_URL`, default the host of
+`AETHERIS_API_URL` on port 8788, its path dropped), with a 25 s timeout for the POSTs (its forced paths take ~20 s) and
+5 s for health. The orchestrator's own route answers only when the service couldn't have acted: it can't be reached
+(connection refused) or answers `404` (no token configured, or an older one), `405`, `500`, `502` or `504`. Its `401`,
+`409`, `422` and `503` (resume failed after it already asked the orchestrator) are passed on. A POST that was sent and
+then timed out is not re-sent (it would act twice): `504 {"error": "The control service is still working; check status
+in a moment."}`. The response header `x-aetheris-control` says which answered (`service` / `brain`). The control
+service asks the orchestrator first and, when it doesn't answer in 3 s or its turn is still running 5 s later, acts on the real processes:
 
 | Route (control service) | What |
 |---|---|

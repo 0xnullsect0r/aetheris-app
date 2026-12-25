@@ -35,7 +35,7 @@ async function handle(req: Request, ctx: { params: Promise<{ path: string[] }> }
   if (denied) return denied;
   const device = caller.kind === "device" ? caller.device : null;
   // Stop / Resume / Stop all agents: the control service first, the orchestrator's own route as the fallback.
-  if (CONTROL_SERVICE_PATHS.has(r.path)) return forwardControl(req, r.path);
+  if (CONTROL_SERVICE_PATHS.has(r.path)) return forwardControl(req, r.path, device);
   const res = await forward(req, r.path, device);
   const q = new URL(req.url).searchParams;
   if (r.path === "threads" && req.method === "GET" && (caller.kind === "browser" || q.get("shares") === "1" || q.get("rooms") === "1")) return withShares(res);
