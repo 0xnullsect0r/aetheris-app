@@ -6,7 +6,8 @@ import { backendToken, backendUrl } from "@/lib/backend";
 import { all, kvGet, kvSet, now, one, run, tx } from "@/lib/db";
 import { bearer } from "@/lib/devices";
 import { cleanName, getGuest, listGuests, type Guest } from "@/lib/guests";
-import { sha } from "@/lib/owner";
+import { getOwner, sha } from "@/lib/owner";
+import { instanceName } from "@/lib/public-url";
 
 /**
  * What each guest may use (docs/guests.md; no groups or rooms since 2026-12-24): the agents (projects) granted to
@@ -199,6 +200,75 @@ export function rotateToken(id: number): { token: string; row: GuestToken } {
 export function revokeToken(id: number) {
   run("UPDATE guest_tokens SET status = 'revoked' WHERE id = ?", id);
 }
+
+/* ---------------------------------------------------------------- token names */
+
+/*
+ * A token's name is what the orchestrator shows as the sender of its posts when no `sign` is given, so it gets the
+ * rules of the orchestrator's groups.check_sign (port of it): plain letters, digits, spaces and . ' _ - (no "(agent)"
+ * or "· AI" look-alikes, no homoglyphs); it may not contain the owner's name, the instance's name or a role word, nor
+ * name an agent (key or title), nor be exactly another person's, guest's, address's or token's name.
+ */
+export const TOKEN_NAME_MAX = 60;
+const TOKEN_NAME_RX = /^[A-Za-z0-9][A-Za-z0-9 .'_-]*$/;
+const ROLE_WORDS = ["owner", "admin", "administrator", "system", "notice", "moderator", "staff", "official"];
+const words = (s: string | null | undefined) => (s ?? "").toLowerCase().match(/[a-z0-9]+/g) ?? [];
+const hasRun = (hay: string[], needle: string[]) =>
+  needle.length > 0 && hay.some((_, i) => i + needle.length <= hay.length && needle.every((w, j) => hay[i + j] === w));
+
+export interface TokenNameContext {
+  /** Names it may not contain: the owner's, the instance's ("Aetheris"). */
+  reserved: string[];
+  /** Agents (project keys and titles) it may not name. */
+  agents: string[];
+  /** People, guests, addresses and other tokens it may not be. */
+  others: string[];
+}
+
+/** Why `name` can't be a token's name, or null (pure: see tokenNameContext). Spaces are collapsed first. */
+export function tokenNameProblem(raw: string, ctx: TokenNameContext): string | null {
+  const s = raw.split(/\s+/).filter(Boolean).join(" ");
+  if (!s) return "The token needs a name.";
+  if (s.length > TOKEN_NAME_MAX || !TOKEN_NAME_RX.test(s) || !/[A-Za-z]/.test(s))
+    return `Token name: up to ${TOKEN_NAME_MAX} plain letters, digits, spaces and . ' _ - (your AI's own name).`;
+  const w = words(s);
+  for (const n of [...ctx.reserved, ...ROLE_WORDS]) if (hasRun(w, words(n))) return `A token's name may not contain "${n}".`;
+  for (const n of ctx.agents) if (hasRun(w, words(n))) return `A token's name may not name ${n}, one of the owner's agents.`;
+  for (const n of ctx.others) {
+    const nw = words(n);
+    if (nw.length && nw.length === w.length && nw.every((x, i) => x === w[i])) return `A token's name may not be "${n}": that is someone else.`;
+  }
+  return null;
+}
+
+/**
+ * What a guest's token name is checked against: the owner's and instance's names, the guest's agents plus `known`
+ * (every project key and title the orchestrator lists), every other guest's name, addresses and active token names,
+ * and the guest's own name and person address (their own AI address name, "<name>'s Claude", is fine for their token).
+ */
+export function tokenNameContext(guestId: number, known: { project: string; title: string }[] = [], exceptTokenId?: number): TokenNameContext {
+  const owner = getOwner()?.name?.trim();
+  const reserved = [owner || "Owner", instanceName(), "Aetheris"];
+  const agents = [...new Set([...guestAgents(guestId), ...known.flatMap((k) => [k.project, k.title])].filter(Boolean))];
+  const slugs = addressSlugs();
+  const others: string[] = [];
+  for (const g of listGuests().filter((x) => x.status !== "revoked")) {
+    const addr = guestAddresses(g, slugs);
+    if (g.id === guestId) {
+      others.push(g.name, ...addr.filter((a) => a.kind === "person").map((a) => a.id));
+      continue;
+    }
+    others.push(g.name, ...addr.flatMap((a) => [a.id, a.name]));
+    others.push(...listTokens(g.id).filter((t) => t.status === "active" && t.id !== exceptTokenId).map((t) => t.name));
+  }
+  return { reserved, agents, others };
+}
+
+/** A token name with its spaces collapsed (what is checked and stored). */
+export const tidyTokenName = (s: string) => s.split(/\s+/).filter(Boolean).join(" ");
+
+export const tokenNameError = (guestId: number, name: string, known?: { project: string; title: string }[], exceptTokenId?: number) =>
+  tokenNameProblem(name, tokenNameContext(guestId, known, exceptTokenId));
 
 export interface TokenCaller {
   token: GuestToken;

@@ -52,6 +52,15 @@ beforeAll(async () => {
           { id: 6, ts: 2, thread: "project:launcher", kind: "tool_call", data: { name: "Bash" } },
         ], more: false });
       }
+      if (r.url!.startsWith("/app/v1/guest/stream")) {
+        // a live stream that stays open (until the client goes, or 6 s)
+        s.writeHead(200, { "content-type": "text/event-stream" });
+        s.write(": hi\n\n");
+        const t = setTimeout(() => s.end(), 6000);
+        r.socket.on("close", () => clearTimeout(t));
+        return;
+      }
+      if (r.url === "/app/v1/threads") return json(200, { threads: [{ id: "project:infra", kind: "project", project: "infra", title: "Home Server" }] });
       if (r.url === "/app/v1/guest/messages/5") return json(200, { agent: "launcher", event: { id: 5, ts: 1, thread: "project:launcher", agent: "launcher", kind: "message", data: { text: "hi", sender_tag: "Launcher (agent)" } } });
       if (r.url === "/app/v1/guest/messages/77") return json(200, { agent: "secret", event: { id: 77, ts: 1, thread: "project:secret", kind: "message", data: { text: "no" } } });
       json(r.method === "POST" ? 202 : 200, { ok: true, event_id: 9 });
@@ -379,5 +388,97 @@ describe("the MCP server for a guest's AI", () => {
   it("/api/g/me tells the guest their own addresses", async () => {
     const me = await (await (await import("@/app/api/g/me/route")).GET(req("/api/g/me"))).json();
     expect(me.guest.addresses).toEqual([{ id: "guest-a", kind: "person", name: "Guest A" }, { id: "guest-a-claude", kind: "ai", name: "Guest A's Claude" }]);
+  });
+});
+
+describe("security review fixes (2026-12-25)", () => {
+  beforeEach(setup);
+
+  it("token names: the port of check_sign refuses the owner, the instance, role words, agents, people and look-alikes", async () => {
+    const { tokenNameProblem } = await import("@/lib/grants");
+    const ctx = { reserved: ["Ari Cummings", "Aetheris"], agents: ["launcher", "Home Server"], others: ["Sam", "sam-claude", "Sam's Claude", "Bot"] };
+    for (const ok of ["Report helper", "Guest A's Claude", "Sam's helper", "Bot 2", "  Spaced   out  "]) expect(tokenNameProblem(ok, ctx)).toBeNull();
+    for (const bad of ["Ari Cummings", "ari-cummings bot", "Aetheris", "the owner", "Admin", "System notice", "Launcher", "home server helper",
+      "Sam", "SAM", "sam claude", "Sam's Claude", "bot", "Launcher (agent)", "Sam · AI", "Аri", "", "   ", "...", "x".repeat(61)])
+      expect(tokenNameProblem(bad, ctx), bad).not.toBeNull();
+  });
+
+  it("a guest can't create a token named like the owner, an agent or another guest (422)", async () => {
+    await (await import("@/lib/owner")).createOwner("Ari Cummings", "correct horse battery staple");
+    const guests = await import("@/lib/guests");
+    const grants = await import("@/lib/grants");
+    const sam = guests.createGuest("Sam");
+    const { POST } = await import("@/app/api/g/tokens/route");
+    for (const name of ["Ari Cummings", "Aetheris", "Launcher", "docker-stack", "Home Server", "Sam", "sam-claude", "Sam's Claude", "Guest A", "Bob (agent)"]) {
+      const r = await POST(req("/api/g/tokens", { action: "create", name }));
+      expect(r.status, name).toBe(422);
+      expect((await r.json()).error).toMatch(/token's name|Token name/);
+    }
+    expect(grants.listTokens()).toHaveLength(0);
+    (await import("@/lib/ratelimit")).resetLimits(); // refused names count against the 10 a day too
+    const ok = await POST(req("/api/g/tokens", { action: "create", name: "  Report   helper " }));
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).row.name).toBe("Report helper");
+    // another guest's token name is someone else
+    const theirs = grants.createToken(sam.id, "Sam bot", null);
+    expect((await POST(req("/api/g/tokens", { action: "create", name: "sam bot" }))).status).toBe(422);
+    // a name from before the check: rotation refuses it (422), revoking still works
+    const old = grants.createToken(guests.listGuests()[0].id, "Ari Cummings", null);
+    expect((await POST(req("/api/g/tokens", { action: "rotate", id: old.row.id }))).status).toBe(422);
+    expect(grants.getToken(old.row.id)!.status).toBe("active");
+    expect((await POST(req("/api/g/tokens", { action: "revoke", id: old.row.id }))).status).toBe(200);
+    // their own tokens' names aren't "someone else" to them
+    expect(grants.tokenNameError(sam.id, theirs.row.name)).toBeNull();
+  });
+
+  it("an agent token's posts count against its guest's daily limit (rotating doesn't reset it)", async () => {
+    const { kvSet } = await import("@/lib/db");
+    kvSet("guests.msgPerDay", "5");
+    const { g, grants } = { g: (await import("@/lib/guests")).listGuests()[0], grants: await import("@/lib/grants") };
+    let t = grants.createToken(g.id, "Guest A's Claude", null);
+    jar.cookies = {};
+    for (let i = 0; i < 3; i++) expect((await post("launcher", { text: `t${i}` }, { authorization: `Bearer ${t.token}` })).status).toBe(202);
+    t = grants.rotateToken(t.row.id);
+    for (let i = 0; i < 2; i++) expect((await post("launcher", { text: `r${i}` }, { authorization: `Bearer ${t.token}` })).status).toBe(202);
+    expect((await post("launcher", { text: "sixth" }, { authorization: `Bearer ${t.token}` })).status).toBe(429);
+    const fresh = grants.createToken(g.id, "Another", null);
+    expect((await post("launcher", { text: "new token" }, { authorization: `Bearer ${fresh.token}` })).status).toBe(429);
+  });
+
+  it("wait_for_messages counts one read per call, however many times it polls", async () => {
+    const { g, grants } = { g: (await import("@/lib/guests")).listGuests()[0], grants: await import("@/lib/grants") };
+    const { token, row } = grants.createToken(g.id, "Guest A's Claude", null);
+    backend.events = [];
+    const { POST } = await import("@/app/api/g/mcp/route");
+    const r = await POST(new Request("http://aetheris.test/api/g/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "wait_for_messages", arguments: { agent: "launcher", after_id: 1, timeout_s: 4 } } }),
+    }));
+    expect(r.status).toBe(200);
+    expect(seen.filter((x) => x.path.includes("/events")).length).toBeGreaterThan(1); // it polled
+    const slot = globalThis.__aethLimits!.get(`tread:${row.id}`)!;
+    expect(slot.n).toBe(1);
+  }, 10_000);
+
+  it("signing out ends the guest's running stream", async () => {
+    const { GET } = await import("@/app/api/g/stream/route");
+    const res = await GET(req("/api/g/stream"));
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain(": connected");
+    await (await import("@/app/api/g/auth/logout/route")).POST(req("/api/g/auth/logout", {}));
+    const t0 = Date.now();
+    for (;;) if ((await reader.read()).done) break;
+    expect(Date.now() - t0).toBeLessThan(4000); // the recheck (2 s), not the backend's own end (6 s)
+  }, 10_000);
+
+  it("stillActive: a signed-out session (revoked jti) is no longer active", async () => {
+    const guests = await import("@/lib/guests");
+    const g = guests.listGuests()[0];
+    expect(guests.stillActive(g.id, g.session_gen, "jti-1")).toBe(true);
+    guests.endGuestSession({ guest: g, jti: "jti-1", iat: 0, exp: 9_999_999_999 });
+    expect(guests.stillActive(g.id, g.session_gen, "jti-1")).toBe(false);
+    expect(guests.stillActive(g.id, g.session_gen, "jti-2")).toBe(true);
   });
 });

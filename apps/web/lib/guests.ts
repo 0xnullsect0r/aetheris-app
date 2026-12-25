@@ -218,10 +218,11 @@ export async function currentGuest(req?: Request): Promise<GuestSession | null> 
   return { guest: g, jti: c.jti, iat: c.iat, exp: c.exp };
 }
 
-/** Is this still the session it was (status and generation)? For long-lived streams. */
-export function stillActive(id: number, sg: number): boolean {
+/** Is this still the session it was (status, generation and, given its jti, not signed out)? For long-lived streams. */
+export function stillActive(id: number, sg: number, jti?: string): boolean {
   const g = one<{ status: string; session_gen: number }>("SELECT status, session_gen FROM guests WHERE id = ?", id);
-  return !!g && g.status === "active" && g.session_gen === sg;
+  if (!g || g.status !== "active" || g.session_gen !== sg) return false;
+  return !jti || !one("SELECT 1 AS x FROM revoked_sessions WHERE jti = ?", jti);
 }
 
 export async function issueGuestSession(res: NextResponse, g: Guest): Promise<NextResponse> {

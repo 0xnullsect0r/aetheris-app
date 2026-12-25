@@ -3,7 +3,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { audit } from "@/lib/db";
-import { createOwnToken, getToken, listTokens, pushGuest, revokeToken, rotateToken, type GuestToken } from "@/lib/grants";
+import { createOwnToken, getToken, listTokens, pushGuest, revokeToken, rotateToken, tidyTokenName, tokenNameError, type GuestToken } from "@/lib/grants";
+import { knownProjects } from "@/lib/guest-admin";
 import { guestCaller, isGuestResponse } from "@/lib/guest-auth";
 import { publicUrl } from "@/lib/public-url";
 import { allowAttempt, clientKey } from "@/lib/ratelimit";
@@ -47,7 +48,13 @@ export async function POST(req: Request) {
   try {
     if (b.action === "create") {
       if (listTokens(g.id).filter((t) => t.status === "active").length >= MAX_ACTIVE) return NextResponse.json({ error: `You have ${MAX_ACTIVE} active tokens. Revoke one first.` }, { status: 409 });
-      const { token, row } = createOwnToken(g.id, b.name?.trim() || `${g.name}'s Claude`);
+      // the name is shown as the sender of its posts: it may not pass for the owner, an agent or someone else (422)
+      const known = await knownProjects().catch(() => []);
+      const given = tidyTokenName(b.name ?? "");
+      const name = given || [`${g.name}'s Claude`, "Claude"].find((n) => !tokenNameError(g.id, n, known)) || "";
+      const bad = tokenNameError(g.id, name, known);
+      if (bad) return NextResponse.json({ error: bad }, { status: 422 });
+      const { token, row } = createOwnToken(g.id, name);
       log("guest.token_created_self", `${row.name} (token ${row.id}): ${row.agents?.join(", ") ?? "all agents"}`);
       await pushGuest(g.id);
       return NextResponse.json({ ok: true, token, command: command(req, token), row: shown(row), tokens: listTokens(g.id).map(shown) });
@@ -55,6 +62,9 @@ export async function POST(req: Request) {
     const t = getToken(b.id);
     if (!t || t.guest_id !== g.id) return NextResponse.json({ error: "not found" }, { status: 404 });
     if (b.action === "rotate") {
+      // a name from before names were checked is checked again: such a token can only be revoked and made anew
+      const bad = tokenNameError(g.id, t.name, await knownProjects().catch(() => []), t.id);
+      if (bad) return NextResponse.json({ error: `${bad} Revoke this token and create one with another name.` }, { status: 422 });
       const { token, row } = rotateToken(t.id);
       log("guest.token_rotated_self", `${t.name}: token ${t.id} → ${row.id}`);
       await pushGuest(g.id);

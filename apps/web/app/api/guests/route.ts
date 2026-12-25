@@ -5,8 +5,8 @@ import { z } from "zod";
 import { actorOf, isResponse, requireAdmin } from "@/lib/auth";
 import { audit } from "@/lib/db";
 import { requireFresh } from "@/lib/fresh";
-import { ACTIONS, addressSlugs, createToken, getToken, isGranted, MODES, PROJECT_KEY, pushAllGuests, pushGuest, pushWithAddresses, revokeToken, setAgentRules, setFullHistory, setGuestAgents, setGuestRules, setPermission, setTokenAgents, SUBJECT } from "@/lib/grants";
-import { adminState } from "@/lib/guest-admin";
+import { ACTIONS, addressSlugs, createToken, getToken, isGranted, MODES, PROJECT_KEY, pushAllGuests, pushGuest, pushWithAddresses, revokeToken, setAgentRules, setFullHistory, setGuestAgents, setGuestRules, setPermission, setTokenAgents, SUBJECT, tidyTokenName, tokenNameError } from "@/lib/grants";
+import { adminState, knownProjects } from "@/lib/guest-admin";
 import { createGuest, getGuest, issueInvite, reactivateGuest, renameGuest, revokeGuest, revokeInvites, suspendGuest } from "@/lib/guests";
 import { publicUrl } from "@/lib/public-url";
 import { clientKey } from "@/lib/ratelimit";
@@ -144,7 +144,11 @@ export async function POST(req: Request) {
       break;
     case "token-create": {
       try {
-        const { token, row } = createToken(g.id, b.name, b.agents, b.ttlDays ?? null);
+        // the name is shown as the sender of its posts: it may not pass for the owner, an agent or someone else (422)
+        const name = tidyTokenName(b.name);
+        const bad = tokenNameError(g.id, name, await knownProjects().catch(() => []));
+        if (bad) return NextResponse.json({ error: bad }, { status: 422 });
+        const { token, row } = createToken(g.id, name, b.agents, b.ttlDays ?? null);
         extra.token = token;
         log("guest.token_created", `${row.name}: ${row.agents?.join(", ") ?? "all agents"}`, g.id);
       } catch (e) {
