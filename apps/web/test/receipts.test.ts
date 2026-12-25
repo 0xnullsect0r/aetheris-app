@@ -138,3 +138,23 @@ describe("receipts from the timeline", () => {
     expect(computeReceipts(entriesOf(s.items), main(T0 + 9999)).receipts[0].state).toBe("no_reply");
   });
 });
+
+describe("receipts with rows migrated from the old rooms (high ids, old ts)", () => {
+  const thread = "project:docs";
+  const mig = (role: string, ts: number, text: string): AeEvent => ev(thread, "message", ts, { role, text, migrated_from: { thread: "group:sam", id: 1 } });
+
+  it("an old migrated reply doesn't answer the owner's newer message, and an old migrated message isn't the newest", () => {
+    let s = emptyThread();
+    s = apply(s, ev(thread, "message", T0, { role: "user", text: "are you there?", source: "app", client_id: "c1" }));
+    // applied after (higher ids), but from long ago
+    s = apply(s, mig("assistant", T0 - 86_400, "room reply"));
+    s = apply(s, mig("user", T0 - 86_000, "room question"));
+    const entries = entriesOf(s.items);
+    const key = s.items.find((i) => i.type === "message" && i.message.text === "are you there?")!.key;
+    expect(of(entries, key, proj(T0 + 10))?.state).toBe("sent");
+    expect(of(entries, key, proj(T0 + 200))?.state).toBe("no_reply");
+    // a genuine reply after it still clears the receipt
+    s = apply(s, ev(thread, "message", T0 + 30, { role: "assistant", text: "yes" }));
+    expect(of(entriesOf(s.items), key, proj(T0 + 200))).toBeUndefined();
+  });
+});
