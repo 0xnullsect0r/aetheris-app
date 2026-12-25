@@ -43,7 +43,9 @@ export function useControl(subscribe: ((fn: (e: AeEvent) => void) => () => void)
       const r = await fetch("/api/a/control", { cache: "no-store", signal: AbortSignal.timeout(8000) });
       if (r.status === 404) return setAvailable(false);
       if (!r.ok) return;   // keep the last known state through a blip
-      setState(parseControl(await r.json()));
+      // Same state as last poll: keep the old object, so the 10 s poll doesn't re-render the whole app (Ari, 2026-12-25).
+      const next = parseControl(await r.json());
+      setState((cur) => (cur && JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
       setAvailable(true);
     } catch {
       /* offline: keep the last state */

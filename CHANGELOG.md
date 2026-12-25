@@ -4,6 +4,11 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.37 (2026-12-25)
+
+- Fixed: the sidebar's agent list (desktop web) jumped back toward the top every few seconds while scrolled down, and a collapsed group opened again by itself. Each poll rebuilt the whole group tree; it now updates in place, and the 10 s owner-controls poll no longer re-renders the app when nothing changed
+- e2e: `e2e/rail-scroll.mjs` scrolls the sidebar and watches it through several polls; the mock backend takes `MOCK_EXTRA_PROJECTS=N` for a long list
+
 ## v0.5.36 (2026-12-25)
 
 - Owner controls moved into the right panel's Thread tab (desktop web): on Aetheris's thread a "Controls" section with status, Stop Aetheris (a hard kill of its current turn, no confirmation; agents keep running; your next message starts it fresh), Resume while on hold, and Stop all agents (always asks first, listing who it will end); on an agent's thread an "Agent" section with its live status and Stop agent (a hard kill of its process tree; your next message resumes it). The buttons, the per-agent square stop and the hold banner are gone from the left sidebar. Phone-width web and Android keep their placement, with the same fixes

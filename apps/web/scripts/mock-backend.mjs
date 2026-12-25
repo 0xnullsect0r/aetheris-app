@@ -43,6 +43,11 @@ const threads = {
   "project:infra": { id: "project:infra", kind: "project", title: "infra", project: "infra", cwd: "~/Projects/infra", worker: { id: "w4b5c", kind: "builder", state: "running", turns: 7, steps: 212, activity: "14 steps this turn, last activity 0 min ago: `Bash` cargo build --release", task: "Build VM image", background: { jobs: 0, waiting_on: [] }, last_activity: now() }, paused: false },
   "project:route-planner": { id: "project:route-planner", kind: "project", title: "route-planner", project: "route-planner", cwd: "~/Projects/route-planner", worker: { id: "w9e01", kind: "planner", state: "suspended", turns: 4, steps: 52, activity: "", task: "Plan the route planner" }, paused: true },
 };
+// MOCK_EXTRA_PROJECTS=N adds N idle projects (proj-01 …), for a sidebar long enough to scroll (e2e/rail-scroll.mjs).
+for (let i = 1; i <= Number(process.env.MOCK_EXTRA_PROJECTS || 0); i++) {
+  const p = `proj-${String(i).padStart(2, "0")}`;
+  threads[`project:${p}`] = { id: `project:${p}`, kind: "project", title: p, project: p, cwd: `~/Projects/${p}`, worker: null, paused: false };
+}
 const questions = {};
 const groups = {};
 const groupWorking = {};

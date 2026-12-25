@@ -20,8 +20,25 @@ export function GroupTree<G extends TreeGroup>({ groups, agent, room, empty, lab
   // order), even if the data still has it in two groups.
   const roots = buildTree(groups);
   const home = homeGroups(groups);
-  const shown = (g: G) => shownAgents(g, home);
-  const Node = ({ n, depth }: { n: TreeNode<G>; depth: number }) => (
+  return <>{roots.map((n) => <Node key={n.group.id} n={n} depth={0} home={home} agent={agent} room={room} empty={empty} label={label} />)}</>;
+}
+
+/**
+ * One group and what's inside it. A module-level component on purpose: declared inside GroupTree it was a new
+ * component type on every render, so each poll remounted the whole tree (the rail jumped back to the top and a
+ * collapsed group re-opened; Ari, 2026-12-25).
+ */
+function Node<G extends TreeGroup>({ n, depth, home, agent, room, empty, label }: {
+  n: TreeNode<G>;
+  depth: number;
+  home: Map<string, string>;
+  agent: (g: G, project: string) => React.ReactNode;
+  room?: (g: G) => React.ReactNode;
+  empty?: React.ReactNode;
+  label: string;
+}) {
+  const shown = shownAgents(n.group, home);
+  return (
     <details className="g-tree" open data-depth={depth} data-group={n.group.id}>
       <summary className={label}>
         <span className="activity__chev" aria-hidden>›</span>
@@ -29,11 +46,10 @@ export function GroupTree<G extends TreeGroup>({ groups, agent, room, empty, lab
       </summary>
       <div className="g-tree__body">
         {room ? room(n.group) : null}
-        {shown(n.group).map((p) => <div key={p} className="g-tree__agent" data-agent={p}>{agent(n.group, p)}</div>)}
-        {n.children.map((c) => <Node key={c.group.id} n={c} depth={depth + 1} />)}
-        {!shown(n.group).length && !n.children.length ? empty ?? null : null}
+        {shown.map((p) => <div key={p} className="g-tree__agent" data-agent={p}>{agent(n.group, p)}</div>)}
+        {n.children.map((c) => <Node key={c.group.id} n={c} depth={depth + 1} home={home} agent={agent} room={room} empty={empty} label={label} />)}
+        {!shown.length && !n.children.length ? empty ?? null : null}
       </div>
     </details>
   );
-  return <>{roots.map((n) => <Node key={n.group.id} n={n} depth={0} />)}</>;
 }
