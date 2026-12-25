@@ -4,7 +4,7 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
-## Unreleased
+## v0.5.40 (2026-12-25)
 
 - Guests talk to agents directly, each in the agent's own thread: there are no more groups or shared rooms (Ari, 2026-12-24). Settings → Guests replaces "Guests & groups": per guest the agents they may use, whether they see an agent's whole conversation or only their own exchanges, rules (theirs and per agent), a permissions matrix (default, per agent, per token), their AI's tokens (all their agents or some) and their addresses. Each change sends the guest's snapshot to the orchestrator (`PUT /app/v1/guests/<id>`); against an orchestrator without that API the page says "Backend update pending" and keeps the changes for Sync
 - Migration: every guest's groups become grants (the union of their groups' agents, with the same permissions, rules and tokens; full history kept), then the group tables are dropped (the database is backed up first); the server then sends every guest's snapshot to the orchestrator, retrying until it takes them
