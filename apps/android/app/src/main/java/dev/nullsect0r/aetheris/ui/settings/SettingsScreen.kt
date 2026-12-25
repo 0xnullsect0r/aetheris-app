@@ -218,6 +218,8 @@ fun SettingsScreen(onBack: () -> Unit) {
                 style = AeType.small, color = Ae.c.paper,
             )
             Spacer(Modifier.height(8.dp))
+            // GitHub build: "Update available: <version>" or "Check for updates" (nothing in the Play build).
+            dev.nullsect0r.aetheris.update.StoreUpdates.AboutRow()
             LinkRow("Source code", AeIcons.External) { StoreLinks.open(ctx, StoreLinks.SOURCE) }
             LinkRow("License (GNU AGPL-3.0)", AeIcons.External) { StoreLinks.open(ctx, StoreLinks.LICENSE) }
             if (!demo) LinkRow("Privacy", AeIcons.External) { StoreLinks.open(ctx, StoreLinks.privacy(prefs.instanceUrl)) }

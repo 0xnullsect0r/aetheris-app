@@ -88,6 +88,8 @@ fun AppRoot() {
             Box(Modifier.weight(1f).then(if (demo) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) { Screens() }
         }
         viewer?.let { (list, i) -> ImageViewer(list, i) { AppEvents.viewer.value = null } }
+        // GitHub build: checks for a newer release on open and offers it (empty in the Play build).
+        dev.nullsect0r.aetheris.update.StoreUpdates.Host()
     }
 }
 

@@ -35,7 +35,7 @@ between them without reinstalling.
 | | `github` | `play` |
 | --- | --- | --- |
 | `BuildConfig.STORE` | `"github"` | `"play"` |
-| Updates | from GitHub releases (Settings → About → Releases; no self-updater yet) | Google Play |
+| Updates | in-app self-updater: checks the latest GitHub release on open and in Settings → About, downloads the APK, checks its SHA-256 against the release's SHA256SUMS and installs it through Android's installer (`update/Updater.kt`; holds REQUEST_INSTALL_PACKAGES) | Google Play (no self-updater, no install permission) |
 | Hands-free wake word | yes (microphone foreground service) | no (needs a Play declaration first) |
 | Texts by voice | sent directly after a spoken yes (SMS permission) | Messages opens pre-filled |
 | Native code | arm64-v8a and x86_64 only (ONNX Runtime) | split per device by Play |
