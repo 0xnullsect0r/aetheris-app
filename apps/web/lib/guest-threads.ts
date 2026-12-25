@@ -69,3 +69,33 @@ export const eventsUrl = (agent: string) => `/api/g/agents/${encodeURIComponent(
  * id), but a copied-in row (old room history folded into the thread) has a high id and an old time, so a thread renders by `ts`.
  */
 export const byTime = <E extends { ts: number; id?: number }>(list: E[]) => [...list].sort((a, b) => a.ts - b.ts || (a.id ?? 0) - (b.id ?? 0));
+
+/** Someone a guest can address a note to in an agent's thread: an address ("sam", "sam-claude") and its name. */
+export interface Recipient { id: string; name: string }
+
+/**
+ * Whom the guest's composer offers besides the agent (its "To: <agent> ▾"): the people in that agent's thread
+ * (GET guest/threads `people`: the guests granted that agent, by address), and the guest's own AI, even before
+ * anyone has pinged it there. Never the guest's own person address(es) (`mine`), the agents or "aetheris". The
+ * orchestrator checks the addresses again (POST .../messages `to`).
+ */
+export function recipients(agents: GuestAgent[], agent: string, own: Recipient[] = [], mine: string[] = []): Recipient[] {
+  const skip = new Set<string>(["aetheris", ...agents.map((a) => a.project), ...mine]);
+  const out = new Map<string, Recipient>();
+  for (const p of [...(agents.find((a) => a.project === agent)?.people ?? []), ...own]) {
+    if (!p.id || skip.has(p.id) || out.has(p.id)) continue;
+    out.set(p.id, { id: p.id, name: p.name || p.id });
+  }
+  return [...out.values()];
+}
+
+/**
+ * The guest app's connection badge. "pending": the orchestrator is behind (the "Backend update pending" note says
+ * so) — one calm state, not a red "offline" too. Otherwise "live" while the stream is up (that is reaching the
+ * orchestrator, whatever the page load said), and "offline" (red) only when the web can't reach it.
+ */
+export function connState(backend: "ok" | "pending" | "down", connected: boolean): { ok: "true" | "false" | "pending"; label: string; title: string } {
+  if (backend === "pending") return { ok: "pending", label: "update pending", title: "The orchestrator is being updated" };
+  if (connected) return { ok: "true", label: "live", title: "Live" };
+  return { ok: "false", label: "offline", title: backend === "down" ? "The orchestrator can't be reached" : "Reconnecting" };
+}

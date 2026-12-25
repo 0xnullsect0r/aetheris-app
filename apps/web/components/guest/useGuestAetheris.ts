@@ -18,7 +18,15 @@ import { addPending, apply, emptyThread, labelTargets, markFailed, type AeEvent,
 export type { GuestAgent };
 type Ev = AeEvent & { data: Record<string, unknown>; agent?: string };
 type App = ReturnType<typeof useAetheris>;
-type Pending = { text: string; clientId: string; attachments: Attachment[]; failed?: boolean };
+/** `to`/`toName`: a note to people (their addresses, comma-separated, and names), not the agent. */
+type Pending = { text: string; clientId: string; attachments: Attachment[]; failed?: boolean; to?: string; toName?: string };
+/**
+ * The guest's send: like the owner's, but `to` may be people's addresses in that thread ("sam" or "sam,sam-claude")
+ * for a note to them, not the agent ("worker"/"aetheris"/undefined: the agent). `toName`: how the pending note is tagged.
+ */
+export type GuestSend = (id: string, text: string, to?: string, attachments?: Attachment[], toName?: string) => Promise<{ ok: boolean; status: number; data: Record<string, unknown> }>;
+/** People's addresses from a send's `to`, or undefined for the agent. */
+export const peopleTo = (to: string | undefined) => (to && to !== "worker" && to !== "aetheris" ? to : undefined);
 /** Older history, per thread: whether the backend has more, and whether a page is on its way. */
 type Paging = { more: boolean; loading: boolean };
 
@@ -182,45 +190,54 @@ export function useGuestAetheris(agents: GuestAgent[]): App {
         if (Array.isArray(d.attachments)) d.attachments = (d.attachments as Attachment[]).map((x) => ({ ...x, url: `/api/g/files/${x.id}` }));
         s = apply(s, { ...e, data: d });
       }
-      labelTargets(s, targetNamer(agents, id));
       s.more = !!paging[id]?.more;
       s.loadingOlder = !!paging[id]?.loading;
       for (const p of pending[id] ?? []) {
         if (s.items.some((i) => i.type === "message" && i.message.clientId === p.clientId)) continue;
         s = addPending(s, p.text, p.clientId, id, p.attachments);
+        if (p.to) {
+          const m = s.items.at(-1);
+          if (m?.type === "message") {
+            m.message.to = "people";
+            m.message.addresses = p.to.split(",");
+            if (p.toName) m.message.toNames = [p.toName];
+          }
+        }
         if (p.failed) s = markFailed(s, p.clientId);
       }
+      labelTargets(s, targetNamer(agents, id));
       out[id] = s;
     }
     return out;
   }, [list, events, pending, paging, agents]);
 
-  const post = useCallback(async (id: string, text: string, clientId: string, attachments: Attachment[]) => {
+  const post = useCallback(async (id: string, text: string, clientId: string, attachments: Attachment[], to?: string) => {
     const r = await fetch(`/api/g/agents/${encodeURIComponent(id)}/messages`, {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: text || "(attachment)", client_id: clientId, ...(attachments.length ? { attachments: attachments.map((x) => x.id) } : {}) }),
+      body: JSON.stringify({ text: text || "(attachment)", client_id: clientId, ...(to ? { to } : {}), ...(attachments.length ? { attachments: attachments.map((x) => x.id) } : {}) }),
     }).catch(() => null);
     if (r?.status === 401) location.assign("/g/login");
     if (!r?.ok) setPending((p) => ({ ...p, [id]: (p[id] ?? []).map((x) => (x.clientId === clientId ? { ...x, failed: true } : x)) }));
     return { ok: !!r?.ok, status: r?.status ?? 0, data: (r ? await r.json().catch(() => ({})) : {}) as Record<string, unknown> };
   }, []);
 
-  const send = useCallback(async (id: string, text: string, _to?: "worker" | "aetheris", attachments: Attachment[] = []) => {
+  const send = useCallback<GuestSend>(async (id, text, target, attachments = [], toName) => {
     const clientId = `g-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-    setPending((p) => ({ ...p, [id]: [...(p[id] ?? []), { text, clientId, attachments }] }));
-    return post(id, text, clientId, attachments);
+    const to = peopleTo(target);
+    setPending((p) => ({ ...p, [id]: [...(p[id] ?? []), { text, clientId, attachments, ...(to ? { to, toName } : {}) }] }));
+    return post(id, text, clientId, attachments, to);
   }, [post]);
 
   const retry = useCallback(async (id: string, clientId: string) => {
     const p = (pending[id] ?? []).find((x) => x.clientId === clientId);
     if (!p) return;
     setPending((all) => ({ ...all, [id]: (all[id] ?? []).map((x) => (x.clientId === clientId ? { ...x, failed: false } : x)) }));
-    return post(id, p.text, clientId, p.attachments);
+    return post(id, p.text, clientId, p.attachments, p.to);
   }, [pending, post]);
 
   const resend = useCallback((id: string, key: string) => {
     const it = states[id]?.items.find((x) => x.type === "message" && x.key === key);
-    if (it?.type === "message") return send(id, it.message.text, undefined, it.message.attachments ?? []);
+    if (it?.type === "message") return send(id, it.message.text, it.message.to === "people" ? it.message.addresses?.join(",") : undefined, it.message.attachments ?? [], it.message.toNames?.join(", "));
   }, [states, send]);
 
   const subscribe = useCallback((fn: (e: AeEvent) => void) => {

@@ -3,6 +3,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
+import type { Recipient } from "@/lib/guest-threads";
 import type { Attachment } from "@/lib/timeline";
 
 /**
@@ -19,6 +20,10 @@ export interface GuestMode {
   uploader: (file: File) => Promise<Attachment>;
   /** Shown above their agents when the orchestrator can't list them ("backend update pending"). */
   notice?: string | null;
+  /** Whether the orchestrator could list their agents ("pending": it is behind; lib/guest-view.ts). */
+  backend?: "ok" | "pending" | "down";
+  /** Whom a note in an agent's thread can be addressed to besides the agent (lib/guest-threads.ts recipients). */
+  recipients?: (agent: string) => Recipient[];
 }
 export interface Mode {
   guest: GuestMode | null;

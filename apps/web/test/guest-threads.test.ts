@@ -1,8 +1,10 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { describe, expect, it } from "vitest";
-import { byTime, eventsUrl, guestThreads, targetNamer, threadKey, type GuestAgent, type GuestEvent } from "@/lib/guest-threads";
-import { apply, emptyThread } from "@/lib/timeline";
+import { pickedTo } from "@/components/guest/ToPicker";
+import { peopleTo } from "@/components/guest/useGuestAetheris";
+import { byTime, connState, eventsUrl, guestThreads, recipients, targetNamer, threadKey, type GuestAgent, type GuestEvent } from "@/lib/guest-threads";
+import { addPending, apply, emptyThread, toTag } from "@/lib/timeline";
 
 const agents: GuestAgent[] = [
   { project: "docs", title: "Docs", state: "idle", history: "own" },
@@ -72,5 +74,38 @@ describe("a guest thread's last message with migrated rows and older pages", () 
     expect(guestThreads(agents, { docs: arrived })[0].last).toEqual({ ts: 600, preview: "live 2", event_id: 21 });
     // a genuinely new message: newer id and time, so it shows and counts as unread past 21
     expect(guestThreads(agents, { docs: [...arrived, e(22, 700, "new")] })[0].last).toEqual({ ts: 700, preview: "new", event_id: 22 });
+  });
+});
+
+describe("the guest composer's To: picker and connection badge (docs/guests.md)", () => {
+  const own = [{ id: "kim", name: "Kim" }, { id: "kim-claude", name: "Kim's Claude" }];
+  it("offers the thread's people and the guest's own AI, never the guest, the agents or Aetheris", () => {
+    const withMe: GuestAgent[] = [...agents.slice(0, 1), { ...agents[1], people: [...agents[1].people!, { id: "kim", name: "Kim" }, { id: "docs", name: "Docs" }, { id: "aetheris", name: "Aetheris" }] }];
+    expect(recipients(withMe, "site", own, ["kim"])).toEqual([{ id: "sam", name: "Sam" }, { id: "sam-claude", name: "Sam's Claude" }, { id: "kim-claude", name: "Kim's Claude" }]);
+    expect(recipients(agents, "docs", own, ["kim"])).toEqual([{ id: "kim-claude", name: "Kim's Claude" }]);
+    expect(recipients(agents, "docs")).toEqual([]);
+  });
+  it("the picked recipient becomes the send's `to`; the agent (default) sends none", () => {
+    const opts = recipients(agents, "site");
+    expect(pickedTo(opts, "")).toEqual({});
+    expect(pickedTo(opts, "sam")).toEqual({ to: "sam", name: "Sam" });
+    expect(pickedTo(opts, "gone")).toEqual({});
+    expect(peopleTo("worker")).toBeUndefined();
+    expect(peopleTo(undefined)).toBeUndefined();
+    expect(peopleTo("sam")).toBe("sam");
+  });
+  it("a pending note to people is tagged with whom it is to", () => {
+    const s = addPending(emptyThread(), "hi", "c1", "site");
+    const m = s.items[0].type === "message" ? s.items[0].message : null;
+    Object.assign(m!, { to: "people", addresses: ["sam"], toNames: ["Sam"] });
+    expect(toTag(m!, { guest: "Kim", id: 7, addresses: ["kim"] })).toBe("to Sam");
+  });
+  it("backend behind: one calm 'update pending', red offline only when the orchestrator can't be reached", () => {
+    expect(connState("pending", false)).toMatchObject({ ok: "pending", label: "update pending" });
+    expect(connState("pending", true).ok).toBe("pending");
+    expect(connState("ok", true)).toMatchObject({ ok: "true", label: "live" });
+    expect(connState("ok", false)).toMatchObject({ ok: "false", label: "offline" });
+    expect(connState("down", false)).toMatchObject({ ok: "false", label: "offline" });
+    expect(connState("down", true).ok).toBe("true");
   });
 });
