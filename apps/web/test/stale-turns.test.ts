@@ -43,4 +43,16 @@ describe("settleTurns", () => {
   it("passes undefined through", () => {
     expect(settleTurns(undefined, "stopped", 0)).toBeUndefined();
   });
+  it("keeps the worker's open turn when Aetheris answers in the same thread", () => {
+    const s = thread([
+      ev(1, 1000, "turn_start", { turn: "w1", actor: "worker" }),
+      ev(2, 1010, "turn_start", { turn: "a1", actor: "aetheris" }),
+      ev(3, 1020, "turn_end", { turn: "a1", status: "done" }),
+    ]);
+    expect(settleTurns(s, "running", 1021)).toBe(s);
+  });
+  it("never ends Aetheris's own open turn because of the worker's state", () => {
+    const s = thread([ev(1, 1000, "turn_start", { turn: "a1", actor: "aetheris" })]);
+    expect(settleTurns(s, "stopped", 1000 + STALE_TURN_S + 10)).toBe(s);
+  });
 });

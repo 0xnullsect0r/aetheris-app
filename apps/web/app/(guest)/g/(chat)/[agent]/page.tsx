@@ -10,7 +10,16 @@ import { currentGuest } from "@/lib/guests";
  */
 export default async function AgentChat({ params }: { params: Promise<{ agent: string }> }) {
   const s = await currentGuest();
-  const a = decodeURIComponent((await params).agent);
+  const a = safeDecode((await params).agent);
   if (!s || !/^[^/]{1,120}$/.test(a) || !isGranted(s.guest.id, a)) redirect("/g");
   return null;
+}
+
+/** A malformed escape (/g/%25 arrives as "%") is no agent: the caller then goes to /g. */
+function safeDecode(v: string): string {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return "";
+  }
 }

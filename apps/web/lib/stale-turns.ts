@@ -16,8 +16,10 @@ export const STALE_TURN_S = 90;
  */
 export function turnIsStale(t: Turn, turns: Turn[], workerState: string | null | undefined, nowS: number): boolean {
   if (t.end) return false;
-  if (turns.some((o) => o !== t && o.end && o.started > t.started)) return true;
-  return !isWorking(workerState) && nowS - t.lastTs > STALE_TURN_S;
+  // a project thread holds Aetheris's turns as well as the worker's: only the same actor's later turn counts
+  if (turns.some((o) => o !== t && o.actor === t.actor && o.end && o.started > t.started)) return true;
+  // the worker's state says nothing about Aetheris's own turns
+  return t.actor !== "aetheris" && !isWorking(workerState) && nowS - t.lastTs > STALE_TURN_S;
 }
 
 /**

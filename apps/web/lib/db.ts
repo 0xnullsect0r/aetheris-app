@@ -180,6 +180,8 @@ export const MIGRATIONS: Migration[] = [
 ];
 
 const RANK: Record<string, number> = { allow: 0, ask: 1, deny: 2 };
+/** The built-in modes when the migration ran (lib/grants.ts BUILTIN, frozen here): a group without a row had these. */
+const BUILTIN_AT_V8: Record<string, string> = { answer: "allow", edit: "ask", push: "ask", deploy: "ask", outward: "deny", spend: "deny", new_work: "ask" };
 
 /**
  * Groups → per-guest grants (exported for the tests). Per guest: the agents of all their groups (`guest_agents`), each
@@ -229,7 +231,13 @@ export function groupsToGrants(d: DatabaseSync) {
         if (grp && !(rules.get(p) ?? []).includes(grp)) rules.set(p, [...(rules.get(p) ?? []), grp]);
         const had = modes.get(p);
         if (!had) modes.set(p, { ...m });
-        else for (const [a, v] of Object.entries(m)) if (!had[a] || RANK[v] > RANK[had[a]]) had[a] = v;   // two groups: the stricter
+        else {
+          // two groups: the stricter, counting a group without a row as the built-in mode (not as "no opinion")
+          for (const a of new Set([...Object.keys(had), ...Object.keys(m)])) {
+            const x = had[a] ?? BUILTIN_AT_V8[a], y = m[a] ?? BUILTIN_AT_V8[a];
+            if (x && y) had[a] = RANK[y] > RANK[x] ? y : x;
+          }
+        }
       }
     }
     const agents = [...modes.keys()].sort();
