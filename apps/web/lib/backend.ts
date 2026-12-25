@@ -37,6 +37,11 @@ const ROUTES: [RegExp, string, Scope | "device"][] = [
   [/^search$/, "GET", "status"],
   [/^threads\/[^/]+\/messages$/, "POST", "chat"],
   [/^threads\/[^/]+\/control$/, "POST", "chat"],
+  // The owner's controls over Aetheris itself (docs/protocol.md, "Owner controls"): hold, stop every agent, read now.
+  [/^control$/, "GET", "status"],
+  [/^control\/hold$/, "POST", "chat"],
+  [/^control\/stop-agents$/, "POST", "chat"],
+  [/^control\/read-now$/, "POST", "chat"],
   [/^questions\/[^/]+\/answer$/, "POST", "chat"],
   [/^stream$/, "GET", "status"],
   [/^tts$/, "POST", "chat"],

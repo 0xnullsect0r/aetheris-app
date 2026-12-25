@@ -1,0 +1,74 @@
+/*
+ * The owner's controls over Aetheris (components/chat/Controls.tsx): the hold banner, Stop Aetheris / Stop all agents,
+ * the waiting-messages bar and per-agent Stop on list rows. Colours, fonts and radii from vendor/brand only.
+ * Aetheris SPDX-License-Identifier: AGPL-3.0-or-later.
+ */
+
+.ctl-danger, .icon-btn.ctl-danger, .dk-btn.ctl-danger { color: var(--danger); border-color: var(--danger); }
+.icon-btn.ctl-danger:hover:not(:disabled), .dk-btn.ctl-danger:hover:not(:disabled) { color: var(--bone); border-color: var(--bone); }
+.up__btn.ctl-danger { border-color: var(--danger); color: var(--danger); font-weight: 600; }
+
+/* the hold banner: across the top of the conversation / the rail */
+.ctl-hold {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: var(--border) solid var(--danger);
+  background: var(--ink-2);
+  color: var(--bone);
+  font-family: var(--mono); font-size: 0.8125rem;
+  flex: none;
+}
+.ctl-hold[data-variant="phone"] { margin: var(--space-2) var(--space-2) 0; }
+.ctl-hold[data-variant="desk"] { margin: var(--space-2) var(--space-2) 0; font-size: 0.75rem; }
+.ctl-hold__dot { width: 8px; height: 8px; background: var(--danger); flex: none; }
+.ctl-hold__text { flex: 1 1 12rem; min-width: 0; font-weight: 600; }
+.ctl-hold__by { color: var(--label); font-weight: 400; }
+.ctl-hold__btn { flex: none; }
+.ctl-hold__err { color: var(--danger); font-size: 0.75rem; width: 100%; }
+
+/* Stop Aetheris / Stop all agents */
+.ctl-bar { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; padding: var(--space-2) var(--space-2) 0; }
+.ctl-bar[data-variant="phone"] .icon-btn { flex: 1 1 auto; }
+.ctl-bar__note { width: 100%; color: var(--paper); font-family: var(--mono); font-size: 0.75rem; }
+
+/* "N messages waiting · Read now", above the prompt of the main conversation */
+.ctl-inbox {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-top: var(--border) solid var(--line);
+  font-family: var(--mono); font-size: 0.75rem; color: var(--paper);
+  flex: none;
+}
+.ctl-inbox__text { color: var(--bone); font-weight: 600; }
+.ctl-inbox__btn { border-color: var(--accent); color: var(--accent-bright); }
+.ctl-inbox__ack { color: var(--label); margin-left: auto; }
+
+/* the confirmation */
+.ctl-dialog__reason { display: flex; flex-direction: column; gap: 4px; }
+.ctl-dialog__reason input { min-height: 36px; background: var(--ink-2); color: var(--bone); border: var(--border) solid var(--line-strong); padding: 0 var(--space-2); font-size: 16px; }
+.ctl-dialog__list { margin: var(--space-2) 0 0; padding-left: 1.25rem; color: var(--bone); font-family: var(--mono); font-size: 0.8125rem; }
+.pp__lead p { margin: 0; }
+
+/* a list row with its own Stop button (a running agent) */
+.row-ctl { position: relative; }
+.row-ctl > a { padding-right: 2.75rem; }
+.row-stop {
+  position: absolute; top: 50%; right: var(--space-2); transform: translateY(-50%);
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px;
+  background: var(--ink); color: var(--danger);
+  border: var(--border) solid var(--danger);
+}
+.row-stop svg { width: 12px; height: 12px; }
+.row-stop:hover:not(:disabled) { background: var(--danger); color: var(--ink); }
+.row-stop:disabled { opacity: 0.45; }
+
+/* a group with no agents yet */
+.g-tree__empty { color: var(--label); font-family: var(--mono); font-size: 0.75rem; padding: var(--space-1) var(--space-4); }
+
+/* "to Andrew" / "to you" beside a message's sender */
+.msg__to, .dt-to { font-family: var(--mono); font-size: var(--text-label); color: var(--label); border: var(--border) solid var(--line); padding: 0 4px; }
+.msg__to[data-you], .dt-to[data-you] { color: var(--accent-bright); border-color: var(--accent); }
+.ctl-bar--inline { padding: 0; flex-wrap: nowrap; }
+.ctl-bar--inline .ctl-bar__note { display: none; }
+.dk-status__hold { color: var(--danger); font-weight: 600; text-transform: uppercase; }

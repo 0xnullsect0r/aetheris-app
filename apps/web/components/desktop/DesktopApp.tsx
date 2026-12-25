@@ -15,6 +15,8 @@ import { interruptible, Pane, titleOf } from "@/components/desktop/Pane";
 import { Rail } from "@/components/desktop/Rail";
 import { Splitter } from "@/components/desktop/Splitter";
 import { PriorityPicker, PriorityPrompt, UsagePanel, UsageWidget } from "@/components/usage/Usage";
+import { HoldBanner, OwnerControls } from "@/components/chat/Controls";
+import { useControls } from "@/components/chat/useControl";
 import type { AeEvent } from "@/lib/timeline";
 import { shownUsage } from "@/lib/usage";
 import { clampPanel, itemKeyForEvent, PANEL, searchMessages, snippetAround, workerCounts } from "@/lib/workspace";
@@ -42,7 +44,6 @@ function loadPrefs(): Prefs {
 }
 
 const CONFIRM: Partial<Record<ControlAction, string>> = {
-  stop: "Stop this worker? Its session is kept; a new message resumes it.",
   archive: "Archive this project? It leaves the list (find it under Archived) and Aetheris treats it as done. You can restore it.",
 };
 const DONE: Record<ControlAction, string> = { interrupt: "Interrupting", stop: "Stopping", pause: "Pausing", resume: "Resuming", archive: "Archiving", unarchive: "Restoring" };
@@ -57,6 +58,8 @@ const timeOf = (ts: number) => new Date(ts * 1000).toLocaleTimeString([], { hour
 export function DesktopApp({ app, current }: { app: App; current: string }) {
   const router = useRouter();
   const mode = useMode();
+  // the owner's controls over Aetheris (none for a guest: no provider)
+  const controls = useControls();
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
   useEffect(() => setPrefs(loadPrefs()), []);
   const setPref = useCallback((p: Partial<Prefs>) => {
@@ -130,9 +133,9 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
 
   const control = useCallback(
     async (thread: string, action: ControlAction) => {
-      const msg = CONFIRM[action];
-      if (msg && !confirm(msg)) return;
       const name = titleOf(infoOf(thread));
+      const msg = action === "stop" ? `Stop ${name}? This ends the agent now; whatever it was doing stops.` : CONFIRM[action];
+      if (msg && !confirm(msg)) return;
       setToast({ text: `${DONE[action]} ${name}…` });
       const r = await app.control(thread, action);
       setToast(r.ok ? { text: String(r.data.text ?? `${DONE[action]} ${name}: done`) } : { text: String(r.data.error ?? "That didn't work."), err: true });
@@ -428,7 +431,7 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
   return (
     <WorkspaceContext.Provider value={ws}>
       <div className="dk" style={{ gridTemplateColumns: cols }}>
-        <Rail top={<PriorityPrompt u={usage} onChoose={() => setPicker("first")} />} threads={threads} current={current} split={shownSplit} unread={unread} open={prefs.rail} onToggle={() => setPref({ rail: !prefs.rail })} onPalette={() => setPalette("go")} />
+        <Rail top={<><HoldBanner c={controls} variant="desk" /><OwnerControls c={controls} threads={threads} variant="desk" /><PriorityPrompt u={usage} onChoose={() => setPicker("first")} /></>} threads={threads} current={current} split={shownSplit} unread={unread} open={prefs.rail} onToggle={() => setPref({ rail: !prefs.rail })} onPalette={() => setPalette("go")} />
         <main className="dk-center" data-split={shownSplit ? "" : undefined}>
           {app.backendDown && !threads ? (
             <div className="dt-empty">
@@ -451,6 +454,8 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
         <footer className="dk-status" role="status" aria-label="Status">
           <span className="dk-status__conn" data-ok={app.connected}>{app.connected ? "live" : "reconnecting"}</span>
           <span className="dk-status__strong">{instance || "Aetheris"}</span>
+          {controls?.available && controls.state?.hold.active ? <span className="dk-status__hold" role="alert">on hold</span> : null}
+          {controls?.available && controls.state?.main.pending ? <span className="dk-status__flag">{controls.state.main.pending} waiting</span> : null}
           <span className="dk-status__sep" aria-hidden>│</span>
           <span><span className="dk-dot" data-state="running" aria-hidden /> {counts.running} running</span>
           <span><span className="dk-dot" data-state="background" aria-hidden /> {counts.background} background</span>

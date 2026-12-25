@@ -48,7 +48,7 @@ export interface AppSettings {
 }
 
 /** Live events that never come back (deltas) don't move the resume point. */
-const LIVE = new Set(["thinking_delta", "text_delta", "threads_changed"]);
+const LIVE = new Set(["thinking_delta", "text_delta", "threads_changed", "control"]);
 
 /**
  * One connection to the instance: the thread list, every thread's state, and the event stream
@@ -125,7 +125,7 @@ export function useAetheris() {
         for (const l of listeners.current) l(e);
         if (!LIVE.has(e.kind) && ["message", "question", "question_answered", "worker_state", "turn_end", "turn_start"].includes(e.kind)) refetchSoon();
       };
-      for (const k of ["message", "turn_start", "thinking_delta", "text_delta", "thinking", "tool_call", "tool_result", "turn_end", "question", "question_answered", "worker_state", "notice", "threads_changed"]) {
+      for (const k of ["message", "turn_start", "thinking_delta", "text_delta", "thinking", "tool_call", "tool_result", "turn_end", "question", "question_answered", "worker_state", "notice", "threads_changed", "control"]) {
         es.addEventListener(k, on as EventListener);
       }
       es.addEventListener("reset", () => {

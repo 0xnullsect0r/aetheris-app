@@ -182,6 +182,8 @@ object Repo {
         _threads.value = emptyList()
         listState.value = ListState()
         settings.value = AppSettings()
+        control.value = null
+        controlAvailable.value = false
         authLost.value = false
         paired.value = false
     }
@@ -390,6 +392,59 @@ object Repo {
         runCatching { api().answer(qid, answer); Unit }.onFailure(::noteError)
     }
 
+    // ------------------------------------------------------------------ the owner's controls over Aetheris
+
+    /** GET control (docs/protocol.md, "Owner controls"); null until read. Polled while the app is in front. */
+    val control = MutableStateFlow<dev.nullsect0r.aetheris.core.ControlState?>(null)
+    /** The backend has the control routes (a 404 hides the controls). */
+    val controlAvailable = MutableStateFlow(false)
+    /** The newest live acknowledgement on main ("Got it — …"), for a few seconds. */
+    val controlAck = MutableStateFlow<String?>(null)
+    private var ackJob: Job? = null
+
+    /** Plain requests, independent of the stream: they must work while Aetheris's own turn is hung. */
+    suspend fun refreshControl() {
+        if (!prefs.paired) return
+        try {
+            control.value = withContext(Dispatchers.IO) { api().controlState() }
+            controlAvailable.value = true
+        } catch (e: ApiError) {
+            if (e.code == 404) controlAvailable.value = false
+            noteError(e)
+        } catch (_: Exception) { /* offline: keep the last state */ }
+    }
+
+    suspend fun hold(action: String, reason: String? = null): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching { val h = api().hold(action, reason); control.value = (control.value ?: dev.nullsect0r.aetheris.core.ControlState()).copy(hold = h); Unit }
+            .onFailure(::noteError).also { refreshControl() }
+    }
+
+    /** Who Stop all agents would end (the 409's would_stop), without stopping anything. */
+    suspend fun previewStopAgents(): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching { api().stopAgents(confirm = false).ids }.onFailure(::noteError)
+    }
+
+    suspend fun stopAgents(): Result<String> = withContext(Dispatchers.IO) {
+        runCatching { api().stopAgents(confirm = true).let { it.text.ifBlank { "Stopped ${it.ids.size}." } } }
+            .onFailure(::noteError).also { refreshControl(); requestThreads() }
+    }
+
+    suspend fun readNow(): Result<String> = withContext(Dispatchers.IO) {
+        runCatching { api().readNow().text ?: "Reading them now." }.onFailure(::noteError).also { refreshControl() }
+    }
+
+    private fun noteControl(e: Event) {
+        if (e.thread != "main") return
+        if (e.kind == "control") {
+            control.value = dev.nullsect0r.aetheris.core.Control.apply(control.value, e.data)
+            controlAvailable.value = true
+        } else if (e.kind == "notice" && e.id == null) {
+            controlAck.value = e.str("text") ?: return
+            ackJob?.cancel()
+            ackJob = scope.launch { kotlinx.coroutines.delay(8_000); controlAck.value = null }
+        }
+    }
+
     // ------------------------------------------------------------------ settings
 
     suspend fun refreshSettings() {
@@ -422,6 +477,9 @@ object Repo {
             // The weekly usage (on the main thread) changes without a threads_changed: re-read the
             // list every 5 min while the stream runs (it stops with the stream, in the background).
             launch { while (true) { kotlinx.coroutines.delay(300_000); refreshThreads() } }
+            // The owner's controls: GET control every 10 s, so the hold and the waiting count stay right even when
+            // the stream misses a control event.
+            launch { while (true) { refreshControl(); kotlinx.coroutines.delay(10_000) } }
             // Threads opened while the stream was off may have missed events: reload them after it's back.
             withContext(serial) { stores.keys.toList() }.forEach { reload(it) }
             api().stream(since,
@@ -492,6 +550,7 @@ object Repo {
 
     private fun handle(e: Event) {
         e.id?.let(::seen)
+        noteControl(e)
         if (liveNotify) PushRules.classify(e, settings.value)?.let { p ->
             // Not while the owner is active on another client (presence): checked just before showing.
             if (!PushRules.suppressed(p, foreground.value, visibleThread.value)) scope.launch { if (!heldElsewhere()) Notifier.show(app, p) }

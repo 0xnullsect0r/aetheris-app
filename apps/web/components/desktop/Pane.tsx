@@ -9,7 +9,10 @@ import type { ThreadInfo } from "@/components/chat/useAetheris";
 import type { App, PaneHandle } from "@/components/desktop/context";
 import { Prompt, type PromptHandle } from "@/components/desktop/Prompt";
 import { SpinnerLine, TranscriptItem } from "@/components/desktop/Transcript";
-import { XIcon } from "@/components/icons";
+import { InterruptIcon, StopIcon, XIcon } from "@/components/icons";
+import { HoldBanner, InboxBar } from "@/components/chat/Controls";
+import { useControls } from "@/components/chat/useControl";
+import { useWorkspace } from "@/components/desktop/context";
 import { computeReceipts, entriesOf } from "@/lib/receipts";
 import type { AeEvent } from "@/lib/timeline";
 import { backgroundFooter, isWorking, needsLiveRow, plainActivity } from "@/lib/worker-status";
@@ -50,6 +53,8 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
   const agentChat = info?.kind === "agent";
   const who = agentChat ? info.title : project ? (info?.worker ? `${info.worker.kind} ${info.worker.id}` : "Worker") : "Aetheris";
   const items = state?.items ?? [];
+  const controls = useControls();
+  const ws = useWorkspace();
 
   useEffect(() => {
     void app.ensureLoaded(id);
@@ -164,19 +169,26 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
         <span className="dk-pane__sub">
           {agentChat ? `${info.group?.path ?? ""} · agent` : info?.kind === "group" ? `agents: ${info.group?.agents.join(", ") || "none"} · members: ${info.group?.members.join(", ") || "none"}` : info?.kind === "main" ? "main conversation" : [info?.worker ? `${info.worker.kind} ${info.worker.id}` : null, info?.cwd].filter(Boolean).join(" · ")}
         </span>
+        {project && !info?.archived && canInt ? (
+          <button type="button" className="dk-btn" onClick={() => void ws.control(id, "interrupt")} title="End the current turn; the session stays (Esc)"><InterruptIcon /> Interrupt</button>
+        ) : null}
+        {project && !info?.archived && info?.worker && !["stopped", "exited"].includes(info.worker.state) ? (
+          <button type="button" className="dk-btn ctl-danger" data-tone="danger" onClick={() => void ws.control(id, "stop")} title={`Stop ${titleOf(info)}: ends the agent now`} aria-label={`Stop ${titleOf(info)}`}><StopIcon /> Stop</button>
+        ) : null}
         {onClose ? (
           <button type="button" className="dk-iconbtn" onClick={onClose} aria-label="Close this pane" title="Close split"><XIcon /></button>
         ) : null}
         {corner}
       </header>
+      {info?.kind === "main" ? <HoldBanner c={controls} variant="desk" /> : null}
       <div className="dk-scroll" ref={scroller} onScroll={onScroll}>
         <div className="dt">
           {state?.more && items.length ? <p className="dt-notice">↑ scroll up for older messages</p> : null}
           {!state ? <p className="dt-notice">Loading…</p> : null}
           {state && !items.length && !liveRow ? (
             <div className="dt-empty">
-              <p className="dt-empty__title">✻ {agentChat ? `${info.title} · agent` : project ? `${info?.title ?? "Project"} · project thread` : "Aetheris · main conversation"}</p>
-              <p>{agentChat ? "Messages here go straight to this agent. Ari sees this conversation too; anything that changes code, deploys or costs money waits for his approval." : project ? "Messages here go straight to this project's worker. Shift+Tab in the prompt to ask Aetheris about it instead." : "Ask Aetheris anything: what's running, start a project, plan something, or hand work to a builder."}</p>
+              <p className="dt-empty__title">✻ {agentChat ? `${info.title} · agent` : project ? `${info?.title ?? "Project"} · project thread` : info?.kind === "group" ? `${info.title} · shared room` : "Aetheris · main conversation"}</p>
+              <p>{info?.kind === "group" ? "The group's shared room: everyone in the group sees it. Start with an agent's name to address it; otherwise it goes to the group's default agent." : agentChat ? "Messages here go straight to this agent. Ari sees this conversation too; anything that changes code, deploys or costs money waits for his approval." : project ? "Messages here go straight to this project's worker. Shift+Tab in the prompt to ask Aetheris about it instead." : "Ask Aetheris anything: what's running, start a project, plan something, or hand work to a builder."}</p>
             </div>
           ) : null}
           {groupRepeats(items, sysText, itemTs).map(({ item: it, repeat }) => (
@@ -188,6 +200,7 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
           {footer ? <p className="dt-bg" role="status"><span className="bg-footer__dot" aria-hidden />{footer}</p> : null}
         </div>
       </div>
+      {info?.kind === "main" ? <InboxBar c={controls} variant="desk" /> : null}
       <Prompt
         ref={prompt}
         thread={id}

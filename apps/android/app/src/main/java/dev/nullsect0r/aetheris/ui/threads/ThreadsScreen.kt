@@ -97,7 +97,18 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
     var usageOpen by rememberSaveable { mutableStateOf(false) }
     var prioritiesOpen by rememberSaveable { mutableStateOf(false) }
     var nudgeHidden by remember { mutableStateOf(Repo.prefs.priorityNudgeHiddenUntil > System.currentTimeMillis()) }
+    // the owner's controls (ui/ControlViews.kt): results as a snackbar; a row's Stop asks first
+    val snack = remember { androidx.compose.material3.SnackbarHostState() }
+    val say: (String) -> Unit = { m -> scope.launch { snack.showSnackbar(m) } }
+    var askStop by remember { mutableStateOf<ThreadInfo?>(null) }
+    askStop?.let { t ->
+        dev.nullsect0r.aetheris.ui.theme.ConfirmDialog(
+            "Stop ${t.title.ifBlank { t.project ?: t.id }}?", "This ends the agent now; whatever it was doing stops.",
+            "Stop", { scope.launch { Repo.control(t.id, "stop").onSuccess(say).onFailure { say(Repo.describe(it)) } } }, { askStop = null },
+        )
+    }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Mark(26.dp)
@@ -128,6 +139,12 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
                         Notice(err, Modifier.padding(16.dp), error = true, action = "Retry", onAction = { scope.launch { Repo.refreshThreads() } })
                     }
                 }
+                item("controls") {
+                    Column(Modifier.padding(horizontal = 16.dp).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        dev.nullsect0r.aetheris.ui.HoldBanner(onResult = say)
+                        dev.nullsect0r.aetheris.ui.OwnerControls(threads, onResult = say)
+                    }
+                }
                 if (usage != null && !usage.priorityChosen && !nudgeHidden) item("priority-nudge") {
                     PriorityNudge(
                         onChoose = { prioritiesOpen = true },
@@ -145,7 +162,9 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
                 val projects = split.projects
                 if (projects.isNotEmpty()) {
                     item("projects") { LabelRule("Projects", Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 8.dp)) }
-                    items(projects, key = { it.id }) { t -> ThreadRow(t, now) { onOpen(t.id) } }
+                    items(projects, key = { it.id }) { t ->
+                        ThreadRow(t, now, onStop = if (!t.archived && dev.nullsect0r.aetheris.core.Control.stoppable(t.worker?.state)) ({ askStop = t }) else null) { onOpen(t.id) }
+                    }
                 } else if (list.loadedOnce) {
                     item("empty") {
                         Text(
@@ -178,6 +197,8 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
                 }
             }
         }
+    }
+    androidx.compose.material3.SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp))
     }
     if (usage == null) return
     if (usageOpen) UsageSheet(usage, threads, onDismiss = { usageOpen = false }, onPriorities = { usageOpen = false; prioritiesOpen = true })
@@ -217,7 +238,7 @@ fun StateChip(state: String, pulse: Boolean = true) {
 }
 
 @Composable
-private fun ThreadRow(t: ThreadInfo, now: Long, onClick: () -> Unit) {
+private fun ThreadRow(t: ThreadInfo, now: Long, onStop: (() -> Unit)? = null, onClick: () -> Unit) {
     val title = if (t.isMain) "Aetheris" else t.title.ifBlank { t.project ?: t.id }
     val state = t.chipState
     val time = t.last?.ts?.let { Format.relative(it, now) }.orEmpty()
@@ -234,13 +255,15 @@ private fun ThreadRow(t: ThreadInfo, now: Long, onClick: () -> Unit) {
         if (time.isNotEmpty()) append(", $time")
         append(". $preview")
     }
-    Column(
-        Modifier.fillMaxWidth()
-            .clickable(role = Role.Button, onClickLabel = "Open") { onClick() }
-            .clearAndSetSemantics { contentDescription = spoken }
-            .then(if (t.isMain) Modifier.background(Ae.c.ink2) else Modifier),
-    ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.Top) {
+    Column(Modifier.fillMaxWidth().then(if (t.isMain) Modifier.background(Ae.c.ink2) else Modifier)) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f)
+                .clickable(role = Role.Button, onClickLabel = "Open") { onClick() }
+                .clearAndSetSemantics { contentDescription = spoken }
+                .padding(start = 20.dp, end = if (onStop != null) 4.dp else 20.dp, top = 14.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
             Avatar(t)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
@@ -270,6 +293,9 @@ private fun ThreadRow(t: ThreadInfo, now: Long, onClick: () -> Unit) {
                 }
             }
         }
+        // a running agent: its own Stop on the row
+        if (onStop != null) IconAction(AeIcons.StopOutline, "Stop $title", onStop, Modifier.padding(end = 8.dp), tint = Ae.c.danger)
+      }
         Hairline()
     }
 }

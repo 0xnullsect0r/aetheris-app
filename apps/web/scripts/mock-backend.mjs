@@ -377,6 +377,10 @@ function threadList() {
   });
 }
 
+/** The owner's controls: the hold and the main inbox (POST control/*). */
+const control = { hold: { active: false, since: null, by: "", reason: "", source: "" }, pending: Number(process.env.MOCK_PENDING || 0) };
+const liveWorkers = () => Object.values(threads).filter((t) => t.worker && ["running", "background", "idle"].includes(t.worker.state));
+const controlView = () => ({ hold: control.hold, main: { busy: !!live.main, pending: control.pending, activity: "" }, agents: { live: liveWorkers().length, cap: 4 } });
 const json = (res, code, body) => {
   res.writeHead(code, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
@@ -552,6 +556,31 @@ http
       emit(seg[1], "notice", { text: `${b.action} by the owner`, level: "info" });
       emit(seg[1], "threads_changed", {}, undefined, false);
       return json(res, 200, { ok: true, text: `${b.action}: done` });
+    }
+    // The owner's controls (docs/protocol.md, "Owner controls"). MOCK_PENDING=<n> starts with n messages waiting.
+    if (p === "control" && req.method === "GET") return json(res, 200, controlView());
+    if (p === "control/hold" && req.method === "POST") {
+      const b = await body(req);
+      if (b?.action !== "stop" && b?.action !== "resume") return json(res, 422, { error: "action must be stop or resume" });
+      control.hold = b.action === "stop" ? { active: true, since: now(), by: "owner", reason: String(b.reason || ""), source: "flag" } : { active: false, since: null, by: "", reason: "", source: "" };
+      emit("main", "control", { hold: control.hold }, undefined, false);
+      emit("main", "notice", { text: b.action === "stop" ? "Got it — Aetheris is on hold." : "Got it — Aetheris is back.", level: "info" }, undefined, false);
+      return json(res, 200, { ok: true, hold: control.hold });
+    }
+    if (p === "control/stop-agents" && req.method === "POST") {
+      const b = await body(req);
+      const ids = liveWorkers().map((t) => t.worker.id);
+      if (b?.confirm !== true) return json(res, 409, { error: "confirm: true required", would_stop: ids });
+      for (const t of liveWorkers()) setWorker(t.id, { state: "stopped", activity: "", background: { jobs: 0, waiting_on: [] } });
+      emit("main", "threads_changed", {}, undefined, false);
+      return json(res, 200, { ok: true, stopped: ids, text: `Stopped ${ids.length} agent${ids.length === 1 ? "" : "s"}.` });
+    }
+    if (p === "control/read-now" && req.method === "POST") {
+      const n = control.pending;
+      control.pending = 0;
+      emit("main", "control", { inbox: { pending: 0, busy: true } }, undefined, false);
+      emit("main", "notice", { text: `Got it — reading ${n} waiting message${n === 1 ? "" : "s"} now.`, level: "info" }, undefined, false);
+      return json(res, 200, { ok: true, text: `Reading ${n} message${n === 1 ? "" : "s"} now.` });
     }
     if (seg[0] === "questions" && seg[2] === "answer" && req.method === "POST") {
       const b = await body(req);

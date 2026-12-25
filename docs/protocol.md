@@ -232,6 +232,31 @@ on a project that already is/isn't paused, `archive`/`unarchive` on a project th
 archived, `archive` while the worker is running (`"worker is running; interrupt or wait"`), and `interrupt`/`stop`
 without a worker are `409`.
 
+### Owner controls
+
+Controls over Aetheris itself, for when it is busy, looping or hung. They are plain requests that never depend on the
+event stream or on Aetheris's own turn; clients poll `GET control` every 10 s (and when they come back to the front)
+and hide the controls while it answers `404` (an older backend). Web `lib/control.ts` and
+`components/chat/Controls.tsx`, Android `core/Control.kt` and `ui/ControlViews.kt`, same rules and tests.
+
+| Route | Scope | What |
+|---|---|---|
+| `GET control` | `status` | `{"hold": {"active", "since", "by", "reason", "source": "flag" \| "directive" \| ""}, "main": {"busy", "pending", "activity"}, "agents": {"live", "cap"}}` |
+| `POST control/hold` `{"action": "stop" \| "resume", "reason"?}` | `chat` | → `{"ok": true, "hold": {…}}`. On hold, Aetheris stops what it is doing and takes no new work until resumed. |
+| `POST control/stop-agents` `{"confirm": true}` | `chat` | → `{"ok": true, "stopped": [ids], "text"}`. Without `confirm: true` it stops nothing and answers `409 {"error", "would_stop": [ids]}`: clients use that to say who will be stopped before asking. |
+| `POST control/read-now` | `chat` | → `{"ok": true, "text"}`: interrupts what Aetheris is doing and answers every waiting message now. |
+
+The stream carries `control` events on thread `main` (`{"hold": {…}}` and/or `{"inbox": {"pending", "busy"}}`), which
+update the same state sooner, and live-only `notice` events on `main` that acknowledge a control ("Got it — …").
+
+What clients show: **Stop Aetheris** (a confirmation, with an optional reason on the web) and **Stop all agents (N)**
+(a confirmation that lists the agents from `would_stop`) at the top of the thread list (the web's sidebar; the phone
+list); Stop Aetheris in the main conversation's header too; while on hold, a banner "Aetheris is on hold — <reason>"
+with **Resume** (the list and the main conversation; the desktop status bar says "on hold"); above the main
+conversation's composer, "N message(s) waiting · Read now" while `pending > 0`, and the newest acknowledgement for a
+few seconds. A running agent has **Stop** in its thread header and on its list row (`threads/{id}/control`
+`{"action": "stop"}`, which ends the agent), each behind a confirmation.
+
 ## Attachments (images and documents)
 
 Images go both ways: the owner sends screenshots to Aetheris or a worker (they reach the model as
@@ -627,7 +652,11 @@ permissions and agent tokens; the orchestrator keeps a snapshot per group.
 | `GET groups-audit?after=<ts>` | Group audit entries: blocked tool calls, redactions, approvals, injection flags. |
 
 Room events (thread `group:{gid}`) carry, on `message`: `actor` (`{type: owner | guest | guest_agent | agent |
-aetheris, id?, name?}`), `sender_tag` (the display name: "Guest A", "Ari", "Launcher (agent)", "Aetheris") and `to`.
+aetheris, id?, name?}`), `sender_tag` (the display name: "Guest A", "Ari", "Launcher (agent)", "Aetheris"), `to`,
+`addresses`, `to_all` and, on a reply, `reply_to` (`{type, id, name}`: whom it answers). Clients label a message from
+someone else with its sender ("Sam", "Sam's Claude · AI"), also when a guest's message reaches the owner's
+project thread (`role: user`, `source: group`, `actor` set), and tag whom it is for: "to Sam", "to Sam's
+Claude", "to you" when that is the viewer (lib/timeline.ts `toTag`).
 Rooms also emit `working` `{project, working}`. `GET threads` never lists rooms.
 
 ### Owner (web)
@@ -665,7 +694,7 @@ group id the caller may not see is a 404. Owner routes, device routes and `/api/
 | `GET /api/g/me` | `{guest: {id, name}, agent: {id, name} \| null, groups: [{id, name, parent_id, default_agent, agents: [{project, title, state}]}]}`; `state` is `working` or `idle`; `parent_id` nests a subgroup. |
 | `GET /api/g/groups/{gid}/agents/{agent}/events?before&after&limit` | The caller's direct conversation with one agent of the group (backend thread `group:{gid}/{agent}`). |
 | `POST /api/g/groups/{gid}/agents/{agent}/messages` | `{text, client_id?, attachments?}`: straight to that agent, no addressing. |
-| `GET /api/g/groups/{gid}/events?before&after&limit` | The group's shared room (messages and notices; the owner's view). |
+| `GET /api/g/groups/{gid}/events?before&after&limit` | The group's shared room (messages and notices; the owner's view). The guest app shows it as "<group> room" in the tree, before the group's agents, at `/g/<gid>`; writing there posts to the room (`POST …/messages`). |
 | `GET /api/g/stream?after=<id>` | SSE, filtered to the caller's rooms (`message`, `notice`, `working`, `reset`). |
 | `POST /api/g/groups/{gid}/messages` | `{text, to?, client_id?, attachments?}`. Guests: 30 per 10 minutes, 300 a day; tokens: 60 an hour, 500 a day. |
 | `POST /api/g/uploads?group={gid}` | Raw bytes (images, PDF, text; 10 MB, 20 a day); returns the attachment. |

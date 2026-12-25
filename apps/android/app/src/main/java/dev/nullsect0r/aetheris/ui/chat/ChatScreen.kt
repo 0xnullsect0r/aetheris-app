@@ -280,15 +280,27 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
     )
     var confirmStop by remember { mutableStateOf(false) }
     if (confirmStop) ConfirmDialog(
-        "Stop the worker?", "The $title worker stops. It starts again with a new session when you or Aetheris give it work.",
+        "Stop $title?", "This ends the agent now; whatever it was doing stops.",
         "Stop", { control("stop") }, { confirmStop = false },
     )
+    // the owner's controls over Aetheris (ui/ControlViews.kt)
+    val say: (String) -> Unit = { m -> scope.launch { snack.showSnackbar(m) } }
+    val controlAvailable by Repo.controlAvailable.collectAsState()
+    val controlState by Repo.control.collectAsState()
+    var confirmHold by remember { mutableStateOf(false) }
+    if (confirmHold) ConfirmDialog(
+        "Stop Aetheris?", "Aetheris stops what it is doing now and takes no new work until you press Resume. To end running agents too, use Stop all agents in the thread list.",
+        "Stop Aetheris", { scope.launch { Repo.hold("stop").onFailure { say(Repo.describe(it)) } } }, { confirmHold = false },
+    )
+    val canHold = isMain && controlAvailable && controlState?.hold?.active != true
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
             if (searching) SearchBar(query, { query = it }, onClose = { searching = false; query = ""; highlight = null })
-            else TopBar(title, isMain, info, playing || reading, onBack, ::control, { confirmStop = true }, { confirmArchive = true }, onSearch = { searching = true; highlight = null })
+            else TopBar(title, isMain, info, playing || reading, onBack, ::control, { confirmStop = true }, { confirmArchive = true }, onSearch = { searching = true; highlight = null },
+                askHold = if (canHold) ({ confirmHold = true }) else null)
             Hairline(color = Ae.c.lineStrong)
+            if (isMain) dev.nullsect0r.aetheris.ui.HoldBanner(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), onResult = say)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     searching -> SearchResults(ui, query, isMain, threadId, onOpenOlder = { eventId ->
@@ -346,6 +358,7 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
             if (info?.archived == true) {
                 Notice("Archived. Restore it to bring it back to the thread list.", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), action = "Restore", onAction = { control("unarchive") })
             }
+            if (isMain) dev.nullsect0r.aetheris.ui.InboxBar(Modifier.padding(horizontal = 16.dp, vertical = 2.dp), onResult = say)
             Composer(threadId, isMain, settings.dictation) { text, to, images ->
                 Repo.send(threadId, text, to, images)
                 scope.launch { list.animateScrollToItem(0) }
@@ -385,6 +398,8 @@ private fun TopBar(
     askStop: () -> Unit,
     askArchive: () -> Unit,
     onSearch: () -> Unit,
+    /** Stop Aetheris (the main conversation, when the instance has the control routes). */
+    askHold: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -405,6 +420,8 @@ private fun TopBar(
         }
         if (playing) IconAction(AeIcons.VolumeOff, "Stop reading aloud", { ReadAloud.stop() }, tint = Ae.c.accentBright)
         IconAction(AeIcons.Search, "Search this conversation", onSearch, tint = Ae.c.paper)
+        if (askHold != null) IconAction(AeIcons.StopOutline, "Stop Aetheris", askHold, tint = Ae.c.danger)
+        if (!isMain && info?.archived != true && dev.nullsect0r.aetheris.core.Control.stoppable(info?.worker?.state)) IconAction(AeIcons.StopOutline, "Stop $title", askStop, tint = Ae.c.danger)
         if (isMain) {
             Box {
                 IconAction(AeIcons.More, "More", { menu = true })
@@ -422,7 +439,7 @@ private fun TopBar(
                     if (info?.running == true) MenuItem("Interrupt turn", AeIcons.Interrupt) { menu = false; control("interrupt") }
                     if (info?.paused == true) MenuItem("Resume project", AeIcons.Play) { menu = false; control("resume") }
                     else MenuItem("Pause project", AeIcons.Pause) { menu = false; control("pause") }
-                    MenuItem("Stop worker…", AeIcons.StopOutline, danger = true) { menu = false; askStop() }
+                    MenuItem("Stop agent…", AeIcons.StopOutline, danger = true) { menu = false; askStop() }
                     if (info?.archived == true) MenuItem("Restore project", AeIcons.Restore) { menu = false; control("unarchive") }
                     else MenuItem("Archive project…", AeIcons.Archive) { menu = false; askArchive() }
                 }

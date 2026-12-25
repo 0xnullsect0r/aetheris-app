@@ -42,6 +42,18 @@ interface Backend {
     /** GET /api/device/presence: whether this client's notifications are held now. Default: not held. */
     fun presenceState(): dev.nullsect0r.aetheris.core.Presence = dev.nullsect0r.aetheris.core.Presence.NONE
 
+    /** The owner's controls (docs/protocol.md, "Owner controls"): GET control. 404 on a backend without them. */
+    fun controlState(): dev.nullsect0r.aetheris.core.ControlState = throw ApiError(404, "Not available")
+
+    /** POST control/hold {action: stop | resume, reason?} → the new hold. */
+    fun hold(action: String, reason: String?): dev.nullsect0r.aetheris.core.HoldState = throw ApiError(404, "Not available")
+
+    /** POST control/stop-agents: without [confirm] only asks who would stop (the 409's would_stop). */
+    fun stopAgents(confirm: Boolean): dev.nullsect0r.aetheris.core.StopAgents = throw ApiError(404, "Not available")
+
+    /** POST control/read-now: Aetheris answers every waiting message now. */
+    fun readNow(): OkText = throw ApiError(404, "Not available")
+
     /** The event stream from [since], until the calling coroutine is cancelled. */
     suspend fun stream(since: Long?, onEvent: (Event) -> Unit, onSignal: (StreamSignal) -> Unit)
 }

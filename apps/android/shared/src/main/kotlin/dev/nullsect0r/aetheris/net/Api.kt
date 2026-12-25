@@ -171,6 +171,33 @@ class Api(private val server: String, private val token: String = "", private va
         put("action", action)
     })).build()))
 
+    // ---- the owner's controls over Aetheris (docs/protocol.md, "Owner controls")
+
+    override fun controlState(): dev.nullsect0r.aetheris.core.ControlState =
+        dev.nullsect0r.aetheris.core.Control.parse(json.parseToJsonElement(text(req(url("api", "a", "control")).get().build())).jsonObject)
+
+    override fun hold(action: String, reason: String?): dev.nullsect0r.aetheris.core.HoldState {
+        val o = json.parseToJsonElement(text(req(url("api", "a", "control", "hold")).post(body(buildJsonObject {
+            put("action", action); if (!reason.isNullOrBlank()) put("reason", reason.trim())
+        })).build())).jsonObject
+        return dev.nullsect0r.aetheris.core.Control.hold(o["hold"])
+    }
+
+    override fun stopAgents(confirm: Boolean): dev.nullsect0r.aetheris.core.StopAgents {
+        val r = req(url("api", "a", "control", "stop-agents")).post(body(buildJsonObject { if (confirm) put("confirm", true) })).build()
+        client.newCall(r).execute().use { res ->
+            val t = res.body?.string().orEmpty()
+            val o = runCatching { json.parseToJsonElement(t).jsonObject }.getOrNull() ?: JsonObject(emptyMap())
+            // without confirm the backend answers 409 with who would stop
+            if (res.code == 409 && !confirm) return dev.nullsect0r.aetheris.core.StopAgents(false, dev.nullsect0r.aetheris.core.Control.wouldStop(o))
+            if (!res.isSuccessful) throw error(res.code, t)
+            val ids = (o["stopped"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: dev.nullsect0r.aetheris.core.Control.wouldStop(o)
+            return dev.nullsect0r.aetheris.core.StopAgents(confirm, ids, (o["text"] as? JsonPrimitive)?.contentOrNull.orEmpty())
+        }
+    }
+
+    override fun readNow(): OkText = json.decodeFromString(text(req(url("api", "a", "control", "read-now")).post(body(JsonObject(emptyMap()))).build()))
+
     override fun answer(qid: String, answer: String): OkText = json.decodeFromString(text(req(url("api", "a", "questions", qid, "answer")).post(body(buildJsonObject {
         put("answer", answer)
     })).build()))
