@@ -4,6 +4,11 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.35 (2026-12-25)
+
+- Owner controls (web and Android): Stop Aetheris (puts it on hold, after a confirmation) with a banner "Aetheris is on hold — <reason>" and Resume; Stop all agents, which first lists who it will end; "N messages waiting · Read now" in the main conversation; Stop in a running agent's header and on its list row. They work while Aetheris's own turn is hung (plain requests, checked every 10 s) and stay hidden on an orchestrator without them
+- Groups: guests see each group's shared room in their tree; the owner's sidebar lists each group's room before its agents and says "no agents yet" for an empty group; messages show whom they're for ("to Sam", "to you") and a guest's message in a project thread is labelled with the sender ("Sam", "Sam's Claude · AI")
+
 ## v0.5.34 (2026-12-25)
 
 - Android (GitHub APK): an in-app self-updater. On open and from Settings → About ("Update available: <version>" / "Check for updates") it checks the latest GitHub release, downloads the phone APK, refuses it unless its SHA-256 matches the release's SHA256SUMS, and installs it through Android's installer (one-time "Install unknown apps" permission). The Play build has no self-updater and no install permission; Play updates it
