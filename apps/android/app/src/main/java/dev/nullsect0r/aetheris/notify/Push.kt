@@ -25,7 +25,12 @@ object Push {
     fun distributors(ctx: Context): List<String> = UnifiedPush.getDistributors(ctx).filter { it != ctx.packageName }
 
     fun label(ctx: Context, pkg: String?): String = pkg?.let {
-        runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(it, PackageManager.ApplicationInfoFlags.of(0))).toString() }.getOrDefault(it)
+        runCatching {
+            val pm = ctx.packageManager
+            val info = if (android.os.Build.VERSION.SDK_INT >= 33) pm.getApplicationInfo(it, PackageManager.ApplicationInfoFlags.of(0))
+                else @Suppress("DEPRECATION") pm.getApplicationInfo(it, 0)
+            pm.getApplicationLabel(info).toString()
+        }.getOrDefault(it)
     } ?: "Off"
 
     fun refresh(ctx: Context) {
