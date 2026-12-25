@@ -200,38 +200,63 @@ export async function forward(req: Request, path: string, device?: Device | null
 
 /** The control routes the control service answers (Stop Aetheris / Resume, Stop all agents, its health). */
 export const CONTROL_SERVICE_PATHS = new Set(["control/hold", "control/stop-agents", "control/health"]);
-export const CONTROL_TIMEOUT_MS = 8000;
+/**
+ * How long the control service gets. Its forced paths take ~20 s (control_service.py: Stop = brain 3 s + busy grace 5 s,
+ * remote kills 4 s, the DB hold 4 s, health probes 6 s; Stop all = scan 4 s + sweep 4.5 s + rescan 4 s + DB 4 s).
+ * The health check is quick or it isn't answering.
+ */
+export const CONTROL_TIMEOUT_MS = 25_000;
+export const CONTROL_HEALTH_TIMEOUT_MS = 5_000;
+/**
+ * The control service's statuses that mean "ask the orchestrator instead": 404 (no AETHERIS_APP_TOKEN on the service,
+ * or an older one without the route), 405, and 500/502/504 (it crashed, or a proxy in front of it couldn't reach it).
+ * Everything else is its real answer and is passed on: 401 (the same token the orchestrator checks: it would refuse
+ * too), 409 (Stop all needs confirm; `would_stop` comes from a real process scan), 422 (bad action: the same on the
+ * orchestrator), and 503 (resume failed: the service already asked the orchestrator and then tried the database).
+ */
+const CONTROL_FALLBACK = new Set([404, 405, 500, 502, 504]);
 
 /**
  * A control request: to the control service first (it works while the orchestrator is wedged: asks it, and acts on
- * the real processes when it doesn't answer), with an 8 s timeout. When the control service can't be reached (not
- * installed, down, timed out, or an older one without the route: 404/405), the orchestrator's own route. The control
- * service's answer is passed on as it is: its `text` says honestly what happened.
+ * the real processes when it doesn't answer). The orchestrator's own route answers only when the service couldn't
+ * have acted: it can't be reached (connection refused, DNS: fails fast) or answers a status in CONTROL_FALLBACK. A
+ * POST that was sent and then timed out is NOT re-sent to the orchestrator (the service may still be stopping things;
+ * a second Stop would act twice): 504, check status in a moment. The service's answer is passed on as it is: its
+ * `text` says honestly what happened. `device`: the paired device calling, for the orchestrator's route.
  */
-export async function forwardControl(req: Request, path: string): Promise<Response> {
+export async function forwardControl(req: Request, path: string, device?: Device | null): Promise<Response> {
   const token = backendToken();
   if (!token) return Response.json({ error: "AETHERIS_APP_TOKEN is not set on the web server" }, { status: 503 });
   const body = req.method === "POST" ? await req.text() : undefined;
   if (body && body.length > 256_000) return Response.json({ error: "too large" }, { status: 413 });
+  const timeout = AbortSignal.timeout(req.method === "GET" ? CONTROL_HEALTH_TIMEOUT_MS : CONTROL_TIMEOUT_MS);
   try {
     const res = await fetch(`${controlUrl()}/app/v1/${path}`, {
       method: req.method,
       headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
       body,
       cache: "no-store",
-      signal: AbortSignal.timeout(CONTROL_TIMEOUT_MS),
+      signal: AbortSignal.any([timeout, req.signal]),
     });
-    if (res.status !== 404 && res.status !== 405) {
-      return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store", "x-aetheris-control": "service" } });
+    if (!CONTROL_FALLBACK.has(res.status)) {
+      // Read whole here (a small JSON answer), so the timeout can't cut it off after we've returned.
+      const data = await res.arrayBuffer();
+      return new Response(data, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store", "x-aetheris-control": "service" } });
     }
+    await res.body?.cancel().catch(() => {});
   } catch {
-    /* unreachable or too slow: the orchestrator's own route */
+    if (req.signal.aborted) return Response.json({ error: "cancelled" }, { status: 499 });
+    // Sent, then too slow: the service may be acting. Never send a Stop twice; a health check may ask the orchestrator.
+    if (timeout.aborted && req.method !== "GET") {
+      return Response.json({ error: "The control service is still working; check status in a moment." }, { status: 504, headers: { "cache-control": "no-store", "x-aetheris-control": "service" } });
+    }
+    /* unreachable: the orchestrator's own route */
   }
   const headers: Record<string, string> = { "content-type": "application/json" };
   const ua = req.headers.get("user-agent");
   if (ua) headers["user-agent"] = ua;
   const again = new Request(req.url, { method: req.method, headers, body, signal: req.signal });
-  const res = await forward(again, path);
+  const res = await forward(again, path, device);
   const h = new Headers(res.headers);
   h.set("x-aetheris-control", "brain");
   return new Response(res.body, { status: res.status, headers: h });

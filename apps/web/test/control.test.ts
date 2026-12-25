@@ -1,7 +1,7 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { controlUrl, forwardControl, forwardRoute } from "@/lib/backend";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CONTROL_HEALTH_TIMEOUT_MS, CONTROL_TIMEOUT_MS, controlUrl, forwardControl, forwardRoute } from "@/lib/backend";
 import { agentTitle, applyControlEvent, holdText, parseControl, runningAgents, stopAllText, stoppable, stopResult, waitingText } from "@/lib/control";
 
 describe("the owner's controls are forwarded (docs/protocol.md, \"Owner controls\")", () => {
@@ -175,16 +175,164 @@ describe("control calls go to the control service first (it works while the orch
     expect(n).toBe(1);
   });
 
-  it("gives up on a slow control service after the timeout and asks the orchestrator", async () => {
-    process.env.AETHERIS_APP_TOKEN = "t";
-    process.env.AETHERIS_API_URL = "http://aetheris:8787";
+});
+
+describe("forwardControl against control_service.py's contract", () => {
+  const env = { ...process.env };
+  type Seen = { url: string; method: string; auth: string | null; body: string | undefined; device: string | null };
+  let seen: Seen[] = [];
+  const SERVICE = "http://aetheris:8788/app/v1/";
+  const BRAIN = "http://aetheris:8787/app/v1/";
+  /** fetch: `service` answers the control service's URL (a Response, or throws), the brain echoes what it got. */
+  function stub(service: (init: RequestInit) => Response | Promise<Response>) {
     vi.stubGlobal("fetch", async (u: string | URL, init: RequestInit) => {
-      if (!String(u).includes(":8788")) return Response.json({ ok: true, via: "brain" });
-      return new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(new DOMException("timeout", "TimeoutError"))));
+      const h = new Headers(init.headers);
+      seen.push({ url: String(u), method: String(init.method), auth: h.get("authorization"), body: init.body === undefined ? undefined : String(init.body), device: h.get("x-aetheris-device-id") });
+      if (String(u).startsWith(SERVICE)) return service(init);
+      return Response.json({ via: "brain", method: init.method, body: init.body === undefined ? null : String(init.body) });
     });
-    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => { const c = new AbortController(); setTimeout(() => c.abort(), 10); return c.signal; });
-    const res = await forwardControl(stop(), "control/hold");
-    expect(((await res.json()) as { via: string }).via).toBe("brain");
+  }
+  const post = (path: string, body: unknown) => new Request(`http://x/api/a/${path}`, { method: "POST", headers: { "content-type": "application/json", "user-agent": "UA/1" }, body: JSON.stringify(body) });
+  const get = (path: string) => new Request(`http://x/api/a/${path}`);
+  beforeEach(() => {
+    seen = [];
+    process.env.AETHERIS_APP_TOKEN = "tok";
+    process.env.AETHERIS_API_URL = "http://aetheris:8787";
+    delete process.env.AETHERIS_CONTROL_URL;
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    vi.useRealTimers();
+    process.env = { ...env };
+  });
+
+  it("returns the service's 200 body byte for byte, marked service, never asking the brain", async () => {
+    const raw = '{"ok":true,"path":"forced","killed":["5000"],"restarted":true,"hold":{"active":true},"text":"Forced."}';
+    stub(() => new Response(raw, { status: 200, headers: { "content-type": "application/json; charset=utf-8" } }));
+    const res = await forwardControl(post("control/hold", { action: "stop", reason: "r" }), "control/hold");
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(raw);
+    expect(res.headers.get("content-type")).toBe("application/json; charset=utf-8");
+    expect(res.headers.get("x-aetheris-control")).toBe("service");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(seen.map((s) => s.url)).toEqual([SERVICE + "control/hold"]);
+  });
+
+  it("GET control/health: no body, the short timeout, the token", async () => {
+    const spy = vi.spyOn(AbortSignal, "timeout");
+    stub(() => Response.json({ ok: true, service: "control", pid: 1, brain: { healthy: true } }));
+    const res = await forwardControl(get("control/health"), "control/health");
+    expect(((await res.json()) as { service: string }).service).toBe("control");
+    expect(seen).toEqual([{ url: SERVICE + "control/health", method: "GET", auth: "Bearer tok", body: undefined, device: null }]);
+    expect(spy).toHaveBeenCalledWith(CONTROL_HEALTH_TIMEOUT_MS);
+  });
+
+  it("gives the POSTs long enough for the service's forced paths (~20 s)", async () => {
+    const spy = vi.spyOn(AbortSignal, "timeout");
+    stub(() => Response.json({ ok: true }));
+    await forwardControl(post("control/stop-agents", { confirm: true }), "control/stop-agents");
+    expect(spy).toHaveBeenCalledWith(CONTROL_TIMEOUT_MS);
+    expect(CONTROL_TIMEOUT_MS).toBeGreaterThanOrEqual(20_000);
+  });
+
+  it("connection refused: the brain's route, with method, body, token, user agent and device", async () => {
+    stub(() => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) }); });
+    const device = { id: 7, kind: "phone", name: "Pixel", scopes: ["chat"], caps: [] } as never;
+    const res = await forwardControl(post("control/stop-agents", { confirm: true }), "control/stop-agents", device);
+    expect(res.headers.get("x-aetheris-control")).toBe("brain");
+    expect(await res.json()).toEqual({ via: "brain", method: "POST", body: '{"confirm":true}' });
+    expect(seen.map((s) => [s.url, s.method, s.auth, s.body])).toEqual([
+      [SERVICE + "control/stop-agents", "POST", "Bearer tok", '{"confirm":true}'],
+      [BRAIN + "control/stop-agents", "POST", "Bearer tok", '{"confirm":true}'],
+    ]);
+    expect(seen[1].device).toBe("7");
+  });
+
+  it.each([404, 405, 500, 502, 504])("service %i: falls back to the brain (and frees the first body)", async (status) => {
+    let cancelled = false;
+    stub(() => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode("<html>bad gateway")); }, cancel() { cancelled = true; } }), { status }));
+    const res = await forwardControl(post("control/hold", { action: "resume" }), "control/hold");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-aetheris-control")).toBe("brain");
+    expect(((await res.json()) as { body: string }).body).toBe('{"action":"resume"}');
+    expect(seen).toHaveLength(2);
+    expect(cancelled).toBe(true);
+  });
+
+  it("GET control/health on a 404 (no token on the service) asks the brain with GET and no body", async () => {
+    stub(() => Response.json({ error: "not found" }, { status: 404 }));
+    const res = await forwardControl(get("control/health"), "control/health");
+    expect(await res.json()).toEqual({ via: "brain", method: "GET", body: null });
+  });
+
+  it.each([
+    [401, { error: "unauthorized" }],
+    [409, { error: "This would stop 3 agents: a, b, c. Confirm to stop them all.", would_stop: ["a", "b", "c"] }],
+    [422, { error: "action must be stop or resume" }],
+    [503, { ok: false, path: "forced", error: "The brain didn't answer and the hold couldn't be cleared: x" }],
+  ])("service %i is its real answer: passed on, never re-sent to the brain", async (status, body) => {
+    stub(() => Response.json(body, { status }));
+    const res = await forwardControl(post("control/stop-agents", {}), "control/stop-agents");
+    expect(res.status).toBe(status);
+    expect(await res.json()).toEqual(body);
+    expect(res.headers.get("x-aetheris-control")).toBe("service");
+    expect(seen).toHaveLength(1);
+  });
+
+  it("a POST that was sent and timed out is not sent again: 504, check status", async () => {
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => { const c = new AbortController(); setTimeout(() => c.abort(new DOMException("timeout", "TimeoutError")), 5); return c.signal; });
+    stub((init) => new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason))));
+    const res = await forwardControl(post("control/hold", { action: "stop" }), "control/hold");
+    expect(res.status).toBe(504);
+    expect(((await res.json()) as { error: string }).error).toMatch(/still working/);
+    expect(seen.map((s) => s.url)).toEqual([SERVICE + "control/hold"]);
+  });
+
+  it("a health check that times out may ask the brain (a GET acts on nothing)", async () => {
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => { const c = new AbortController(); setTimeout(() => c.abort(new DOMException("timeout", "TimeoutError")), 5); return c.signal; });
+    stub((init) => new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason))));
+    const res = await forwardControl(get("control/health"), "control/health");
+    expect(res.headers.get("x-aetheris-control")).toBe("brain");
+    expect(seen).toHaveLength(2);
+  });
+
+  it("the client hanging up stops there: no brain request", async () => {
+    const ac = new AbortController();
+    stub((init) => new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason))));
+    const req = new Request("http://x/api/a/control/hold", { method: "POST", body: '{"action":"stop"}', signal: ac.signal });
+    const p = forwardControl(req, "control/hold");
+    setTimeout(() => ac.abort(), 5);
+    await p;
+    expect(seen).toHaveLength(1);
+  });
+
+  it("no app token: 503 here, nothing sent", async () => {
+    delete process.env.AETHERIS_APP_TOKEN;
+    delete process.env.AETHERIS_APP_TOKEN_FILE;
+    stub(() => Response.json({}));
+    expect((await forwardControl(get("control/health"), "control/health")).status).toBe(503);
+    expect(seen).toHaveLength(0);
+  });
+
+  it("AETHERIS_CONTROL_URL wins; the default is the API URL's host on 8788 (no port, a path, https)", async () => {
+    process.env.AETHERIS_CONTROL_URL = "  http://ctl.internal:9000/  ";
+    expect(controlUrl()).toBe("http://ctl.internal:9000");
+    delete process.env.AETHERIS_CONTROL_URL;
+    process.env.AETHERIS_API_URL = "http://aetheris";
+    expect(controlUrl()).toBe("http://aetheris:8788");
+    // A path on the API URL (a proxy prefix) is dropped: the control service serves /app/v1 at its root.
+    process.env.AETHERIS_API_URL = "https://brain.example.test/aetheris/";
+    expect(controlUrl()).toBe("https://brain.example.test:8788");
+    process.env.AETHERIS_API_URL = "http://10.0.0.5:9999/x";
+    expect(controlUrl()).toBe("http://10.0.0.5:8788");
+    delete process.env.AETHERIS_API_URL;
+    expect(controlUrl()).toBe("http://aetheris:8788");
+    process.env.AETHERIS_API_URL = "not a url";
+    expect(controlUrl()).toBe("http://aetheris:8788");
+    process.env.AETHERIS_CONTROL_URL = "http://elsewhere:1";
+    stub(() => Response.json({ ok: true }));
+    await forwardControl(get("control/health"), "control/health");
+    expect(seen[0].url).toBe("http://elsewhere:1/app/v1/control/health");
   });
 });
