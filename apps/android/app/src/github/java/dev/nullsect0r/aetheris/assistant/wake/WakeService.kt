@@ -39,7 +39,19 @@ import kotlin.concurrent.thread
  */
 class WakeService : Service() {
     @Volatile private var running = false
-    @Volatile private var paused = sessionOpen  // during a voice session, a call, or "Pause 1 h"
+    // Three separate reasons not to listen (one shared flag let a stray timer re-arm it mid-session; 2026-12-25 review):
+    // `paused` from a hit until the session opens (or 10 s), `pausedUntil` for "Pause 1 h", and `sessionOpen` (companion).
+    @Volatile private var paused = false
+    @Volatile private var pausedUntil = 0L
+    private val resume = Runnable { paused = false }
+    // The "no session opened within 10 s" check, one at a time: an older hit's check mustn't drop a newer hand-over.
+    private val noSession = Runnable {
+        if (paused && !sessionOpen) {
+            AssistLog.w("wake word: no voice session opened within 10 s; listening again")
+            paused = false
+            handover = null   // nobody took it: never hand it to a later, unrelated session
+        }
+    }
     private var worker: Thread? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -50,10 +62,15 @@ class WakeService : Service() {
         when (intent?.action) {
             STOP -> { Repo.init(this); Repo.prefs.wakeWord = false; AssistLog.i("wake word turned off from its notification"); stopSelf(); return START_NOT_STICKY }
             PAUSE_HOUR -> { pauseFor(3_600_000L) }
-            SESSION_START -> paused = true
-            SESSION_END -> main.postDelayed({ paused = false }, 600)
+            // A session that starts within 600 ms of the last one's end (rotation, holding power again) cancels the
+            // pending re-arm; the loop also checks sessionOpen itself.
+            SESSION_START -> { main.removeCallbacks(resume); paused = true }
+            SESSION_END -> { main.removeCallbacks(resume); main.postDelayed(resume, 600) }
         }
         runCatching { startForeground(NOTE_ID, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) }.onFailure {
+            // Already listening (started from the assistant binding): a later background start (BOOT_COMPLETED arriving
+            // after the binding) must not stop a working listener (2026-12-25 review).
+            if (running) { AssistLog.i("wake word: ignored a background re-start; already listening"); return START_STICKY }
             // Android only lets a microphone service start while the app is visible (not at boot, after an update,
             // or from the assistant binding): ask for a tap, which starts it from the foreground.
             AssistLog.w("wake word: Android won't start the microphone service from the background; asking for a tap", it)
@@ -65,12 +82,16 @@ class WakeService : Service() {
         return START_STICKY
     }
 
-    override fun onDestroy() { running = false; AssistLog.i("wake word service stopped"); super.onDestroy() }
+    override fun onDestroy() {
+        running = false
+        main.removeCallbacksAndMessages(null)   // no re-arm or pause timer may re-post the notification after this
+        AssistLog.i("wake word service stopped"); super.onDestroy()
+    }
 
     private fun pauseFor(ms: Long) {
-        paused = true
+        pausedUntil = SystemClock.elapsedRealtime() + ms
         AssistLog.i("wake word paused for ${ms / 60000} min")
-        main.postDelayed({ paused = false; refresh() }, ms)
+        main.postDelayed({ refresh() }, ms + 100)
         refresh()
     }
 
@@ -131,6 +152,7 @@ class WakeService : Service() {
                     // merely opened lost what was said during the listening tone (2026-12-24).
                     if (handoverWanted || SystemClock.elapsedRealtime() > hoUntil || hoN + buf.size > hoBuf.size) {
                         handover = hoBuf.copyOf(hoN) to (roomWin.minOrNull() ?: -60.0)
+                        handoverAt = SystemClock.elapsedRealtime()
                         fakeRest()
                         handoverPending = false
                         Log.i(TAG, "handed ${hoN / 16} ms of audio after the name to the voice session")
@@ -151,9 +173,11 @@ class WakeService : Service() {
                     val mine = rec?.audioSessionId ?: -1
                     others = runCatching { am.activeRecordingConfigurations.any { it.clientAudioSessionId != mine } }.getOrDefault(false)
                 }
-                if (paused || inCall || appOpen || others) {
+                val userPaused = now < pausedUntil
+                if (paused || sessionOpen || userPaused || inCall || appOpen || others) {
                     val reason = if (inCall) "call or communication audio mode (${am.mode})" else if (sessionOpen) "voice session open"
-                        else if (appOpen) "the Aetheris app is open" else if (others) "another app is using the microphone" else "paused"
+                        else if (appOpen) "the Aetheris app is open" else if (others) "another app is using the microphone"
+                        else if (userPaused) "paused for an hour from the notification" else "waiting for the voice session"
                     if (reason != why) { why = reason; Log.i(TAG, "not listening: $reason"); live.value = "Not listening: $reason" }
                     rec?.let { runCatching { it.stop() }; it.release() }; rec = null
                     Thread.sleep(300); continue
@@ -209,6 +233,7 @@ class WakeService : Service() {
                 }
             }
         } finally {
+            handoverPending = false   // stopped mid-hand-over: later sessions mustn't wait for it
             rec?.let { runCatching { it.stop() }; it.release() }
             engine.release()
         }
@@ -274,9 +299,8 @@ class WakeService : Service() {
             runCatching { s.showSession(Bundle().apply { putBoolean("wake", true) }, 0) }
                 .onFailure { AssistLog.w("wake word: showSession failed", it); fallback("showSession failed") }
         } else fallback("the assistant service isn't bound (Android stopped running it)")
-        main.postDelayed({
-            if (paused && !sessionOpen) { AssistLog.w("wake word: no voice session opened within 10 s; listening again"); paused = false }
-        }, 10_000)
+        main.removeCallbacks(noSession)
+        main.postDelayed(noSession, 10_000)
     }
 
     private fun fallback(why: String) {
@@ -308,7 +332,7 @@ class WakeService : Service() {
         fun action(a: String, req: Int) = PendingIntent.getService(this, req, Intent(this, WakeService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat_aetheris)
-            .setContentTitle(if (paused && !sessionOpen) "Hands-free paused" else "Listening for “Aetheris”")
+            .setContentTitle(if (SystemClock.elapsedRealtime() < pausedUntil) "Hands-free paused" else "Listening for “Aetheris”")
             .setContentText("Say “Aetheris” to talk. Nothing leaves the phone until it hears its name.")
             .setContentIntent(open).setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Pause 1 h", action(PAUSE_HOUR, 1)).build())
@@ -330,6 +354,7 @@ class WakeService : Service() {
         @Volatile var sessionOpen = false
         /** The audio after the name (16 kHz) and the room level, for the voice session's first listen. */
         @Volatile var handover: Pair<ShortArray, Double>? = null
+        @Volatile var handoverAt = 0L
         @Volatile var handoverPending = false
         @Volatile var handoverWanted = false
         private const val TAG = "AetherisWake"
@@ -377,7 +402,11 @@ object WakeWord {
         var waited = 0
         WakeService.handoverWanted = true
         while (WakeService.handoverPending && waited < 600) { kotlinx.coroutines.delay(20); waited += 20 }
-        return WakeService.handover.also { WakeService.handover = null }
+        val h = WakeService.handover.also { WakeService.handover = null }
+        // Only audio from just now: a hand-over no session took (the overlay never opened, the tap came late) is stale.
+        val age = android.os.SystemClock.elapsedRealtime() - WakeService.handoverAt
+        if (h != null && age > HANDOVER_MAX_AGE_MS) { AssistLog.w("wake word: dropped a hand-over ${age} ms old"); return null }
+        return h
     }
 
     fun clipDir(ctx: Context): File = File(ctx.filesDir, "wake-clips").apply { mkdirs() }
@@ -396,6 +425,7 @@ object WakeWord {
     fun stop(ctx: Context) { runCatching { ctx.stopService(Intent(ctx, WakeService::class.java)) }; clearTap(ctx) }
 
     private const val TAP_ID = 7303
+    private const val HANDOVER_MAX_AGE_MS = 4_000L
 
     /** "Hands-free is off until you tap here": the tap starts it from the foreground (WakeStartActivity). */
     fun askForTap(ctx: Context) {

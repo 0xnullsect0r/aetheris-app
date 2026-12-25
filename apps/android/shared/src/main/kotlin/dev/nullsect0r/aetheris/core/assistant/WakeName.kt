@@ -19,6 +19,15 @@ object WakeName {
         RegexOption.IGNORE_CASE,
     )
 
+    /**
+     * Just the name, nothing after it ("Aetheris." when Ari waited for the tone and the pause ended the turn): not a
+     * request to send; the session keeps listening instead.
+     */
+    fun isOnlyName(text: String): Boolean {
+        val m = LEADING.find(text) ?: return false
+        return text.substring(m.range.last + 1).isBlank()
+    }
+
     fun strip(text: String): String {
         val m = LEADING.find(text) ?: return text
         val rest = text.substring(m.range.last + 1).trimStart()

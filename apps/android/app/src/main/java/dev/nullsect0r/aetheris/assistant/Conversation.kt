@@ -207,6 +207,12 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
                 if (failed("Speech recognition failed: ${why(e)}")) continue else return
             }
             AssistLog.i("stt ${clip.size / 16} ms of audio -> ${System.currentTimeMillis() - t0} ms")
+            if (fromWake && dev.nullsect0r.aetheris.core.assistant.WakeName.isOnlyName(text)) {
+                // Only the name was heard (the request comes after the tone): listen again, don't send "Aetheris".
+                AssistLog.i("heard only the name: listening for the request")
+                state.update { it.copy(doing = null) }
+                continue
+            }
             if (text.isBlank()) {
                 state.update { it.copy(doing = null) }
                 if (++misses >= 2) return

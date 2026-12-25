@@ -326,4 +326,13 @@ class WakeNameTest {
         assertEquals("Aetheris", WakeName.strip("Aetheris"))
         assertEquals("Rest the timer", WakeName.strip("Rest the timer"))
     }
+
+    @Test fun onlyTheNameIsNotARequest() {
+        assertTrue(WakeName.isOnlyName("Aetheris."))
+        assertTrue(WakeName.isOnlyName("  theris "))
+        assertTrue(WakeName.isOnlyName("Hey Aetheris!"))
+        assertFalse(WakeName.isOnlyName("Aetheris, text my dad"))
+        assertFalse(WakeName.isOnlyName("is the server up"))
+        assertFalse(WakeName.isOnlyName(""))
+    }
 }

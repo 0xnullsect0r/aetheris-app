@@ -68,6 +68,7 @@ class AssistSession(ctx: Context) : VoiceInteractionSession(ctx), LifecycleOwner
         super.onShow(args, showFlags)
         AssistLog.init(context)
         AssistLog.i("overlay shown${if (args?.getBoolean("wake") == true) " (wake word)" else ""}")
+        shown = true
         dev.nullsect0r.aetheris.assistant.wake.WakeWord.sessionStarted(context)
         // The overlay is a visible window: Android allows starting the microphone service now (it starts paused).
         dev.nullsect0r.aetheris.assistant.wake.WakeWord.start(context, "overlay shown")
@@ -79,7 +80,10 @@ class AssistSession(ctx: Context) : VoiceInteractionSession(ctx), LifecycleOwner
         c.start()
     }
 
+    private var shown = false
+
     override fun onHide() {
+        shown = false
         dev.nullsect0r.aetheris.assistant.wake.WakeWord.sessionEnded(context)
         // The bouncer hides the session. A conversation waiting for the unlock carries on without the sheet: after
         // the unlock it does what it was asked (the dialer opens) and says so, then ends.
@@ -91,6 +95,9 @@ class AssistSession(ctx: Context) : VoiceInteractionSession(ctx), LifecycleOwner
     }
 
     override fun onDestroy() {
+        // Destroyed without onHide: let the wake word listen again (cheap insurance; a no-op when already ended).
+        if (shown) dev.nullsect0r.aetheris.assistant.wake.WakeWord.sessionEnded(context)
+        shown = false
         conversation?.stop()
         registry.currentState = Lifecycle.State.DESTROYED
         store.clear()
