@@ -82,4 +82,33 @@ class ControlTest {
         assertEquals("Nothing was running.", Control.stopResult(j("""{"ok": true, "killed": false, "tools": 0, "dropped": 0}""")))
         assertEquals("Stopped.", Control.stopResult(j("""{"ok": true, "hold": {}}""")))
     }
+
+    // the control service (port 8788, tried first by the web's /api/a proxy): killed is a list of pids, text says it all
+    @Test fun showsTheControlServiceText() {
+        val brain = """{"ok": true, "path": "brain", "killed": [], "restarted": false, "hold": {"active": true}, "tools": 2, "dropped": 1,
+            "brain_killed": true, "text": "Stopped. 2 tool calls aborted. 1 queued message dropped. Agents keep running. Your next message starts me fresh."}"""
+        assertEquals("Stopped. 2 tool calls aborted. 1 queued message dropped. Agents keep running. Your next message starts me fresh.", Control.stopResult(j(brain)))
+        assertNull(Control.failure(j(brain)))
+        val forced = """{"ok": true, "path": "forced", "killed": ["4242"], "restarted": true, "hold": null,
+            "text": "The brain didn't answer the stop within 3 s. Killed 1 orchestrator Claude Code process (4242). Hold set. Agents keep running."}"""
+        assertEquals("The brain didn't answer the stop within 3 s. Killed 1 orchestrator Claude Code process (4242). Hold set. Agents keep running.", Control.stopResult(j(forced)))
+        assertEquals("Stopped.", Control.stopResult(j("""{"ok": true, "killed": ["1"], "text": "  "}""")))
+        val nothing = """{"ok": false, "path": "forced", "killed": [], "restarted": false, "hold": null, "text": "The brain didn't answer the stop within 3 s. No orchestrator Claude Code process was running."}"""
+        assertEquals("The brain didn't answer the stop within 3 s. No orchestrator Claude Code process was running.", Control.failure(j(nothing)))
+    }
+
+    @Test fun saysWhatResumeDid() {
+        assertEquals("Resumed.", Control.resumeResult(j("""{"ok": true, "hold": {"active": false}}""")))
+        assertEquals("Resumed (the brain didn't answer; the hold was cleared in the database).",
+            Control.resumeResult(j("""{"ok": true, "path": "forced", "text": "Resumed (the brain didn't answer; the hold was cleared in the database)."}""")))
+    }
+
+    @Test fun stopAllAgentsWithProcessesLeftIsAFailure() {
+        assertEquals("ubuntu: stopped 2 agents (5 processes in 2 units); 1 process LEFT.",
+            Control.failure(j("""{"ok": false, "path": "sweep", "stopped": ["a", "b"], "hosts": [], "text": "ubuntu: stopped 2 agents (5 processes in 2 units); 1 process LEFT."}""")))
+        assertNull(Control.failure(j("""{"ok": true, "path": "brain+sweep", "stopped": [], "text": "ubuntu: nothing was running."}""")))
+        assertNull(Control.failure(j("""{"stopped": ["a"]}""")))   // the orchestrator's own route
+        assertEquals("no", Control.failure(j("""{"ok": false, "error": "no"}""")))
+        assertEquals("That didn't work.", Control.failure(j("""{"ok": false}""")))
+    }
 }
