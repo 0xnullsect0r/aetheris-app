@@ -211,6 +211,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
                 // Only the name was heard (the request comes after the tone): listen again, don't send "Aetheris".
                 AssistLog.i("heard only the name: listening for the request")
                 state.update { it.copy(doing = null) }
+                replyAsked = true                        // its turn: the listening tone and the longer window
                 continue
             }
             if (text.isBlank()) {

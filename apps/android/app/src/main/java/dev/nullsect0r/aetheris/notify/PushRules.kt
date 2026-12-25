@@ -53,6 +53,14 @@ object PushRules {
             if (body.isEmpty()) return null
             return PushPayload("message", e.thread, if (e.thread == "main") "Aetheris" else "Aetheris · ${threadTitle(e.thread)}", body, id)
         }
+        // A guest (or a guest's AI) writing in an agent's thread: "Sam → lapboard", "Sam's Claude · AI → lapboard".
+        guestAuthor(e)?.let { who ->
+            if (!e.thread.startsWith("project:") || !s.notifyMessages) return null
+            val imgs = (e.data["attachments"] as? JsonArray)?.size ?: 0
+            val body = clip(e.str("text") ?: "").ifEmpty { if (imgs == 0) "" else if (imgs == 1) "Sent an image" else "Sent $imgs images" }
+            if (body.isEmpty()) return null
+            return PushPayload("message", e.thread, "$who → ${threadTitle(e.thread)}", body, id)
+        }
         // A question reaches both the project thread and main: notify once, for the project's copy.
         if (e.kind == "question" && s.notifyQuestions && (e.thread != "main" || e.str("project").isNullOrEmpty())) {
             val project = e.str("project")?.takeIf { it.isNotEmpty() } ?: threadTitle(e.thread)
@@ -63,5 +71,21 @@ object PushRules {
             return if (body.isEmpty()) null else PushPayload("milestone", e.thread, threadTitle(e.thread), body, id)
         }
         return null
+    }
+
+    /**
+     * For a user message written by someone other than the owner (core Sender.fromOthers: actor guest|guest_agent, or
+     * source group/guest with a non-owner actor), its author's label (Sender.label: "Sam", "Sam's Claude · AI"); else null.
+     */
+    fun guestAuthor(e: Event): String? {
+        if (e.kind != "message" || e.str("role") != "user") return null
+        val actor = e.data["actor"] as? kotlinx.serialization.json.JsonObject
+        val type = (actor?.get("type") as? JsonPrimitive)?.contentOrNull?.takeIf { it in dev.nullsect0r.aetheris.core.Sender.ACTOR_TYPES }
+        val others = type == "guest" || type == "guest_agent" || (e.str("source") in setOf("group", "guest") && type != null && type != "owner")
+        if (!others) return null
+        val name = e.str("sender_tag")?.takeIf { it.isNotBlank() }
+            ?: (actor?.get("name") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: if (type == "guest_agent") "Guest's AI" else "Guest"
+        return if (type == "guest_agent" && !Regex("\\bAI\\b").containsMatchIn(name)) "$name · AI" else name
     }
 }

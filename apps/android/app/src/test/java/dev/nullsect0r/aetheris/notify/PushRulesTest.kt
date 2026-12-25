@@ -82,4 +82,22 @@ class PushRulesTest {
         assertEquals(400, c.length)
         assertTrue(c.endsWith("…"))
     }
+
+    @Test fun classifyGuestMessages() {
+        val sam = PushRules.classify(ev(20, "message", """{"role":"user","source":"group","text":"Can you **check** the build?","sender_tag":"Sam","actor":{"type":"guest","id":"sam","name":"Sam"}}""", thread = "project:lapboard"), all)!!
+        assertEquals(PushPayload("message", "project:lapboard", "Sam → lapboard", "Can you check the build?", 20), sam)
+        val ai = PushRules.classify(ev(21, "message", """{"role":"user","source":"guest","text":"Done.","sender_tag":"Sam's Claude","actor":{"type":"guest_agent","name":"Sam's Claude"}}""", thread = "project:lapboard"), all)!!
+        assertEquals("Sam's Claude · AI → lapboard", ai.title)
+        assertEquals("Guest → lapboard", PushRules.classify(ev(22, "message", """{"role":"user","text":"x","actor":{"type":"guest"}}""", thread = "project:lapboard"), all)!!.title)
+        assertEquals("Sent an image", PushRules.classify(ev(23, "message", """{"role":"user","text":"","attachments":[{"id":"a"}],"actor":{"type":"guest","name":"Sam"}}""", thread = "project:lapboard"), all)!!.body)
+        // Not notified: the owner's own words (also via source group), outside a project thread, live, empty, the switch off.
+        assertNull(PushRules.classify(ev(24, "message", """{"role":"user","source":"group","text":"x","actor":{"type":"owner"}}""", thread = "project:lapboard"), all))
+        assertNull(PushRules.classify(ev(25, "message", """{"role":"user","source":"group","text":"x"}""", thread = "project:lapboard"), all))
+        assertNull(PushRules.classify(ev(26, "message", """{"role":"user","text":"x","actor":{"type":"guest","name":"Sam"}}""", thread = "main"), all))
+        assertNull(PushRules.classify(ev(null, "message", """{"role":"user","text":"x","actor":{"type":"guest","name":"Sam"}}""", thread = "project:lapboard"), all))
+        assertNull(PushRules.classify(ev(27, "message", """{"role":"user","text":" ","actor":{"type":"guest","name":"Sam"}}""", thread = "project:lapboard"), all))
+        assertNull(PushRules.classify(ev(28, "message", """{"role":"user","text":"x","actor":{"type":"guest","name":"Sam"}}""", thread = "project:lapboard"), all.copy(notifyMessages = false)))
+        // An agent's reply to the guest is the agent's, not the guest's.
+        assertNull(PushRules.guestAuthor(ev(29, "message", """{"role":"assistant","source":"worker","text":"x","reply_to":{"type":"guest","name":"Sam"}}""", thread = "project:lapboard")))
+    }
 }
