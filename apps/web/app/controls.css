@@ -29,7 +29,7 @@
 /* Stop Aetheris / Stop all agents */
 .ctl-bar { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; padding: var(--space-2) var(--space-2) 0; }
 .ctl-bar[data-variant="phone"] .icon-btn { flex: 1 1 auto; }
-.ctl-bar__note { width: 100%; color: var(--paper); font-family: var(--mono); font-size: 0.75rem; }
+.ctl-bar__note { width: 100%; min-width: 0; color: var(--paper); font-family: var(--mono); font-size: 0.75rem; overflow-wrap: anywhere; }
 
 /* "N messages waiting · Read now", above the prompt of the main conversation */
 .ctl-inbox {
@@ -69,7 +69,10 @@
 .msg__to, .dt-to { font-family: var(--mono); font-size: var(--text-label); color: var(--label); border: var(--border) solid var(--line); padding: 0 4px; }
 .msg__to[data-you], .dt-to[data-you] { color: var(--accent-bright); border-color: var(--accent); }
 .ctl-bar--inline { padding: 0; flex-wrap: nowrap; }
-.ctl-bar--inline .ctl-bar__note { display: none; }
+/* a thread header's Stop: its result (the control service's honest text can be long) goes below the header, in the flow */
+.bar-note:empty { display: none; }
+.bar-note { flex: none; padding: var(--space-2) var(--space-3); border-bottom: var(--border) solid var(--line); }
+.bar-note .ctl-bar__note { display: block; line-height: 1.4; }
 .dk-status__hold { color: var(--danger); font-weight: 600; text-transform: uppercase; }
 
 /* the inspector's Thread tab: Aetheris's controls (main) and an agent's Stop (components/chat/Controls.tsx) */
@@ -81,4 +84,5 @@
 .ctl-panel__act { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 .ctl-panel__btn { justify-content: center; width: 100%; }
 .ctl-panel__hint { margin: 0; font-family: var(--mono); font-size: 0.6875rem; line-height: 1.4; color: var(--label); }
-.ctl-panel__note { margin: 0; padding: 6px var(--space-2); border-left: 2px solid var(--line-strong); font-family: var(--mono); font-size: 0.75rem; color: var(--bone); }
+.ctl-panel__note[data-tone="err"], .ctl-bar__note[data-tone="err"] { color: var(--danger); border-left-color: var(--danger); }
+.ctl-panel__note { margin: 0; padding: 6px var(--space-2); border-left: 2px solid var(--line-strong); font-family: var(--mono); font-size: 0.75rem; color: var(--bone); overflow-wrap: anywhere; }
