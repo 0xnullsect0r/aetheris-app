@@ -405,7 +405,7 @@ Not forwarded; the web server answers these itself.
 | `GET /api/instance` | anyone | → `{"name": "Aetheris", "url": "<PUBLIC_URL>", "setup": false, "version": "…"}`. The app checks an entered instance URL with it before pairing. |
 | `GET/PUT /api/settings` | owner, device (`status` / `chat`) | the owner's app settings: `{"voiceReplies": false, "dictation": false, "showThinking": false, "notifyQuestions": true}` |
 | `/api/auth/*`, `/api/account/*` | browser | sign-in, passkeys, TOTP (single user). |
-| `/api/devices`, `/api/groups`, `/api/guests`, `/api/audit`, `GET /api/owner/instance` | browser, or device (`admin`) | devices, guests and groups, the audit log, the Settings page's instance facts (`url`, `owner`, `version`, `backend`, `passkeys` ids and names, `totp`, `recoveryLeft`). `GET /api/devices` lists devices with `kind`, `scopes`, `caps`, `online`, `last_seen`, `expires_at`. |
+| `/api/devices`, `/api/guests`, `/api/audit`, `GET /api/owner/instance` | browser, or device (`admin`) | devices, guests and the agents granted to them, the audit log, the Settings page's instance facts (`url`, `owner`, `version`, `backend`, `passkeys` ids and names, `totp`, `recoveryLeft`). `GET /api/devices` lists devices with `kind`, `scopes`, `caps`, `online`, `last_seen`, `expires_at`. |
 | `PUT /api/device/push`, `GET/DELETE/POST` | device (`notify`) | the phone's UnifiedPush endpoint (docs/push.md). Desktops don't use it. |
 
 Pairing link (QR on the Devices page): `aetheris://pair?server=<PUBLIC_URL>&code=<code>`.
@@ -456,14 +456,14 @@ token is not owner power: it carries **scopes**, checked by the web server on ev
 | `context` | `screenshot` and `clipboard` requests on the device channel | **no**: granted per device |
 | `ui` | `ui` requests on the device channel (drive the desktop's own interface) | **no**: granted per device |
 | `phone` | `phone` requests on the device channel (the voice assistant's phone actions: timers, calls, texts, apps, …) | **no**: granted per device |
-| `admin` | "Owner settings": `/api/devices`, `/api/groups`, `/api/guests` (GET, POST), `/api/audit`, `GET /api/owner/instance`, as the owner's browser; signing-in changes (passkeys, password, TOTP) stay browser-only | **no**: granted per device |
+| `admin` | "Owner settings": `/api/devices`, `/api/guests` (GET, POST), `/api/audit`, `GET /api/owner/instance`, as the owner's browser; signing-in changes (passkeys, password, TOTP) stay browser-only | **no**: granted per device |
 
 Every kind pairs with `chat status notify`. The owner grants `exec`, `context`, `ui` and `admin` per device in Settings →
 Devices (desktops only in the UI; `phone` on phones), and turning any of them on needs a fresh **passkey** assertion (purpose
 `reauth`; on an instance without a passkey, the password and TOTP code). Removing a scope needs nothing.
 A device with `admin` can pair, revoke, change expiry and remove scopes, but adding any of these scopes (to any device,
 itself included) answers `403 {"reauth": true}`: only the owner's browser re-authenticates. Its changes are audited as
-`device:<id>`. `GET /api/a/threads?rooms=1` (any device with `status`) also lists the group rooms as `group:<gid>` threads.
+`device:<id>`. `GET /api/a/threads?shares=1` (any device with `status`; `?rooms=1` too) marks the agents shared with guests (`shared_with`).
 A missing scope answers `403 {"error": "this device lacks the chat scope", "scope": "chat"}`. The owner's
 browser session has every scope. Devices paired before scopes existed keep `chat status notify` (what
 they used); watches are marked `wear`.
@@ -647,75 +647,79 @@ is already open or cold-started:
 
 Anything that isn't a thread id (`main` or `project:<name>`) is ignored.
 
-## Groups and guests
+## Guests
 
-See [groups.md](groups.md) for the feature. The web app is the source of truth for guests, groups, memberships,
-permissions and agent tokens; the orchestrator keeps a snapshot per group.
+See [guests.md](guests.md) for the feature. There are no groups or rooms (2026-12-24): a guest is granted agents and
+talks to each in that agent's own thread (`project:<agent>`). The web app is the source of truth for guests, their
+grants, permissions and agent tokens; the orchestrator keeps a snapshot per guest.
 
 ### Orchestrator endpoints (`/app/v1`, the app token)
 
 | Route | What |
 |---|---|
-| `PUT groups/{gid}` | The group's snapshot: `{name, agents: [project], default_agent, rules, members: [{id, name}], tokens: [{id, name, guest_id}], permissions: {default: {action: mode}, guests: {id: {…}}, tokens: {id: {…}}}}`. `gid` matches `^[a-z0-9][a-z0-9-]{0,39}$`. Agents may be projects that don't exist yet. |
-| `DELETE groups/{gid}` | The group is removed; its room's history is archived. |
-| `GET groups` | `{groups: [{id, name, agents: [{project, title, state}], default_agent, last}]}`; `state` is `working`, `idle` or `unknown`. |
-| `GET groups/{gid}/events?before&after&limit` | Like `threads/{t}/events`, but only `message` and `notice` events of thread `group:{gid}`. |
-| `POST groups/{gid}/messages` | `{text, to?, client_id?, attachments?}` with the required header `X-Aetheris-Actor: base64url(JSON)`: `{"type":"owner","name":…}`, `{"type":"guest","id","name"}` or `{"type":"guest_agent","id","name","guest_id"}`. `to` is one of the group's agents, `aetheris` or `room`; without it, a leading agent name (or "Aetheris,") addresses, else the default agent, else the room. 202 `{ok, event_id}`. |
-| `GET groups/{gid}/attachments/{att}` | An attachment, only if a message in that room uses it. |
-| `GET turn-policy?worker=` / `POST turn-policy/consume` | For the PreToolUse hook: the current turn's guest origin, permissions and one-shot grants. |
-| `GET groups-audit?after=<ts>` | Group audit entries: blocked tool calls, redactions, approvals, injection flags. |
+| `PUT guests/{id}` | The guest's snapshot (orchestrator `groups.validate`): `{name, agents: [project], full_history: [project] \| true, addresses: [{id, kind: person\|ai, name}], tokens: [{id, name, agents?}], rules, agent_rules: {project: rules}, permissions: {default: {action: mode}, agents: {project: {…}}, tokens: {id: {…}}}}`. `id` (the web's guest id, e.g. `1`) matches `^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$`. Agents may be projects that don't exist yet; a token without `agents` has all of the guest's. 201 when new, 200 after; 422 when an address belongs to another guest. |
+| `DELETE guests/{id}` | The guest is removed (also when suspended or revoked here): queued messages and pending approvals are cancelled; what they wrote stays in the threads. 404 `unknown guest` when not there. |
+| `GET guests`, `GET guests/{id}` | The snapshots, each with `agents_info: [{project, title, state, thread}]`. |
+| `GET guest/threads` | With `X-Aetheris-Actor` (below): the caller's agent threads `[{id: "project:<agent>", agent, title, state: working\|idle\|unknown, history: full\|own, last, permissions, people: [{address, kind, name}]}]`. |
+| `GET guest/threads/{agent}/events?before&after&limit` | The caller's view of that thread (`message` and `notice` only, fixed fields, secrets redacted): everything with full history, else their own exchanges and what pings them. `{events, more}`. |
+| `GET guest/threads/{agent}/events/{id}`, `GET guest/messages/{id}` | One event as the caller sees it (the second searches all their threads and says which `agent`; old room ids map to their new ids). |
+| `POST guest/threads/{agent}/messages` | `{text, to?, client_id?, attachments?}`: a guest's message in the agent's thread, relayed to the agent in the untrusted guest envelope. `to`: people's addresses for a note to them only. 202 `{ok, event_id}`. |
+| `GET guest/attachments/{att}` | An attachment, only if a message the caller sees uses it. |
+| `GET guest/stream?since=<id>` | SSE: the caller's threads, in their view (`message`, `notice`, `working` `{working}`, `reset`). |
+| `GET turn-policy?worker=` / `POST turn-policy/consume` | For the PreToolUse hook: the current turn's guest origin (`guest:<id>@<agent>`), permissions and grants. |
+| `GET guests-audit?after=<ts>` (also `groups-audit`) | Guest audit entries: snapshots, blocked tool calls, redactions, approvals, injection flags, pings, wake-ups. |
+| `* groups`, `* groups/…` | 410 Gone. |
 
-Room events (thread `group:{gid}`) carry, on `message`: `actor` (`{type: owner | guest | guest_agent | agent |
-aetheris, id?, name?}`), `sender_tag` (the display name: "Guest A", "Ari", "Launcher (agent)", "Aetheris"), `to`,
-`addresses`, `to_all` and, on a reply, `reply_to` (`{type, id, name}`: whom it answers). Clients label a message from
-someone else with its sender ("Sam", "Sam's Claude · AI"), also when a guest's message reaches the owner's
-project thread (`role: user`, `source: group`, `actor` set), and tag whom it is for: "to Sam", "to Sam's
-Claude", "to you" when that is the viewer (lib/timeline.ts `toTag`).
-Rooms also emit `working` `{project, working}`. `GET threads` never lists rooms.
+`X-Aetheris-Actor: base64url(JSON)`: `{"type":"guest","id","name"}` or `{"type":"guest_agent","id","name","guest_id",
+"sign"?}`; the orchestrator takes names from its snapshot. A guest's message in a project thread is a `message` with
+`role: user`, `source: group`, `actor`, `sender_tag` ("Sam", "Report helper (via Sam's Claude)"), `guest_id`;
+messages emitted while that guest's turn runs carry `guest_turn: {guest_id, turn}` (and an agent reply `reply_to`). A
+message by an agent, Aetheris or the owner that names guests' addresses ("To: sam, sam-claude" as its first line,
+@sam, the worker's `ping_guest`) gets `addresses` and `to_names`; the orchestrator then wakes the AI addresses and
+emits a live `guest_notify` `{guest_ids, agent, title, event_id, sender_tag, preview}` on thread `guests` (also when a
+guest's turn is answered), which the web app turns into Web Push. Clients label a guest's message with its sender and
+tag whom a message is for ("to Sam", "to you": lib/timeline.ts `toTag`).
 
 ### Owner (web)
 
-- `GET /api/a/threads` (a browser) appends one thread per group: `{id: "group:<gid>", kind: "group", title, group:
-  {agents, default_agent, members}, last, …}`. `threads/group:<gid>/events` and `/messages` map to the routes above;
-  the owner's messages are sent with actor `owner` (`to`: `aetheris`, or the room's addressing).
-- `GET /api/groups`: the admin page's state (groups with permissions and sync state, guests with groups, open invite
-  and tokens, known projects, actions, built-in defaults). `POST /api/groups` `{action}`: `create {name, id?}`,
-  `rename {gid, name}`, `delete {gid}`*, `agents {gid, projects}`, `default {gid, project|null}`, `rules {gid,
-  rules}`*, `parent {gid, parent|null}` (a subgroup; no cycles), `permission {gid, subject: default|guest:<id>|token:<id>,
-  perm, mode|null}`*, `sync {gid?}`.
-- `POST /api/guests` `{action}`: `create {name, email?, groups}` (returns the invite `url`, shown once), `rename`,
-  `groups {id, groups}`, `invite {id}` (a new link), `revoke-invite`, `suspend`, `reactivate`, `revoke`*,
-  `token-create {id, name, groups, ttlDays?}`* (returns the `agt_…` token, shown once), `token-groups`*,
-  `token-revoke`*.
+- `GET /api/a/threads` (a browser; a device with `?shares=1`, or the older `?rooms=1`) marks each project thread a
+  guest is granted with `shared_with: ["Sam"]` (active guests' names). There are no room threads.
+- `GET /api/guests`: the admin page's state (guests with `agents: [{project, rules, full_history}]`, `rules`,
+  `permissions`, `addresses`, open invite, tokens with `agents` (null: all), sync state; known projects, actions,
+  built-in defaults, `backend`: `ok`, `pending` (an orchestrator without `/app/v1/guests` yet) or `down`).
+  `POST /api/guests` `{action}`: `create {name, email?, agents}` (returns the invite `url`, shown once), `rename`,
+  `agents {id, projects}`, `history {id, project, full}`*, `rules {id, rules}`*, `agent-rules {id, project, rules}`*,
+  `permission {id, subject: default|agent:<project>|token:<id>, perm, mode|null}`*, `invite {id}` (a new link),
+  `revoke-invite`, `suspend`, `reactivate`, `revoke`*, `token-create {id, name, agents: [project]|null, ttlDays?}`*
+  (returns the `agt_…` token, shown once), `token-agents {token, agents|null}`*, `token-revoke`*, `sync {id?}`. Each
+  change pushes the guest's snapshot; the response says `synced`.
 - `POST /api/reauth` `{step: "options"}` then `{step: "confirm", response | password, code?}`: the confirmation the
   starred actions need (10 minutes per browser session; 403 `{reauth: true}` without it).
-- `GET /api/audit?guest&group&before&limit&format=csv`: the audit log (this server's entries merged with
-  `groups-audit`).
+- `GET /api/audit?guest&agent&before&limit&format=csv`: the audit log (this server's entries merged with
+  `guests-audit`).
 
 ## Guest API
 
-Guests (their cookie, `ae_guest`) and their agent tokens (`Authorization: Bearer agt_…`) use only these routes. A
-group id the caller may not see is a 404. Owner routes, device routes and `/api/a/*` answer 401 to both.
+Guests (their cookie, `ae_guest`) and their agent tokens (`Authorization: Bearer agt_…`) use only these routes. An
+agent the caller isn't granted is a 404. Owner routes, device routes and `/api/a/*` answer 401 to both.
 
 | Route | What |
 |---|---|
-| `POST /api/g/auth/invite` | `{token}`: who it's for and the group names; `{token, accept: true}`: spends it, resets credentials, signs in. |
+| `POST /api/g/auth/invite` | `{token}`: who it's for and their agents (keys); `{token, accept: true}`: spends it, resets credentials, signs in. |
 | `POST /api/g/auth/passkey/register-options`, `…/register` | A signed-in guest adds a passkey. |
 | `POST /api/g/auth/passkey/options`, `…/login` | Passkey sign-in (discoverable). |
 | `POST /api/g/auth/password` | A signed-in guest sets a password (10+ characters). |
 | `POST /api/g/auth/login` | `{name, password}`. 10 tries per 15 minutes per address. |
 | `POST /api/g/auth/logout` | |
-| `GET /api/g/me` | `{guest: {id, name}, agent: {id, name} \| null, groups: [{id, name, parent_id, default_agent, agents: [{project, title, state}]}]}`; `state` is `working` or `idle`; `parent_id` nests a subgroup. |
-| `GET /api/g/groups/{gid}/agents/{agent}/events?before&after&limit` | The caller's direct conversation with one agent of the group (backend thread `group:{gid}/{agent}`). |
-| `POST /api/g/groups/{gid}/agents/{agent}/messages` | `{text, client_id?, attachments?}`: straight to that agent, no addressing. |
-| `GET /api/g/groups/{gid}/events?before&after&limit` | The group's shared room (messages and notices; the owner's view). The guest app shows it as "<group> room" in the tree, before the group's agents, at `/g/<gid>`; writing there posts to the room (`POST …/messages`). |
-| `GET /api/g/stream?after=<id>` | SSE, filtered to the caller's rooms (`message`, `notice`, `working`, `reset`). |
-| `POST /api/g/groups/{gid}/messages` | `{text, to?, client_id?, attachments?}`. Guests: 30 per 10 minutes, 300 a day; tokens: 60 an hour, 500 a day. |
-| `POST /api/g/uploads?group={gid}` | Raw bytes (images, PDF, text; 10 MB, 20 a day); returns the attachment. |
-| `GET /api/g/groups/{gid}/files/{att}` | An attachment used in that room. |
+| `GET /api/g/me` | `{guest: {id, name}, agent: {id, name} \| null, agents: [{project, title, state, history, people}], backend}`; `state` is `working` or `idle`; `backend` is `ok`, or `pending`/`down` when the orchestrator can't list them (then they come by key). |
+| `GET /api/g/agents/{agent}/events?before&after&limit` | The caller's view of that agent's thread. |
+| `POST /api/g/agents/{agent}/messages` | `{text, client_id?, attachments?, sign?}`: to that agent, in its thread. Guests: 30 per 10 minutes, 300 a day; tokens: 60 an hour, 500 a day. |
+| `GET /api/g/stream?after=<id>` | SSE, the caller's agent threads (`message`, `notice`, `working`, `reset`). |
+| `POST /api/g/uploads` | Raw bytes (images, PDF, text; 10 MB, 20 a day); returns the attachment. |
+| `GET /api/g/files/{att}` | An attachment of a message the caller sees. |
 | `GET /api/g/push`, `POST /api/g/push` | Guests only: the VAPID key; `{action: "subscribe", subscription}` / `{action: "unsubscribe", endpoint}`. |
-| `/api/g/mcp` | The MCP server (Streamable HTTP), agent tokens only: `list_groups`, `read_messages`, `post_message`, `wait_for_messages` ([guest-agent.md](guest-agent.md)). |
+| `/api/g/mcp` | The MCP server (Streamable HTTP), agent tokens only: `list_groups` (the token's agents), `read_messages`, `post_message`, `read_message`, `wait_for_messages` ([guest-agent.md](guest-agent.md)). |
 
-Guest pages: `/invite/<token>`, `/g/login`, `/g` (the left-nav tree of groups and agents), `/g/<gid>/<agent>` (a
-direct conversation with one agent: the group's room filtered to that agent, every message sent `to` it), `/g/account`; the guest app's
-manifest is `/g/manifest.webmanifest` (start `/g`) and its service worker `/g/sw.js` (scope `/g/`).
+Guest pages: `/invite/<token>`, `/g/login`, `/g` (the guest's agents), `/g/<agent>` (that agent's thread; an old
+`/g/<group>/<agent>` link redirects there), `/g/account`; the guest app's manifest is `/g/manifest.webmanifest` (start
+`/g`) and its service worker `/g/sw.js` (scope `/g/`).

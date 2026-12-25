@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { AuthFrame } from "@/components/AuthFrame";
 import { InviteForm } from "@/components/guest/InviteForm";
-import { getGroup, guestGroupIds } from "@/lib/groups";
+import { guestAgents } from "@/lib/grants";
+import { knownProjects } from "@/lib/guest-admin";
 import { inviteGuest } from "@/lib/guests";
 import { getOwner } from "@/lib/owner";
 
@@ -20,9 +21,10 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
     );
   }
   const owner = getOwner()?.name || "The owner";
-  const groups = guestGroupIds(g.id).map((id) => getGroup(id)?.name).filter(Boolean).join(", ");
+  const titles = new Map((await knownProjects()).map((p) => [p.project, p.title]));
+  const agents = guestAgents(g.id).map((p) => titles.get(p) ?? p).join(", ");
   return (
-    <AuthFrame title={`${owner} invited you`} sub={groups ? `To: ${groups}` : undefined}>
+    <AuthFrame title={`${owner} invited you`} sub={agents ? `To talk with: ${agents}` : undefined}>
       <InviteForm token={token} name={g.name} />
     </AuthFrame>
   );

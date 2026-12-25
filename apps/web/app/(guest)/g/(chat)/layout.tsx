@@ -2,20 +2,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { redirect } from "next/navigation";
 import { GuestApp } from "@/components/guest/GuestApp";
-import { guestGroupIds } from "@/lib/groups";
+import { guestAgents } from "@/lib/grants";
 import { currentGuest } from "@/lib/guests";
-import { guestGroups } from "@/lib/guest-view";
+import { guestAgentList } from "@/lib/guest-view";
 
 export const metadata = { title: "Agents" };
 
-/** The guest's app lives in the layout, so switching agents keeps the stream and every loaded conversation. */
+/** The guest's app lives in the layout, so switching agents keeps the stream and every loaded thread. */
 export default async function GuestChatLayout({ children }: { children: React.ReactNode }) {
   const s = await currentGuest();
   if (!s) redirect("/g/login");
-  const groups = await guestGroups(guestGroupIds(s.guest.id));
+  const { agents, backend } = await guestAgentList({ kind: "guest", guest: s.guest, session: s, agents: guestAgents(s.guest.id) });
   return (
     <>
-      <GuestApp me={s.guest.name} groups={groups} />
+      <GuestApp me={s.guest.name} agents={agents} backend={backend} />
       {children}
     </>
   );

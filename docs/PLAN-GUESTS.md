@@ -1,6 +1,8 @@
 # PLAN: Guests and agent groups
 
-**Status: APPROVED by Ari (2026-12-24); built and shipped in v0.5.25 to v0.5.32.** It replaced a GitHub Q&A repo
+**Status: SUPERSEDED (2026-12-24): groups and rooms were removed; guests are granted agents and talk to each in its
+own thread ([guests.md](guests.md)). Kept as the record of the first design. Was: APPROVED by Ari (2026-12-24); built
+and shipped in v0.5.25 to v0.5.32.** It replaced a GitHub Q&A repo
 that collaborators used to reach Ari's agents. Names of people, clients and their projects are replaced by
 placeholders in this public copy: the first guest is "Sam", the launch groups "Client" and "Family".
 

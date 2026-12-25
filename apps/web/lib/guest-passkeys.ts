@@ -14,7 +14,7 @@ import { getGuest, type Guest } from "@/lib/guests";
 import { relyingParty, signChallenge } from "@/lib/passkeys";
 
 /**
- * Guests' passkeys (docs/groups.md): their own table, so a guest's passkey can never sign in as the owner (the
+ * Guests' passkeys (docs/guests.md): their own table, so a guest's passkey can never sign in as the owner (the
  * owner's sign-in only looks in `passkeys`) and the owner's never as a guest. Platform authenticators with a
  * discoverable credential (iCloud Keychain on an iPhone), user verification preferred.
  */

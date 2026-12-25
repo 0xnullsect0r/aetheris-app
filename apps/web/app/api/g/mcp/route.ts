@@ -3,7 +3,7 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { NextResponse } from "next/server";
 import { bearer } from "@/lib/devices";
-import { tokenFromRequest } from "@/lib/groups";
+import { tokenFromRequest } from "@/lib/grants";
 import { guestMcpServer } from "@/lib/guest-mcp";
 import { clientKey } from "@/lib/ratelimit";
 
@@ -19,7 +19,7 @@ async function handle(req: Request) {
   const b = bearer(req);
   const t = b?.startsWith("agt_") ? tokenFromRequest(req) : null;
   if (!t) return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: { "www-authenticate": 'Bearer realm="aetheris-rooms"' } });
-  const server = guestMcpServer({ kind: "token", guest: t.guest, token: t.token, groups: t.groups }, clientKey(req), req.signal);
+  const server = guestMcpServer({ kind: "token", guest: t.guest, token: t.token, agents: t.agents }, clientKey(req), req.signal);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   try {

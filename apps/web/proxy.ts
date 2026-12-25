@@ -9,7 +9,7 @@ import { SESSION_COOKIE, verifySession } from "@/lib/jwt";
  * site pages when this instance is also the project's website (AETHERIS_SITE=true).
  *
  * /api/a/* and /api/settings take a paired phone's Bearer token instead of a cookie; the handler
- * checks it (lib/auth.ts requireCaller). So do the owner-admin routes (/api/devices, /api/groups, /api/guests,
+ * checks it (lib/auth.ts requireCaller). So do the owner-admin routes (/api/devices, /api/guests,
  * /api/audit, /api/owner/*), which need a device with the `admin` scope (lib/auth.ts requireAdmin). Whether the cookie's epoch is still current is checked
  * in the handlers and pages (that needs the database).
  *
@@ -24,7 +24,7 @@ const OPEN_EXACT = new Set([
 ]);
 const SIGNED_OUT_PAGES = new Set(["/login", "/setup"]);
 const SITE_PAGES = new Set(["/", "/privacy", "/terms", "/test", "/app", "/self-host", "/delete-data"]);
-const TOKEN_PREFIXES = ["/api/a/", "/api/settings", "/api/devices", "/api/groups", "/api/guests", "/api/audit", "/api/owner/"];
+const TOKEN_PREFIXES = ["/api/a/", "/api/settings", "/api/devices", "/api/guests", "/api/audit", "/api/owner/"];
 
 const isSite = () => process.env.AETHERIS_SITE === "true";
 
@@ -80,7 +80,7 @@ export async function proxy(req: NextRequest) {
   if (OPEN_EXACT.has(pathname) || pathname.startsWith("/screens/")) return pass();
   if (pathname === "/api/testers") return isSite() ? (crossSiteWrite(req) ? refused() : pass()) : NextResponse.json({ error: "not found" }, { status: 404 });
   if (OPEN_PREFIXES.some((p) => pathname.startsWith(p))) return pathname.startsWith("/api/auth/") && crossSiteWrite(req) ? refused() : pass();
-  // Guests (docs/groups.md): their API checks the guest cookie or an agent token itself (never the owner's session);
+  // Guests (docs/guests.md): their API checks the guest cookie or an agent token itself (never the owner's session);
   // their pages check the guest session. Cookie writes must be same-origin like every other.
   if (pathname.startsWith("/api/g/")) return !req.headers.get("authorization")?.startsWith("Bearer ") && crossSiteWrite(req) ? refused() : pass();
   if (pathname === "/g" || pathname.startsWith("/g/") || pathname.startsWith("/invite/")) return pass();

@@ -51,7 +51,7 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
   const atBottom = useRef(true);
   const prevHeight = useRef(0);
   const project = info?.kind === "project";
-  // a guest's conversation with an agent (docs/groups.md): kind "agent", its title is who answers
+  // a guest's conversation with an agent (docs/guests.md): kind "agent", its title is who answers
   const agentChat = info?.kind === "agent";
   const who = agentChat ? info.title : project ? (info?.worker ? `${info.worker.kind} ${info.worker.id}` : "Worker") : "Aetheris";
   const items = state?.items ?? [];
@@ -169,7 +169,7 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
         <span className="dk-pane__title">{titleOf(info)}</span>
         {(project || agentChat) && badge && badge !== "none" ? <span className="state" data-state={badge}>{stateWord(badge)}</span> : null}
         <span className="dk-pane__sub">
-          {agentChat ? `${info.group?.path ?? ""} · agent` : info?.kind === "group" ? `agents: ${info.group?.agents.join(", ") || "none"} · members: ${info.group?.members.join(", ") || "none"}` : info?.kind === "main" ? "main conversation" : [info?.worker ? `${info.worker.kind} ${info.worker.id}` : null, info?.cwd].filter(Boolean).join(" · ")}
+          {agentChat ? (info.history === "full" ? "agent · its whole conversation" : "agent · your conversation with it") : info?.kind === "main" ? "main conversation" : [info?.worker ? `${info.worker.kind} ${info.worker.id}` : null, info?.cwd].filter(Boolean).join(" · ")}
         </span>
         {project && !info?.archived && canInt ? (
           <button type="button" className="dk-btn" onClick={() => void ws.control(id, "interrupt")} title="End the current turn; the session stays (Esc)"><InterruptIcon /> Interrupt</button>
@@ -189,8 +189,8 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
           {!state ? <p className="dt-notice">Loading…</p> : null}
           {state && !items.length && !liveRow ? (
             <div className="dt-empty">
-              <p className="dt-empty__title">✻ {agentChat ? `${info.title} · agent` : project ? `${info?.title ?? "Project"} · project thread` : info?.kind === "group" ? `${info.title} · shared room` : "Aetheris · main conversation"}</p>
-              <p>{info?.kind === "group" ? "The group's shared room: everyone in the group sees it. Start with an agent's name to address it; otherwise it goes to the group's default agent." : agentChat ? "Messages here go straight to this agent. Ari sees this conversation too; anything that changes code, deploys or costs money waits for his approval." : project ? "Messages here go straight to this project's worker. Shift+Tab in the prompt to ask Aetheris about it instead." : "Ask Aetheris anything: what's running, start a project, plan something, or hand work to a builder."}</p>
+              <p className="dt-empty__title">✻ {agentChat ? `${info.title} · agent` : project ? `${info?.title ?? "Project"} · project thread` : "Aetheris · main conversation"}</p>
+              <p>{agentChat ? "Messages here go straight to this agent, in its own thread. Ari sees this conversation too; anything that changes code, deploys or costs money waits for his approval." : project ? `Messages here go straight to this project's worker.${info?.shared_with?.length ? ` Shared with ${info.shared_with.join(", ")}: they talk to it here too.` : ""} Shift+Tab in the prompt to ask Aetheris about it instead.` : "Ask Aetheris anything: what's running, start a project, plan something, or hand work to a builder."}</p>
             </div>
           ) : null}
           {groupRepeats(items, sysText, itemTs).map(({ item: it, repeat }) => (
@@ -204,13 +204,12 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
       </div>
       {info?.kind === "main" ? <InboxBar c={controls} variant="desk" /> : null}
       {agentChat && info.archived ? (
-        <p className="g-readonly" role="note">{info.title} has left {info.group?.path || "this group"}: this past conversation is read-only.</p>
+        <p className="g-readonly" role="note">You can read this conversation but not write in it.</p>
       ) : <Prompt
         ref={prompt}
         thread={id}
         project={project ? info?.title ?? "project" : null}
         agent={agentChat ? info.title : null}
-        room={info?.kind === "group" ? { name: info.title, agent: info.group?.default_agent ?? (info.group?.agents.length === 1 ? info.group.agents[0] : null) } : null}
         workerLabel={project && info?.worker ? `(${info.worker.kind} ${info.worker.id})` : null}
         onSend={(text, to, attachments) => {
           atBottom.current = true;

@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 export const dynamic = "force-static";
 
-/** The guests' home-screen app: opens their rooms. */
+/** The guests' home-screen app: opens their agents' threads. */
 export function GET() {
   return Response.json({
-    name: "Aetheris rooms",
-    short_name: "Rooms",
+    name: "Aetheris agents",
+    short_name: "Agents",
     start_url: "/g",
     scope: "/g",
     display: "standalone",

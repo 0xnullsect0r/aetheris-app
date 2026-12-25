@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 export const dynamic = "force-static";
 
-/** The guest app's service worker (scope /g/): shows room notifications and opens the room on a tap. */
+/** The guest app's service worker (scope /g/): shows notifications (an agent answered, or pinged them) and opens that agent's thread on a tap. */
 const SW = `
 self.addEventListener("push", (e) => {
   let d = {};

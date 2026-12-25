@@ -21,7 +21,7 @@ export const SCOPE_TEXT: Record<Scope, string> = {
   context: "Aetheris may ask this device for a screenshot or the clipboard (each one approved on the device)",
   ui: "Aetheris may drive the desktop's interface (eDEX-DE: panels, presets, its state); no programs, power or quit",
   phone: "The voice assistant may act on this phone: timers, alarms, apps, media, navigation, and calls and texts after a spoken yes",
-  admin: "Owner settings from this device: devices and pairing, guests, groups, agent tokens and the audit log (eDEX-DE's Aetheris app). Signing-in changes (passkeys, password, authenticator) stay on the website.",
+  admin: "Owner settings from this device: devices and pairing, guests, agent tokens and the audit log (eDEX-DE's Aetheris app). Signing-in changes (passkeys, password, authenticator) stay on the website.",
 };
 
 export const DEFAULT_SCOPES: readonly Scope[] = ["chat", "status", "notify"];

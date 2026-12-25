@@ -12,7 +12,7 @@ import { sha } from "@/lib/owner";
 import { subKey } from "@/lib/secret";
 
 /**
- * Guests (docs/groups.md): people the owner invites to talk to the agents of some groups. A guest signs in through
+ * Guests (docs/guests.md): people the owner invites to talk to some of their agents. A guest signs in through
  * a single-use invite link, then with a passkey (or a password). Their session is a separate cookie with its own
  * key and audience: no owner helper (requireOwner, pageOwner, requireCaller) ever accepts it, and it is checked
  * against the guest's status and session generation on every request.
@@ -74,13 +74,14 @@ export function reactivateGuest(id: number) {
   run("UPDATE guests SET status = 'active' WHERE id = ? AND status = 'suspended'", id);
 }
 
-/** Revoke: suspend, plus passkeys, password, invites, memberships and agent tokens go. The rooms' history stays. */
+/** Revoke: suspend, plus passkeys, password, invites, granted agents and agent tokens go. What they wrote stays. */
 export function revokeGuest(id: number) {
   tx(() => {
     run("UPDATE guests SET status = 'revoked', session_gen = session_gen + 1, pass_hash = NULL WHERE id = ?", id);
     run("DELETE FROM guest_passkeys WHERE guest_id = ?", id);
     run("DELETE FROM invites WHERE guest_id = ?", id);
-    run("DELETE FROM guest_groups WHERE guest_id = ?", id);
+    run("DELETE FROM guest_agents WHERE guest_id = ?", id);
+    run("DELETE FROM guest_permissions WHERE guest_id = ?", id);
     run("UPDATE guest_tokens SET status = 'revoked' WHERE guest_id = ?", id);
   });
 }
@@ -240,6 +241,6 @@ export function endGuestSession(s: GuestSession) {
 
 export const guestActor = (g: Pick<Guest, "id">) => `guest:${g.id}`;
 
-export function guestAudit(action: string, g: Pick<Guest, "id"> | null, detail = "", ip?: string, group?: string | null) {
-  audit(action, detail, ip, { actor: g ? guestActor(g) : "guest:?", group: group ?? null });
+export function guestAudit(action: string, g: Pick<Guest, "id"> | null, detail = "", ip?: string, about?: string | null) {
+  audit(action, detail, ip, { actor: g ? guestActor(g) : "guest:?", group: about ?? null });
 }

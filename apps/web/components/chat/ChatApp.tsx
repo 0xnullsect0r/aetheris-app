@@ -18,8 +18,6 @@ import { Mark } from "@/components/Mark";
 import { computeReceipts, entriesOf, type Receipt } from "@/lib/receipts";
 import type { AeEvent, Item, ThreadState } from "@/lib/timeline";
 import { fromOthers, senderLabel } from "@/lib/timeline";
-import { groupedProjects } from "@/lib/group-tree";
-import { GroupTree } from "@/components/chat/GroupTree";
 import { postJson } from "@/components/api";
 import { HoldBanner, InboxBar, OwnerControls } from "@/components/chat/Controls";
 import { ControlContext, useControl, useControls } from "@/components/chat/useControl";
@@ -72,15 +70,8 @@ function Rail({ threads, current, connected, usageAction, onStop }: { threads: T
         <PriorityPrompt u={usage} onChoose={() => setPicker("first")} />
         {threads == null ? <p className="eyebrow px-4 py-3">Loading…</p> : null}
         {(() => {
-          // Groups (docs/groups.md) are a tree: each group's agents sit under it (and leave the flat Projects list),
-          // a subgroup nests inside its parent. Agents in no group stay in Projects.
-          const rooms = (threads ?? []).filter((t) => t.kind === "group");
-          const tree = rooms.map((t) => ({ id: t.id.slice(6), name: t.title, parent_id: t.group?.parent_id ?? null, agents: t.group?.agents ?? [], thread: t }));
-          const grouped = groupedProjects(tree);
-          const byProject = new Map((threads ?? []).filter((t) => t.kind === "project" && t.project).map((t) => [t.project!, t]));
-          const inGroup = (t: ThreadInfo) => t.kind === "project" && !!t.project && grouped.has(t.project);
-          const flat = (threads ?? []).filter((t) => !t.archived && t.kind !== "group" && !inGroup(t));
-          const archived = (threads ?? []).filter((t) => t.archived && !inGroup(t));
+          const flat = (threads ?? []).filter((t) => !t.archived);
+          const archived = (threads ?? []).filter((t) => t.archived);
           const row = (t: ThreadInfo, archivedRow = false) => {
             const st = threadState(t);
             const line = st === "running" || st === "background" ? rowLine(t.worker, Date.now() / 1000) : null;
@@ -88,6 +79,7 @@ function Rail({ threads, current, connected, usageAction, onStop }: { threads: T
               <Link className={archivedRow ? "tlink tlink--archived" : "tlink"} href={`/chat/${encodeURIComponent(t.id)}`} aria-current={current === t.id ? "page" : undefined}>
                 <span className="tlink__name">{t.kind === "main" ? "Aetheris" : t.title}</span>
                 <span className="tlink__time">{t.last ? ago(t.last.ts) : ""}</span>
+                {t.shared_with?.length ? <span className="tlink__shared" title={`Shared with ${t.shared_with.join(", ")}: they talk to this agent here`}>shared with {t.shared_with.join(", ")}</span> : null}
                 {line ? (
                   <span className="tlink__status" data-state={st}>{line}</span>
                 ) : t.last?.preview ? (
@@ -117,18 +109,6 @@ function Rail({ threads, current, connected, usageAction, onStop }: { threads: T
                   {row(t)}
                 </div>
               ))}
-              {tree.length ? <p className="eyebrow px-4 pt-4 pb-1">Groups</p> : null}
-              <GroupTree
-                groups={tree}
-                room={(g) => row({ ...g.thread, title: `${g.name} room` })}
-                empty={<p className="g-tree__empty">no agents yet</p>}
-                agent={(_g, p) => {
-                  const t = byProject.get(p);
-                  return t ? row(t, !!t.archived) : (
-                    <span className="tlink tlink--archived" aria-disabled><span className="tlink__name">{p}</span><span className="tlink__preview">not set up yet</span></span>
-                  );
-                }}
-              />
               {archived.length ? (
                 <details className="rail__archived" open={!!archived.find((t) => t.id === current)}>
                   <summary className="eyebrow">
@@ -176,7 +156,7 @@ export function ReceiptLine({ r, clientId, text, act }: { r: Receipt; clientId?:
 }
 
 /**
- * One item of a thread. `viewer`: a guest reading their agent chat (docs/groups.md): their own messages are "You",
+ * One item of a thread. `viewer`: a guest reading their agent chat (docs/guests.md): their own messages are "You",
  * the owner's are the owner's name, nothing else changes.
  */
 export function ItemView({ item, showThinking, who, onAnswer, receipt, act, repeat, viewer }: { item: Item; repeat?: Repeated; showThinking: boolean; who: string; onAnswer: (q: string, a: string) => Promise<{ ok: boolean; data: Record<string, unknown> }>; receipt?: Receipt; act: ReceiptActions; viewer?: { guest: string } }) {
@@ -348,7 +328,7 @@ function ThreadView({ info, state: rawState, app }: { info: ThreadInfo | null; i
           <p className="bar__sub">
             {project && badge && badge !== "none" ? <span className="state" data-state={badge}>{stateWord(badge)}</span> : null}
             <span>
-              {info?.kind === "group" ? `Agents: ${info.group?.agents.join(", ") || "none"} · Members: ${info.group?.members.join(", ") || "none"}` : info?.kind === "main" ? "Your main conversation" : info?.worker ? `${info.worker.kind} ${info.worker.id}${info.cwd ? ` · ${info.cwd}` : ""}` : info?.cwd ?? ""}
+              {info?.kind === "main" ? "Your main conversation" : info?.worker ? `${info.worker.kind} ${info.worker.id}${info.cwd ? ` · ${info.cwd}` : ""}` : info?.cwd ?? ""}
             </span>
           </p>
         </div>
@@ -400,8 +380,7 @@ function ThreadView({ info, state: rawState, app }: { info: ThreadInfo | null; i
       </div>
       {isMain ? <InboxBar c={controls} variant="phone" /> : null}
       <Composer
-        project={project || info?.kind === "group"}
-        room={info?.kind === "group" ? info.title : null}
+        project={project}
         draftKey={id}
         dictation={!!settings?.dictation}
         onSend={(text, to, attachments) => {

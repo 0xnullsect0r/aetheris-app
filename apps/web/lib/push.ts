@@ -56,11 +56,11 @@ export function classify(e: AeEvent, settings = { notifyMessages: true, notifyQu
     if (!body) return null;
     return { v: 1, kind: "message", thread: e.thread, title: e.thread === "main" ? "Aetheris" : `Aetheris · ${threadTitle(e.thread)}`, body, event_id: e.id };
   }
-  // Groups (docs/groups.md): "major things" (an approval asked, a blocked action, an injection-looking guest message,
+  // Guests (docs/guests.md): "major things" (an approval asked, a blocked action, an injection-looking guest message,
   // a redaction) come as main-thread notices marked for push. Always pushed: they need the owner.
   if (e.kind === "notice" && str(d.source) === "group_alert" && d.push === true) {
     const body = clip(str(d.text));
-    return body ? { v: 1, kind: "message", thread: e.thread, title: "Aetheris · groups", body, event_id: e.id } : null;
+    return body ? { v: 1, kind: "message", thread: e.thread, title: "Aetheris · guests", body, event_id: e.id } : null;
   }
   // A question reaches both the project thread and main: notify once, for the project's copy.
   if (e.kind === "question" && settings.notifyQuestions && (e.thread !== "main" || !str(d.project))) {
@@ -178,7 +178,7 @@ export function startNotifier() {
             }
             const p = classify(e, getSettings());
             if (p) await sendToDevices(p);   // each device skipped while the owner is active on another client
-            if (e.thread?.startsWith("group:")) await (await import("@/lib/guest-push")).notifyRoom(e).catch(() => 0);
+            if (e.kind === "guest_notify") await (await import("@/lib/guest-push")).notifyGuests(e).catch(() => 0);
             if (e.id) kvSet("push.since", String(e.id));
           }
         }

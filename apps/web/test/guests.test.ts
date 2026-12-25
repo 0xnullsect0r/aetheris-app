@@ -32,17 +32,15 @@ async function fresh() {
   jar.cookies = {};
 }
 
-/** An owner, a group "dad" with two agents, a guest in it, and the guest signed in through the invite. */
+/** An owner, a guest granted two agents, and the guest signed in through the invite. */
 async function signedInGuest() {
   await (await import("@/app/api/auth/setup/route")).POST(req("/api/auth/setup", { name: "Ari", password: "correct horse battery" }));
   jar.cookies = {};
-  const groups = await import("@/lib/groups");
+  const grants = await import("@/lib/grants");
   const guests = await import("@/lib/guests");
-  groups.createGroup("Dad", "dad");
-  groups.setAgents("dad", ["launcher", "docker-stack"]);
-  groups.createGroup("Other", "other");
   const g = guests.createGuest("Guest A");
-  groups.setGuestGroups(g.id, ["dad"]);
+  grants.setGuestAgents(g.id, ["launcher", "docker-stack"]);
+  grants.setGuestAgents(guests.createGuest("Other").id, ["secret"]);
   const { token } = guests.issueInvite(g.id);
   const { POST } = await import("@/app/api/g/auth/invite/route");
   const ok = await POST(req("/api/g/auth/invite", { token, accept: true }));
@@ -56,14 +54,12 @@ describe("guest invites and sign-in", () => {
 
   it("an invite says who it's for, works once, and signs the guest in", async () => {
     const guests = await import("@/lib/guests");
-    const groups = await import("@/lib/groups");
-    groups.createGroup("Dad", "dad");
     const g = guests.createGuest("Guest A");
-    groups.setGuestGroups(g.id, ["dad"]);
+    (await import("@/lib/grants")).setGuestAgents(g.id, ["launcher", "cei"]);
     const { token } = guests.issueInvite(g.id);
     const { POST } = await import("@/app/api/g/auth/invite/route");
     const info = await POST(req("/api/g/auth/invite", { token }));
-    expect(await info.json()).toEqual({ guest: { name: "Guest A" }, groups: ["Dad"] });
+    expect(await info.json()).toEqual({ guest: { name: "Guest A" }, agents: ["cei", "launcher"] });
     const ok = await POST(req("/api/g/auth/invite", { token, accept: true }));
     expect(ok.status).toBe(200);
     expect(cookieOf(ok, "ae_guest")).toBeTruthy();
@@ -81,7 +77,7 @@ describe("guest invites and sign-in", () => {
     expect(guests.inviteGuest(old.token)).toBeNull();
   });
 
-  it("the guest sets a password and signs in with it; /api/g/me shows only their groups", async () => {
+  it("the guest sets a password and signs in with it; /api/g/me shows only their agents", async () => {
     await signedInGuest();
     const pw = await (await import("@/app/api/g/auth/password/route")).POST(req("/api/g/auth/password", { password: "a long guest password" }));
     expect(pw.status).toBe(200);
@@ -94,8 +90,8 @@ describe("guest invites and sign-in", () => {
     const me = await (await import("@/app/api/g/me/route")).GET(req("/api/g/me"));
     const body = await me.json();
     expect(body.guest.name).toBe("Guest A");
-    expect(body.groups.map((x: { id: string }) => x.id)).toEqual(["dad"]);
-    expect(body.groups[0].agents.map((a: { project: string }) => a.project)).toEqual(["docker-stack", "launcher"]);
+    expect(body.agents.map((a: { project: string }) => a.project)).toEqual(["docker-stack", "launcher"]);
+    expect(body.backend).not.toBe("ok"); // no orchestrator here: the agents still come, by key
   });
 
   it("suspending or revoking ends the session at once; a re-issued invite resets credentials", async () => {
@@ -110,7 +106,7 @@ describe("guest invites and sign-in", () => {
     await guests.setGuestPassword(g.id, "another long password");
     guests.revokeGuest(g.id);
     expect(guests.getGuest(g.id)?.has_password).toBe(false);
-    expect((await import("@/lib/groups")).guestGroupIds(g.id)).toEqual([]);
+    expect((await import("@/lib/grants")).guestAgents(g.id)).toEqual([]);
   });
 
   it("a guest's session isn't the owner's, and the owner's isn't a guest's", async () => {
@@ -138,15 +134,14 @@ function routeFiles(dir: string): string[] {
 }
 // Open by design: sign-in, the guests' own API, health, the instance name, the public testers form, pairing with a code.
 const OPEN = [/^g\//, /^auth\//, /^health\//, /^instance\//, /^testers\//, /^device\/pair\//];
-const params = { path: ["threads"], thread: "main", id: "1", gid: "dad" };
+const params = { path: ["threads"], thread: "main", id: "1", agent: "launcher" };
 
 describe("every owner and device route refuses guests and agent tokens", () => {
   beforeEach(fresh);
 
   it("guest cookie and agt_ token → 401 everywhere outside /api/g and sign-in", async () => {
     const { g } = await signedInGuest();
-    const groups = await import("@/lib/groups");
-    const { token } = groups.createToken(g.id, "Guest A's Claude", ["dad"]);
+    const { token } = (await import("@/lib/grants")).createToken(g.id, "Guest A's Claude", null);
     const files = routeFiles(API).map((f) => path.relative(API, f)).filter((f) => !OPEN.some((re) => re.test(f)));
     expect(files.length).toBeGreaterThan(10);
     const failures: string[] = [];

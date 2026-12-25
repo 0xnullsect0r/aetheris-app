@@ -105,10 +105,10 @@ export function Settings(p: Props) {
         <Toggle label="Notify me about milestones" hint="Agents' own progress notes: releases, builds done, blockers." value={settings.notifyMilestones} onChange={(v) => save({ notifyMilestones: v })} />
       </Section>
 
-      <Section label="Guests & groups">
-        <p className="text-paper text-sm mb-2">Invite people to talk to some of your agents, in shared rooms. Their own AI can join through an agent token.</p>
+      <Section label="Guests">
+        <p className="text-paper text-sm mb-2">Invite people to talk to some of your agents, each in its own thread. Their own AI can join through an agent token.</p>
         <div className="flex flex-wrap gap-2">
-          <a className="btn btn-secondary" href="/settings/guests">Guests &amp; groups</a>
+          <a className="btn btn-secondary" href="/settings/guests">Guests</a>
           <a className="btn btn-secondary" href="/settings/audit">Audit log</a>
         </div>
       </Section>

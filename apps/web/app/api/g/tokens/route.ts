@@ -3,7 +3,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { audit } from "@/lib/db";
-import { createOwnToken, getToken, listTokens, pushGroupsOf, revokeToken, rotateToken, type GuestToken } from "@/lib/groups";
+import { createOwnToken, getToken, listTokens, pushGuest, revokeToken, rotateToken, type GuestToken } from "@/lib/grants";
 import { guestCaller, isGuestResponse } from "@/lib/guest-auth";
 import { publicUrl } from "@/lib/public-url";
 import { allowAttempt, clientKey } from "@/lib/ratelimit";
@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 /**
  * A guest's own Claude (MCP) tokens (docs/guest-agent.md; Ari, 2026-12-24): the guest creates, rotates and revokes
  * them from Settings. Signed-in guests only (an agent token can't make tokens). A new token is shown once, with the
- * command that adds the MCP server. Same policy as any agent token: the guest's groups, untrusted, never an approval.
+ * command that adds the MCP server. Same policy as any agent token: the guest's agents, untrusted, never an approval.
  * Every action is audited; the owner's Guests page lists and can revoke them.
  */
 const MAX_ACTIVE = 3;
@@ -48,8 +48,8 @@ export async function POST(req: Request) {
     if (b.action === "create") {
       if (listTokens(g.id).filter((t) => t.status === "active").length >= MAX_ACTIVE) return NextResponse.json({ error: `You have ${MAX_ACTIVE} active tokens. Revoke one first.` }, { status: 409 });
       const { token, row } = createOwnToken(g.id, b.name?.trim() || `${g.name}'s Claude`);
-      log("guest.token_created_self", `${row.name} (token ${row.id}): ${row.groups.join(", ")}`);
-      await pushGroupsOf(g.id);
+      log("guest.token_created_self", `${row.name} (token ${row.id}): ${row.agents?.join(", ") ?? "all agents"}`);
+      await pushGuest(g.id);
       return NextResponse.json({ ok: true, token, command: command(req, token), row: shown(row), tokens: listTokens(g.id).map(shown) });
     }
     const t = getToken(b.id);
@@ -57,12 +57,12 @@ export async function POST(req: Request) {
     if (b.action === "rotate") {
       const { token, row } = rotateToken(t.id);
       log("guest.token_rotated_self", `${t.name}: token ${t.id} → ${row.id}`);
-      await pushGroupsOf(g.id);
+      await pushGuest(g.id);
       return NextResponse.json({ ok: true, token, command: command(req, token), row: shown(row), tokens: listTokens(g.id).map(shown) });
     }
     revokeToken(t.id);
     log("guest.token_revoked_self", `${t.name} (token ${t.id})`);
-    await pushGroupsOf(g.id);
+    await pushGuest(g.id);
     return NextResponse.json({ ok: true, tokens: listTokens(g.id).map(shown) });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 400 });

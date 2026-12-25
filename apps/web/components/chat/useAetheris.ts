@@ -25,9 +25,12 @@ export interface WorkerInfo {
 }
 export interface ThreadInfo {
   id: string;
-  kind: "main" | "project" | "group" | "agent";
-  /** Group rooms only (docs/groups.md). */
-  group?: { agents: string[]; default_agent: string | null; members: string[]; parent_id?: string | null; /** a guest's agent chat: "Andrew › Lackner/LGI" */ path?: string; /** a guest's room: its past conversations (agents that left) */ past?: string[] };
+  /** "agent": a guest's thread with one of their agents (docs/guests.md). */
+  kind: "main" | "project" | "agent";
+  /** The owner's project threads: the active guests it is shared with, by name (docs/guests.md). */
+  shared_with?: string[];
+  /** A guest's agent thread: whether they see the whole conversation or only their own exchanges. */
+  history?: "full" | "own";
   title: string;
   project?: string;
   cwd?: string;

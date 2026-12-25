@@ -10,8 +10,8 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
  * passkeys, paired devices and app settings. The conversation itself lives in the Aetheris
  * backend; nothing of it is stored here.
  *
- * Migrations only add, so the previous image keeps running on the same file after a rollback.
- * The file is copied to DATA_DIR/backups before any migration runs on existing data.
+ * Migrations only add (one exception: groupsToGrants), so the previous image keeps running on the same file after a
+ * rollback. The file is copied to DATA_DIR/backups before any migration runs on existing data.
  */
 export type Migration = string | ((d: DatabaseSync) => void);
 export const MIGRATIONS: Migration[] = [
@@ -83,7 +83,7 @@ export const MIGRATIONS: Migration[] = [
   ALTER TABLE pair_codes ADD COLUMN kind TEXT;
   ALTER TABLE pair_codes ADD COLUMN ttl_days INTEGER;
   `,
-  // Guests and agent groups (docs/groups.md): people the owner invites to talk to the agents of some groups, in one
+  // Guests and agent groups (docs/guests.md): people the owner invites to talk to the agents of some groups, in one
   // shared room per group; their own AI agents' tokens; per-group permissions. Audit rows say who and which group.
   `
   CREATE TABLE guests (
@@ -157,7 +157,7 @@ export const MIGRATIONS: Migration[] = [
   CREATE INDEX audit_actor ON audit(actor);
   CREATE INDEX audit_group ON audit(group_id);
   `,
-  // Guests' Web Push (docs/groups.md): the installed guest app's push subscriptions (iOS 16.4+ home-screen apps).
+  // Guests' Web Push (docs/guests.md): the installed guest app's push subscriptions (iOS 16.4+ home-screen apps).
   `
   CREATE TABLE guest_push (
     endpoint   TEXT PRIMARY KEY,
@@ -168,11 +168,99 @@ export const MIGRATIONS: Migration[] = [
     failures   INTEGER NOT NULL DEFAULT 0
   );
   `,
-  // Subgroups (docs/groups.md): a group may sit inside another (a guest's left nav nests it in its parent).
+  // Subgroups (docs/guests.md): a group may sit inside another (a guest's left nav nests it in its parent).
   `
   ALTER TABLE groups ADD COLUMN parent_id TEXT REFERENCES groups(id) ON DELETE SET NULL;
   `,
+  // No more groups or rooms (Ari, 2026-12-24; docs/guests.md): a guest is granted agents directly and talks to each in
+  // its own thread. Every guest gets the union of the agents of the groups they were in, with the same permissions,
+  // rules and tokens; then the group tables go. The one migration that drops: the backup made before it
+  // (DATA_DIR/backups) is the way back to an older image.
+  groupsToGrants,
 ];
+
+const RANK: Record<string, number> = { allow: 0, ask: 1, deny: 2 };
+
+/**
+ * Groups → per-guest grants (exported for the tests). Per guest: the agents of all their groups (`guest_agents`), each
+ * agent keeping its group's rules (agent rules) and the guest's mode in that group (their row, else the group
+ * default; an action every agent agrees on becomes the guest's default, the rest per-agent rows). A token keeps its
+ * agents (all of the guest's when its groups were all of the guest's) and its rows (the strictest across groups).
+ * Migrated grants keep full history (the orchestrator's groups.full_history had both live groups; the owner can turn it off).
+ */
+export function groupsToGrants(d: DatabaseSync) {
+  d.exec(`
+  CREATE TABLE guest_agents (
+    guest_id     INTEGER NOT NULL REFERENCES guests(id) ON DELETE CASCADE,
+    project      TEXT NOT NULL,
+    rules        TEXT NOT NULL DEFAULT '',
+    full_history INTEGER NOT NULL DEFAULT 0,
+    created_at   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (guest_id, project)
+  );
+  CREATE TABLE guest_permissions (
+    guest_id INTEGER NOT NULL REFERENCES guests(id) ON DELETE CASCADE,
+    subject  TEXT NOT NULL,
+    action   TEXT NOT NULL,
+    mode     TEXT NOT NULL,
+    PRIMARY KEY (guest_id, subject, action)
+  );
+  ALTER TABLE guests ADD COLUMN rules TEXT NOT NULL DEFAULT '';
+  ALTER TABLE guest_tokens ADD COLUMN agents TEXT;
+  `);
+  const q = <T>(sql: string, ...p: SQLInputValue[]) => d.prepare(sql).all(...p) as T[];
+  const ex = (sql: string, ...p: SQLInputValue[]) => d.prepare(sql).run(...p);
+  const t = Math.floor(Date.now() / 1000);
+  const groupAgents = (gid: string) => q<{ project: string }>("SELECT project FROM group_agents WHERE group_id = ? ORDER BY project", gid).map((r) => r.project);
+  const perms = (gid: string, subject: string) => {
+    const out: Record<string, string> = {};
+    for (const r of q<{ action: string; mode: string }>("SELECT action, mode FROM permissions WHERE group_id = ? AND subject = ?", gid, subject)) out[r.action] = r.mode;
+    return out;
+  };
+  for (const g of q<{ id: number }>("SELECT id FROM guests ORDER BY id")) {
+    const gids = q<{ group_id: string }>("SELECT group_id FROM guest_groups WHERE guest_id = ? ORDER BY group_id", g.id).map((r) => r.group_id);
+    if (!gids.length) continue;
+    const rules = new Map<string, string[]>();
+    const modes = new Map<string, Record<string, string>>();   // agent → action → mode
+    for (const gid of gids) {
+      const grp = (d.prepare("SELECT rules FROM groups WHERE id = ?").get(gid) as { rules: string } | undefined)?.rules?.trim() ?? "";
+      const m = { ...perms(gid, "default"), ...perms(gid, `guest:${g.id}`) };
+      for (const p of groupAgents(gid)) {
+        if (grp && !(rules.get(p) ?? []).includes(grp)) rules.set(p, [...(rules.get(p) ?? []), grp]);
+        const had = modes.get(p);
+        if (!had) modes.set(p, { ...m });
+        else for (const [a, v] of Object.entries(m)) if (!had[a] || RANK[v] > RANK[had[a]]) had[a] = v;   // two groups: the stricter
+      }
+    }
+    const agents = [...modes.keys()].sort();
+    for (const p of agents) ex("INSERT INTO guest_agents (guest_id, project, rules, full_history, created_at) VALUES (?, ?, ?, 1, ?)", g.id, p, (rules.get(p) ?? []).join("\n\n"), t);
+    const actions = new Set(agents.flatMap((p) => Object.keys(modes.get(p)!)));
+    for (const a of actions) {
+      const vals = new Set(agents.map((p) => modes.get(p)![a]));
+      if (vals.size === 1 && !vals.has(undefined as unknown as string)) ex("INSERT INTO guest_permissions (guest_id, subject, action, mode) VALUES (?, 'default', ?, ?)", g.id, a, [...vals][0]);
+      else for (const p of agents) if (modes.get(p)![a]) ex("INSERT INTO guest_permissions (guest_id, subject, action, mode) VALUES (?, ?, ?, ?)", g.id, `agent:${p}`, a, modes.get(p)![a]);
+    }
+    for (const tok of q<{ id: number }>("SELECT id FROM guest_tokens WHERE guest_id = ?", g.id)) {
+      const tg = q<{ group_id: string }>("SELECT group_id FROM guest_token_groups WHERE token_id = ?", tok.id).map((r) => r.group_id).filter((x) => gids.includes(x));
+      const all = gids.every((x) => tg.includes(x));
+      const mine = [...new Set(tg.flatMap(groupAgents))].sort();
+      ex("UPDATE guest_tokens SET agents = ? WHERE id = ?", all ? null : JSON.stringify(mine), tok.id);
+      const rows: Record<string, string> = {};
+      for (const gid of tg) for (const [a, v] of Object.entries(perms(gid, `token:${tok.id}`))) if (!rows[a] || RANK[v] > RANK[rows[a]]) rows[a] = v;
+      for (const [a, v] of Object.entries(rows)) ex("INSERT INTO guest_permissions (guest_id, subject, action, mode) VALUES (?, ?, ?, ?)", g.id, `token:${tok.id}`, a, v);
+    }
+  }
+  d.exec(`
+  DROP TABLE guest_token_groups;
+  DROP TABLE permissions;
+  DROP TABLE guest_groups;
+  DROP TABLE group_agents;
+  DROP TABLE groups;
+  DELETE FROM settings WHERE key LIKE 'groups.sync.%';
+  `);
+  // the orchestrator gets every guest's snapshot once the server is up (lib/grants.ts, instrumentation.ts)
+  if (q("SELECT 1 AS x FROM guests LIMIT 1").length) ex("INSERT INTO settings (key, value) VALUES ('guests.pushAll', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+}
 
 declare global {
   var __aethDb: DatabaseSync | undefined;
@@ -255,6 +343,7 @@ export function tx<T>(fn: () => T): T {
 
 export const now = () => Math.floor(Date.now() / 1000);
 
+/** `who.group`: what the entry is about besides its actor: `guest:<id>`, or an agent (project) for a guest's message. */
 export function audit(action: string, detail = "", ip?: string, who?: { actor?: string; group?: string | null }) {
   run("INSERT INTO audit (ts, action, detail, ip, actor, group_id) VALUES (?, ?, ?, ?, ?, ?)", now(), action, detail.slice(0, 1000), ip ?? null,
     who?.actor ?? null, who?.group ?? null);

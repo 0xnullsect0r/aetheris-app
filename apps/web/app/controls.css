@@ -64,7 +64,6 @@
 .row-stop:disabled { opacity: 0.45; }
 
 /* a group with no agents yet */
-.g-tree__empty { color: var(--label); font-family: var(--mono); font-size: 0.75rem; padding: var(--space-1) var(--space-4); }
 
 /* "to Andrew" / "to you" beside a message's sender */
 .msg__to, .dt-to { font-family: var(--mono); font-size: var(--text-label); color: var(--label); border: var(--border) solid var(--line); padding: 0 4px; }

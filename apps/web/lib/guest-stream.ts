@@ -1,13 +1,15 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import "server-only";
-import { backendStream, scrub, type RoomEvent } from "@/lib/guest-rooms";
+import { guestBackendStream, scrub, type GuestApiEvent } from "@/lib/guest-api";
+import type { GuestCaller } from "@/lib/guest-auth";
 
 /**
- * A guest's event stream (docs/groups.md): the backend's stream, filtered here to the rooms the caller may see
- * (`group:<gid>` threads; messages, notices and the room's working indicator; nothing internal in them). `allowed()`
- * is asked again on every batch and every RECHECK_MS: a suspended or revoked guest, a removed membership or a
- * revoked token closes the stream (or drops that room) within seconds.
+ * A guest's event stream (docs/guests.md): the orchestrator's stream for this guest (GET /app/v1/guest/stream: their
+ * granted agent threads, already in their view), filtered again here to the agents the caller may use now and to
+ * messages, notices and the working indicator (known fields only). `allowed()` is asked again on every batch and
+ * every RECHECK_MS: a suspended or revoked guest, a removed grant or a revoked token closes the stream (or drops that
+ * agent) within seconds.
  */
 export const RECHECK_MS = Number(process.env.GUEST_RECHECK_MS || 2000);
 
@@ -34,17 +36,15 @@ export function parseFrames(buf: string): { frames: { event?: string; data: stri
 }
 
 /** The frame to pass on for this event, or null. */
-export function filterEvent(e: RoomEvent & { kind?: string }, groups: Set<string>): string | null {
+export function filterEvent(e: GuestApiEvent, agents: Set<string>): string | null {
   if (e.kind === "reset") return `event: reset\ndata: {}\n\n`;
-  // a room (group:<gid>) or one agent's conversation in it (group:<gid>/<project>)
-  const gid = e.thread?.startsWith("group:") ? e.thread.slice(6).split("/")[0] : null;
-  if (!gid || !groups.has(gid)) return null;
   const s = scrub(e);
+  if (!s?.agent || !agents.has(s.agent)) return null;
   if (!s) return null;
   return `${s.id != null ? `id: ${s.id}\n` : ""}event: ${s.kind}\ndata: ${JSON.stringify(s)}\n\n`;
 }
 
-export function guestStream(since: string | null, signal: AbortSignal, allowed: () => string[] | null): Response {
+export function guestStream(c: GuestCaller, since: string | null, signal: AbortSignal, allowed: () => string[] | null): Response {
   const enc = new TextEncoder();
   const ctrl = new AbortController();
   signal.addEventListener("abort", () => ctrl.abort());
@@ -61,13 +61,13 @@ export function guestStream(since: string | null, signal: AbortSignal, allowed: 
         }
       };
       out.enqueue(enc.encode(": connected\n\n"));
-      let groups = allowed();
-      if (!groups) return close();
+      let agents = allowed();
+      if (!agents) return close();
       timer = setInterval(() => {
-        groups = allowed();
-        if (!groups) close();
+        agents = allowed();
+        if (!agents) close();
       }, RECHECK_MS);
-      const res = await backendStream(since && /^\d+$/.test(since) ? since : null, ctrl.signal).catch(() => null);
+      const res = await guestBackendStream(c, since && /^\d+$/.test(since) ? since : null, ctrl.signal).catch(() => null);
       if (!res?.ok || !res.body) {
         out.enqueue(enc.encode(`event: error\ndata: {"error":"backend unreachable"}\n\n`));
         return close();
@@ -79,9 +79,9 @@ export function guestStream(since: string | null, signal: AbortSignal, allowed: 
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          groups = allowed();
-          if (!groups) break;
-          const set = new Set(groups);
+          agents = allowed();
+          if (!agents) break;
+          const set = new Set(agents);
           const p = parseFrames(buf + dec.decode(value, { stream: true }));
           buf = p.rest;
           let chunk = "";

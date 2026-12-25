@@ -65,11 +65,6 @@ const ROUTES: [RegExp, string, Scope | "device"][] = [
   [/^stt$/, "POST", "chat"],
   [/^attachments$/, "POST", "chat"],
   [/^attachments\/att_[0-9a-f]{8,64}$/, "GET", "status"],
-  // Group rooms (docs/groups.md), for the owner; guests reach them only through /api/g/*.
-  [/^groups$/, "GET", "status"],
-  [/^groups\/[a-z0-9][a-z0-9-]{0,39}\/events$/, "GET", "status"],
-  [/^groups\/[a-z0-9][a-z0-9-]{0,39}\/messages$/, "POST", "chat"],
-  [/^groups\/[a-z0-9][a-z0-9-]{0,39}\/attachments\/att_[0-9a-f]{8,64}$/, "GET", "status"],
   // The device channel (docs/protocol.md, "Device channel"): a paired device's own, never a browser's.
   // Reached through /api/device/channel and /api/device/results, which add who the device is.
   [/^device\/channel$/, "GET", "device"],
@@ -187,7 +182,7 @@ export async function forward(req: Request, path: string, device?: Device | null
       headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" },
     });
   }
-  if ((path.startsWith("attachments/") || /^groups\/[^/]+\/attachments\//.test(path)) && res.ok) {
+  if (path.startsWith("attachments/") && res.ok) {
     // Immutable by id; private (only the owner's browser caches it). nosniff: served as the stored type only.
     return new Response(res.body, {
       status: 200,

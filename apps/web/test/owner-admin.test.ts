@@ -63,7 +63,6 @@ async function adminDevice() {
 
 const routes = async () => ({
   devices: await import("@/app/api/devices/route"),
-  groups: await import("@/app/api/groups/route"),
   guests: await import("@/app/api/guests/route"),
   audit: await import("@/app/api/audit/route"),
   instance: await import("@/app/api/owner/instance/route"),
@@ -95,8 +94,6 @@ describe("the admin scope", () => {
     const calls: [string, Promise<Response>][] = [
       ["GET devices", r.devices.GET(req("/api/devices", { headers: h }))],
       ["POST devices", r.devices.POST(req("/api/devices", { headers: h, body: { action: "pair", kind: "desktop" } }))],
-      ["GET groups", r.groups.GET(req("/api/groups", { headers: h }))],
-      ["POST groups", r.groups.POST(req("/api/groups", { headers: h, body: { action: "create", name: "X" } }))],
       ["GET guests", r.guests.GET(req("/api/guests", { headers: h }))],
       ["POST guests", r.guests.POST(req("/api/guests", { headers: h, body: { action: "create", name: "G" } }))],
       ["GET audit", r.audit.GET(req("/api/audit", { headers: h }))],
@@ -112,7 +109,7 @@ describe("the admin scope", () => {
     expect((await r.instance.GET(req("/api/owner/instance"))).status).toBe(401);
   });
 
-  it("a device with admin reads devices, groups, guests, the audit log and the instance facts", async () => {
+  it("a device with admin reads devices, guests, the audit log and the instance facts", async () => {
     const d = await adminDevice();
     const r = await routes();
     const h = bearer(d.token);
@@ -123,7 +120,6 @@ describe("the admin scope", () => {
     // No token or token hash ever leaves in the list.
     expect(JSON.stringify(list)).not.toContain(d.token);
     expect(Object.keys(list[0])).not.toContain("token_hash");
-    expect((await r.groups.GET(req("/api/groups", { headers: h }))).status).toBe(200);
     expect((await r.guests.GET(req("/api/guests", { headers: h }))).status).toBe(200);
     expect((await r.audit.GET(req("/api/audit", { headers: h }))).status).toBe(200);
     const csv = await r.audit.GET(req("/api/audit?format=csv", { headers: h }));
@@ -202,18 +198,16 @@ describe("the admin scope", () => {
     expect((await ok.json()).device.scopes).toContain("admin");
   });
 
-  it("guests and groups: an admin device passes the fresh check; a browser still needs it", async () => {
+  it("guests: an admin device passes the fresh check; a browser still needs it", async () => {
     const d = await adminDevice();
     const r = await routes();
     const h = bearer(d.token);
-    const g = await r.groups.POST(req("/api/groups", { headers: h, body: { action: "create", name: "Dad", id: "dad" } }));
-    expect(g.status).toBe(200);
-    expect((await r.groups.POST(req("/api/groups", { headers: h, body: { action: "rules", gid: "dad", rules: "be kind" } }))).status).toBe(200);
-    const c = await r.guests.POST(req("/api/guests", { headers: h, body: { action: "create", name: "Guest", groups: ["dad"] } }));
+    const c = await r.guests.POST(req("/api/guests", { headers: h, body: { action: "create", name: "Guest", agents: ["launcher"] } }));
     expect(c.status).toBe(200);
     const cj = await c.json();
     expect(cj.invite.url).toMatch(/\/invite\//);
-    const t = await r.guests.POST(req("/api/guests", { headers: h, body: { action: "token-create", id: cj.id, name: "Their Claude", groups: ["dad"] } }));
+    expect((await r.guests.POST(req("/api/guests", { headers: h, body: { action: "rules", id: cj.id, rules: "be kind" } }))).status).toBe(200);
+    const t = await r.guests.POST(req("/api/guests", { headers: h, body: { action: "token-create", id: cj.id, name: "Their Claude", agents: null } }));
     expect(t.status).toBe(200);
     const tok = (await t.json()).token as string;
     expect(tok).toMatch(/^agt_/);
@@ -223,10 +217,10 @@ describe("the admin scope", () => {
     expect(JSON.stringify(audit)).not.toContain(tok);
     expect(JSON.stringify(audit)).not.toContain(cj.invite.url.split("/invite/")[1]);
     expect(audit.rows.find((x: { action: string }) => x.action === "guest.token_created").actor).toBe(`device:${d.device.id}`);
-    expect(audit.rows.find((x: { action: string }) => x.action === "group.created").actor).toBe(`device:${d.device.id}`);
+    expect(audit.rows.find((x: { action: string }) => x.action === "guest.created").actor).toBe(`device:${d.device.id}`);
     // The owner's browser without a recent re-auth: still 403 {reauth}.
     jar.cookie = cookieOf(await (await import("@/app/api/auth/login/route")).POST(req("/api/auth/login", { body: { password: PASSWORD } })));
-    const b = await r.groups.POST(req("/api/groups", { body: { action: "rules", gid: "dad", rules: "x" } }));
+    const b = await r.guests.POST(req("/api/guests", { body: { action: "rules", id: cj.id, rules: "x" } }));
     expect(b.status).toBe(403);
     expect((await b.json()).reauth).toBe(true);
   });
@@ -241,20 +235,24 @@ describe("the admin scope", () => {
     expect(await requireFresh(req("/x", { headers: bearer(d.token) }))).toBeNull();
   });
 
-  it("threads?rooms=1 from a device includes the group rooms; without it, the plain list", async () => {
+  it("threads?shares=1 (or the old rooms=1) from a device marks agents shared with guests; no rooms; without it, the plain list", async () => {
     const d = await pair();
     jar.cookie = undefined;
-    (await import("@/lib/groups")).createGroup("Dad", "dad");
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ threads: [{ id: "main", kind: "main" }, { id: "project:cei", kind: "project", project: "cei" }, { id: "project:other", kind: "project", project: "other" }] }), { status: 200, headers: { "content-type": "application/json" } }));
+    const g = (await import("@/lib/guests")).createGuest("Andrew");
+    (await import("@/lib/grants")).setGuestAgents(g.id, ["cei"]);
     const plain = await (await api("threads", bearer(d.token))).json();
-    expect(plain.threads.map((t: { id: string }) => t.id)).toEqual(["main"]);
-    const rooms = await (await api("threads?rooms=1", bearer(d.token))).json();
-    expect(rooms.threads.map((t: { id: string }) => t.id)).toEqual(["main", "group:dad"]);
+    expect(plain.threads.some((t: { shared_with?: string[] }) => t.shared_with)).toBe(false);
+    for (const q of ["threads?shares=1", "threads?rooms=1"]) {
+      const marked = await (await api(q, bearer(d.token))).json();
+      expect(marked.threads.map((t: { id: string; shared_with?: string[] }) => [t.id, t.shared_with ?? null])).toEqual([["main", null], ["project:cei", ["Andrew"]], ["project:other", null]]);
+    }
   });
 
   it("the proxy lets a Bearer token reach the admin handlers; without one, the cookie gate stands", async () => {
     const { proxy } = await import("@/proxy");
     const at = (p: string, h: Record<string, string> = {}) => proxy(new NextRequest(`http://aetheris.test${p}`, { headers: h }));
-    for (const p of ["/api/devices", "/api/groups", "/api/guests", "/api/audit", "/api/owner/instance"]) {
+    for (const p of ["/api/devices", "/api/guests", "/api/audit", "/api/owner/instance"]) {
       expect((await at(p, bearer("adv_x"))).status, p).toBe(200);
       expect((await at(p)).status, p).toBe(401);
     }

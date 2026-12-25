@@ -98,13 +98,13 @@ export interface Message {
   failed?: boolean;
   urgency?: string;
   attachments: Attachment[];
-  /** Group rooms (docs/groups.md): who wrote it ("Guest A", "Ari", "Launcher (agent)") and what kind of sender. */
+  /** Guests in agent threads (docs/guests.md): who wrote it ("Guest A", "Ari", "Launcher (agent)") and what kind of sender. */
   senderTag?: string;
   actorType?: "owner" | "guest" | "guest_agent" | "agent" | "aetheris";
   /** The sender's id and name (`actor`), when the backend sends them. */
   actorId?: string;
   actorName?: string;
-  /** Rooms: who it was addressed to (`to`: an agent, `aetheris` or `room`; `addresses`: names; `to_all`). */
+  /** Whom it was addressed to (`to`; `addresses`: guests' addresses a ping names; `to_all` from the rooms era). */
   to?: string;
   addresses?: string[];
   toAll?: boolean;
@@ -473,8 +473,8 @@ function namesOf(v: unknown): string[] | undefined {
 }
 
 /**
- * In a room (or the owner's project thread, for a guest's message relayed there: source `group`), a message someone
- * other than the owner wrote shows as theirs, not "You".
+ * In an agent's thread, a guest's message (source `group`) or anyone else's who isn't the owner shows as theirs, not
+ * "You" (docs/guests.md).
  */
 export const fromOthers = (m: Pick<Message, "actorType"> & Partial<Pick<Message, "source">>) =>
   m.actorType === "guest" || m.actorType === "guest_agent" || (m.source === "group" && !!m.actorType && m.actorType !== "owner");
@@ -486,8 +486,14 @@ export function senderLabel(m: Pick<Message, "senderTag" | "actorName" | "actorT
 }
 
 /**
+ * `to` values that aren't a target to show: the old rooms' "room" and the composer's "worker"; the orchestrator's
+ * "agent" (a guest's message for the thread's agent) and "people" (a note to people: `addresses` names them).
+ */
+const NO_TARGET = new Set(["room", "worker", "agent", "people"]);
+
+/**
  * The small "to …" tag on a message: "to Sam", "to Sam's Claude", or "to you" when it names the viewer (the
- * owner, or a guest by name). From `reply_to`; for a room message without it, from `to_all` / `addresses` / `to`.
+ * owner, or a guest by name). From `reply_to`; without it, from `to_all` / `addresses` (a ping) / `to`.
  */
 export function toTag(m: Pick<Message, "replyTo" | "to" | "addresses" | "toAll" | "actorType"> & Partial<Pick<Message, "toNames">>, viewer?: { guest?: string } | null): string | null {
   const isViewer = (p: Party) => (viewer?.guest ? p.type === "guest" && p.name === viewer.guest : p.type === "owner");
@@ -496,17 +502,17 @@ export function toTag(m: Pick<Message, "replyTo" | "to" | "addresses" | "toAll" 
   if (m.toAll) return "to everyone";
   if (m.toNames?.length) return `to ${m.toNames.join(", ")}`;
   if (m.addresses?.length) return `to ${m.addresses.join(", ")}`;
-  if (m.to && m.to !== "room" && m.to !== "worker") return `to ${m.to === "aetheris" ? "Aetheris" : m.to}`;
+  if (m.to && !NO_TARGET.has(m.to)) return `to ${m.to === "aetheris" ? "Aetheris" : m.to}`;
   return null;
 }
 
 /**
  * The display names of whom a message was addressed to, from its raw ids (`addresses`, else `to`): an agent's project id
- * → its title, a member's address ("andrew", "andrew-claude") → "Andrew", "Andrew's Claude". `nameOf` answers what the
- * app knows; an id it doesn't know stays as it is. Undefined when there is nothing to name (no addressing, the room).
+ * → its title, a guest's address ("andrew", "andrew-claude") → "Andrew", "Andrew's Claude". `nameOf` answers what the
+ * app knows; an id it doesn't know stays as it is. Undefined when there is nothing to name (no addressing).
  */
 export function targetNames(m: Pick<Message, "to" | "addresses">, nameOf: (id: string) => string | undefined): string[] | undefined {
-  const ids = m.addresses?.length ? m.addresses : m.to && m.to !== "room" && m.to !== "worker" ? m.to.split(",").map((x) => x.trim()).filter(Boolean) : [];
+  const ids = m.addresses?.length ? m.addresses : m.to && !NO_TARGET.has(m.to) ? m.to.split(",").map((x) => x.trim()).filter(Boolean) : [];
   if (!ids.length) return undefined;
   return ids.map((id) => nameOf(id) ?? (id === "aetheris" ? "Aetheris" : id));
 }

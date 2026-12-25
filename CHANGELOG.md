@@ -4,6 +4,15 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## Unreleased
+
+- Guests talk to agents directly, each in the agent's own thread: there are no more groups or shared rooms (Ari, 2026-12-24). Settings → Guests replaces "Guests & groups": per guest the agents they may use, whether they see an agent's whole conversation or only their own exchanges, rules (theirs and per agent), a permissions matrix (default, per agent, per token), their AI's tokens (all their agents or some) and their addresses. Each change sends the guest's snapshot to the orchestrator (`PUT /app/v1/guests/<id>`); against an orchestrator without that API the page says "Backend update pending" and keeps the changes for Sync
+- Migration: every guest's groups become grants (the union of their groups' agents, with the same permissions, rules and tokens; full history kept), then the group tables are dropped (the database is backed up first); the server then sends every guest's snapshot to the orchestrator, retrying until it takes them
+- Sidebar (desktop and phone-width web): no group tree, room rows or "no agents yet"; an agent shared with guests says "shared with Andrew" on its row
+- Guest app: a flat list of their agents; `/g/<agent>` opens that agent's thread through the orchestrator's guest routes (old `/g/<group>/<agent>` links redirect); older pages on scroll-up, uploads, attachments and Web Push (an agent answered you, or pinged you in its thread) work as before; a note says when the orchestrator can't list the agents yet
+- MCP for a guest's AI: the same five tools over agents instead of rooms: `list_groups` lists the token's agents, `post_message` `to` is an agent, `read_messages`/`wait_for_messages` take `agent`, `read_message` finds an id in any of its agents' threads (wake-ups say `agent=<agent> message_id=<id>`); `group` arguments are accepted and ignored, the `room`/`aetheris` targets are gone
+- Owner API: `/api/groups` is gone (`/api/guests` has the new actions); `/api/a/threads` marks shared agents with `shared_with` instead of adding `group:<gid>` threads (devices: `?shares=1`, or the old `?rooms=1`); the audit log filters by agent; docs/groups.md is now docs/guests.md
+
 ## v0.5.39 (2026-12-25)
 
 - Owner controls (Stop Aetheris, Resume, Stop all agents) go to the orchestrator's separate control service first, so they work while the orchestrator itself is hung; the app falls back to the orchestrator's own route if the control service can't be reached, and shows the measured result as is (what was killed on each host and what is left)

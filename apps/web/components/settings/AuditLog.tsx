@@ -5,13 +5,13 @@
 import { useEffect, useState } from "react";
 import type { AuditRow } from "@/lib/audit-log";
 
-/** Settings → Audit: who did what, filterable by guest and group, with a CSV export. */
-export function AuditLog({ guests, groups }: { guests: { id: number; name: string }[]; groups: { id: string; name: string }[] }) {
+/** Settings → Audit: who did what, filterable by guest and agent, with a CSV export. */
+export function AuditLog({ guests, agents }: { guests: { id: number; name: string }[]; agents: { id: string; name: string }[] }) {
   const [guest, setGuest] = useState("");
   const [group, setGroup] = useState("");
   const [rows, setRows] = useState<AuditRow[] | null>(null);
   const [more, setMore] = useState(true);
-  const q = (extra: Record<string, string> = {}) => new URLSearchParams({ ...(guest ? { guest } : {}), ...(group ? { group } : {}), ...extra }).toString();
+  const q = (extra: Record<string, string> = {}) => new URLSearchParams({ ...(guest ? { guest } : {}), ...(group ? { agent: group } : {}), ...extra }).toString();
   useEffect(() => {
     setRows(null);
     void fetch(`/api/audit?${q()}`, { cache: "no-store" }).then(async (r) => {
@@ -39,23 +39,23 @@ export function AuditLog({ guests, groups }: { guests: { id: number; name: strin
           <option value="">Everyone</option>
           {guests.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
         </select>
-        <select className="field-input" aria-label="Group" value={group} onChange={(e) => setGroup(e.target.value)}>
-          <option value="">All groups</option>
-          {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+        <select className="field-input" aria-label="Agent" value={group} onChange={(e) => setGroup(e.target.value)}>
+          <option value="">All agents</option>
+          {agents.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
         </select>
         <a className="btn btn-secondary" href={`/api/audit?${q({ format: "csv" })}`}>Export CSV</a>
       </div>
       {rows == null ? <p className="text-paper">Loading…</p> : rows.length === 0 ? <p className="text-paper">Nothing logged for this filter.</p> : (
         <div className="overflow-x-auto">
           <table className="matrix" data-testid="audit">
-            <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">Who</th><th scope="col">Group</th><th scope="col">Detail</th><th scope="col">Address</th></tr></thead>
+            <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">Who</th><th scope="col">Agent</th><th scope="col">Detail</th><th scope="col">Address</th></tr></thead>
             <tbody>
               {rows.map((r, i) => (
                 <tr key={`${r.ts}-${i}`}>
                   <td className="mono">{new Date(r.ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" })}</td>
                   <td className="mono">{r.action}{r.source === "backend" ? " ·b" : ""}</td>
                   <td>{name(r.actor)}</td>
-                  <td>{groups.find((g) => g.id === r.group)?.name ?? r.group ?? ""}</td>
+                  <td>{agents.find((g) => g.id === r.group)?.name ?? r.group ?? ""}</td>
                   <td>{r.detail}</td>
                   <td className="mono">{r.ip ?? ""}</td>
                 </tr>

@@ -34,7 +34,7 @@ as it streams, then one line you can tap to see every tool call, command and out
 | [docs/wakeword.md](docs/wakeword.md) | The wake-word model, its results and licence, and how to train your own on your voice |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | The assistant role, wake-word permissions, crashes, pairing, notifications |
 | [docs/protocol.md](docs/protocol.md) | The API between the apps and the brain |
-| [docs/groups.md](docs/groups.md), [docs/guest-agent.md](docs/guest-agent.md) | Guests and agent groups: shared rooms, invites, permissions; a guest's own AI through MCP |
+| [docs/guests.md](docs/guests.md), [docs/guest-agent.md](docs/guest-agent.md) | Guests: the agents granted to them (each in its own thread), invites, permissions, pings; a guest's own AI through MCP |
 | [docs/push.md](docs/push.md), [docs/wear.md](docs/wear.md) | Notifications through UnifiedPush; the watch |
 | [docs/PLAN-ASSISTANT.md](docs/PLAN-ASSISTANT.md), [docs/PLAN-WAKE-QUIET.md](docs/PLAN-WAKE-QUIET.md) | Design records for the assistant (with the M0 spike results) and the quiet-speech model |
 | [CHANGELOG.md](CHANGELOG.md) | Every release |

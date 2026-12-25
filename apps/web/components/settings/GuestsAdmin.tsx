@@ -7,22 +7,15 @@ import { useState } from "react";
 import { postJson } from "@/components/api";
 import { passkeyError } from "@/components/passkey-client";
 
-/** Settings → Guests & groups (docs/groups.md): groups, guests, their agent tokens, and permissions. */
+/**
+ * Settings → Guests (docs/guests.md): each guest, the agents granted to them (they talk to each in its own thread),
+ * whether they see an agent's whole conversation, rules, permissions, and their AI's tokens.
+ */
 
 type Mode = "allow" | "ask" | "deny";
 type Perms = Record<string, Partial<Record<string, Mode>>>;
-interface Group {
-  id: string;
-  name: string;
-  rules: string;
-  default_agent: string | null;
-  parent_id: string | null;
-  agents: string[];
-  members: { id: number; name: string; status: string }[];
-  permissions: Perms;
-  sync: { ok: boolean; at: number; error?: string } | null;
-}
-interface Token { id: number; name: string; status: string; groups: string[]; last_used: number | null; expires_at: number | null }
+interface Grant { project: string; rules: string; full_history: boolean }
+interface Token { id: number; name: string; status: string; agents: string[] | null; last_used: number | null; expires_at: number | null }
 interface Guest {
   id: number;
   name: string;
@@ -31,17 +24,21 @@ interface Guest {
   last_seen: number | null;
   has_password: boolean;
   passkeys: number;
-  groups: string[];
+  agents: Grant[];
+  rules: string;
+  permissions: Perms;
+  addresses: { id: string; kind: string; name: string }[];
   invite: { expires_at: number } | null;
   tokens: Token[];
+  sync: { ok: boolean; at: number; error?: string; pending?: boolean } | null;
 }
 export interface AdminState {
-  groups: Group[];
   guests: Guest[];
   projects: { project: string; title: string; archived: boolean }[];
   actions: string[];
   builtin: Record<string, Mode>;
-  clashes: string[];
+  /** The orchestrator's guests API: "pending" until it is updated (older than 2026-12-24), "down" when unreachable. */
+  backend: "ok" | "pending" | "down";
 }
 
 const when = (ts: number | null) => (ts ? new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "never");
@@ -88,7 +85,7 @@ export function GuestsAdmin({ initial }: { initial: AdminState }) {
       return null;
     }
     if (r.data.state) setS(r.data.state as AdminState);
-    if (done) setMsg(r.data.synced === false ? `${done} (not yet sent to the backend: see the group's status)` : done);
+    if (done) setMsg(r.data.synced === false ? `${done} (saved; not yet on the orchestrator: see the guest's status)` : done);
     return r.data;
   }
 
@@ -123,11 +120,19 @@ export function GuestsAdmin({ initial }: { initial: AdminState }) {
     retry?.();
   }
 
-  const G = (body: Record<string, unknown>, done?: string) => act("/api/groups", body, done);
   const U = (body: Record<string, unknown>, done?: string) => act("/api/guests", body, done);
 
   return (
     <div>
+      {s.backend !== "ok" ? (
+        <div className="card mb-6" role="status" data-testid="backend-pending">
+          <p className="font-bold">{s.backend === "pending" ? "Backend update pending" : "The orchestrator can't be reached"}</p>
+          <p className="text-paper text-sm">{s.backend === "pending"
+            ? "The orchestrator doesn't have the guests API yet (it still has group rooms). Changes are saved here and sent once it is updated; Sync all sends them again."
+            : "Changes are saved here and sent when it's back; Sync all sends them again."}</p>
+          <button type="button" className="btn btn-secondary self-start mt-2" disabled={busy} onClick={() => U({ action: "sync" }, "Sent")}>Sync all</button>
+        </div>
+      ) : null}
       {msg ? <p className="ok-text mb-4" role="status">{msg}</p> : null}
       {err ? <p className="err mb-4" role="alert">{err}</p> : null}
       {pw.open ? (
@@ -150,113 +155,45 @@ export function GuestsAdmin({ initial }: { initial: AdminState }) {
         </div>
       ) : null}
 
-      {s.clashes.length ? (
-        <div className="card mb-6" role="alert">
-          <p className="err font-bold">One agent can be in only one of a person&apos;s groups. Fix these by removing the agent from one group:</p>
-          <ul className="text-sm">{s.clashes.map((c) => <li key={c}>{c}</li>)}</ul>
-        </div>
-      ) : null}
-      <Section label="Groups">
-        <NewGroup busy={busy} onCreate={(name) => G({ action: "create", name }, `Group ${name} created`)} />
-        {s.groups.length === 0 ? <p className="text-paper">No groups yet. A group is a set of agents with one shared room.</p> : null}
-        {s.groups.map((g) => (
-          <GroupCard key={g.id} g={g} groups={s.groups} projects={s.projects} busy={busy} G={G} />
-        ))}
-      </Section>
-
       <Section label="Guests">
-        <NewGuest busy={busy} groups={s.groups} onCreate={async (name, email, groups) => {
-          const r = await U({ action: "create", name, email: email || undefined, groups }, `${name} added`);
+        <NewGuest busy={busy} projects={s.projects} onCreate={async (name, email, agents) => {
+          const r = await U({ action: "create", name, email: email || undefined, agents }, `${name} added`);
           const inv = r?.invite as { url: string } | undefined;
           if (inv) setSecret({ title: `Invite link for ${name} (single use, 7 days)`, value: inv.url });
         }} />
+        {s.guests.length === 0 ? <p className="text-paper">No guests yet. A guest talks to the agents you grant them, each in its own thread.</p> : null}
         {s.guests.map((g) => (
-          <GuestCard key={g.id} g={g} groups={s.groups} busy={busy} U={U} onSecret={setSecret} />
-        ))}
-      </Section>
-
-      <Section label="Permissions">
-        <p className="text-paper text-sm">What a guest&apos;s request may make an agent do. Empty cells inherit: a guest from the group default, the group default from the built-in one. Ask pauses for your approval; deny is blocked.</p>
-        {s.groups.map((g) => (
-          <Matrix key={g.id} g={g} guests={s.guests} actions={s.actions} builtin={s.builtin} busy={busy}
-            onSet={(subject, perm, mode) => G({ action: "permission", gid: g.id, subject, perm, mode }, "Saved")} />
+          <GuestCard key={g.id} g={g} projects={s.projects} actions={s.actions} builtin={s.builtin} busy={busy} U={U} onSecret={setSecret} />
         ))}
       </Section>
     </div>
   );
 }
 
-function NewGroup({ busy, onCreate }: { busy: boolean; onCreate: (name: string) => void }) {
-  const [name, setName] = useState("");
-  return (
-    <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) { onCreate(name.trim()); setName(""); } }}>
-      <input className="field-input flex-1" placeholder="New group name" aria-label="New group name" value={name} onChange={(e) => setName(e.target.value)} />
-      <button className="btn btn-primary" disabled={busy || !name.trim()}>Create group</button>
-    </form>
-  );
-}
-
-function GroupCard({ g, groups, projects, busy, G }: { g: Group; groups: Group[]; projects: AdminState["projects"]; busy: boolean; G: (b: Record<string, unknown>, done?: string) => Promise<unknown> }) {
-  const [name, setName] = useState(g.name);
-  const [rules, setRules] = useState(g.rules);
+function AgentPicker({ chosen, projects, busy, onChange }: { chosen: string[]; projects: AdminState["projects"]; busy: boolean; onChange: (next: string[]) => void }) {
   const [extra, setExtra] = useState("");
   const known = new Map(projects.map((p) => [p.project, p]));
-  const choices = [...new Set([...projects.filter((p) => !p.archived).map((p) => p.project), ...g.agents])];
-  const toggle = (p: string) => G({ action: "agents", gid: g.id, projects: g.agents.includes(p) ? g.agents.filter((x) => x !== p) : [...g.agents, p] }, "Agents saved");
+  const choices = [...new Set([...projects.filter((p) => !p.archived).map((p) => p.project), ...chosen])];
   return (
-    <div className="card flex flex-col gap-3" data-group={g.id}>
-      <div className="flex flex-wrap gap-2 items-center">
-        <input className="field-input flex-1 min-w-48" aria-label="Group name" value={name} onChange={(e) => setName(e.target.value)} />
-        <button type="button" className="btn btn-secondary" disabled={busy || name.trim() === g.name || !name.trim()} onClick={() => G({ action: "rename", gid: g.id, name: name.trim() }, "Renamed")}>Rename</button>
-        <span className="mono text-sm text-paper">{g.id}</span>
+    <div>
+      <div className="flex flex-wrap gap-2">
+        {choices.map((p) => (
+          <label key={p} className="chip-check">
+            <input type="checkbox" checked={chosen.includes(p)} disabled={busy} onChange={() => onChange(chosen.includes(p) ? chosen.filter((x) => x !== p) : [...chosen, p])} />
+            <span>{known.get(p)?.title ?? p}{known.has(p) ? "" : " (not set up yet)"}</span>
+          </label>
+        ))}
       </div>
-      <div>
-        <p className="field__label">Agents</p>
-        <div className="flex flex-wrap gap-2">
-          {choices.map((p) => (
-            <label key={p} className="chip-check">
-              <input type="checkbox" checked={g.agents.includes(p)} disabled={busy} onChange={() => toggle(p)} />
-              <span>{known.get(p)?.title ?? p}{known.has(p) ? "" : " (not set up yet)"}</span>
-            </label>
-          ))}
-        </div>
-        <form className="flex gap-2 mt-2" onSubmit={(e) => { e.preventDefault(); const k = extra.trim(); if (k) { G({ action: "agents", gid: g.id, projects: [...g.agents, k] }, "Agent added"); setExtra(""); } }}>
-          <input className="field-input flex-1 mono" placeholder="Add by project key (it can come online later)" aria-label="Project key" value={extra} onChange={(e) => setExtra(e.target.value)} />
-          <button className="btn btn-secondary" disabled={busy || !extra.trim()}>Add</button>
-        </form>
-      </div>
-      <label className="field">
-        <span className="field__label">Inside group (a subgroup shows nested in its parent in guests&apos; left nav)</span>
-        <select className="field-input" value={g.parent_id ?? ""} disabled={busy} onChange={(e) => G({ action: "parent", gid: g.id, parent: e.target.value || null }, "Saved")}>
-          <option value="">None (top level)</option>
-          {groups.filter((x) => x.id !== g.id).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-        </select>
-      </label>
-      <label className="field">
-        <span className="field__label">Default agent (gets messages that name nobody)</span>
-        <select className="field-input" value={g.default_agent ?? ""} disabled={busy} onChange={(e) => G({ action: "default", gid: g.id, project: e.target.value || null }, "Default agent saved")}>
-          <option value="">{g.agents.length === 1 ? `Only agent (${g.agents[0]})` : "None: unaddressed messages stay in the room"}</option>
-          {g.agents.map((p) => <option key={p} value={p}>{known.get(p)?.title ?? p}</option>)}
-        </select>
-      </label>
-      <label className="field">
-        <span className="field__label">Group rules (only for this group&apos;s conversations; your global rules apply too)</span>
-        <textarea className="field-input" rows={4} value={rules} onChange={(e) => setRules(e.target.value)} />
-      </label>
-      <div className="flex flex-wrap gap-2 items-center">
-        <button type="button" className="btn btn-secondary" disabled={busy || rules === g.rules} onClick={() => G({ action: "rules", gid: g.id, rules }, "Rules saved")}>Save rules</button>
-        <span className="text-sm text-paper">Members: {g.members.length ? g.members.map((m) => m.name + (m.status === "active" ? "" : ` (${m.status})`)).join(", ") : "none"}</span>
-      </div>
-      <div className="flex flex-wrap gap-2 items-center text-sm">
-        {g.sync ? (g.sync.ok ? <span className="text-paper">Sent to the backend {when(g.sync.at)}</span> : <span className="err">Not sent to the backend: {g.sync.error}</span>) : <span className="text-paper">Not sent yet</span>}
-        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => G({ action: "sync", gid: g.id }, "Sent")}>Sync</button>
-        <button type="button" className="btn btn-danger ml-auto" disabled={busy} onClick={() => { if (confirm(`Delete the group ${g.name}? Members lose access; the room's history is archived, the agents are untouched.`)) G({ action: "delete", gid: g.id }, "Group deleted"); }}>Delete group</button>
+      <div className="flex gap-2 mt-2">
+        <input className="field-input flex-1 mono" placeholder="Add by project key (it can come online later)" aria-label="Project key" value={extra} onChange={(e) => setExtra(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const k = extra.trim(); if (k) { onChange([...chosen, k]); setExtra(""); } } }} />
+        <button type="button" className="btn btn-secondary" disabled={busy || !extra.trim()} onClick={() => { onChange([...chosen, extra.trim()]); setExtra(""); }}>Add</button>
       </div>
     </div>
   );
 }
 
-function NewGuest({ busy, groups, onCreate }: { busy: boolean; groups: Group[]; onCreate: (name: string, email: string, groups: string[]) => void }) {
+function NewGuest({ busy, projects, onCreate }: { busy: boolean; projects: AdminState["projects"]; onCreate: (name: string, email: string, agents: string[]) => void }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [pick, setPick] = useState<string[]>([]);
@@ -266,24 +203,21 @@ function NewGuest({ busy, groups, onCreate }: { busy: boolean; groups: Group[]; 
         <input className="field-input flex-1 min-w-40" placeholder="Guest's name (their sender tag)" aria-label="Guest's name" value={name} onChange={(e) => setName(e.target.value)} />
         <input className="field-input flex-1 min-w-40" placeholder="Email (optional, for you)" aria-label="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
       </div>
-      <div className="flex flex-wrap gap-2">
-        {groups.map((g) => (
-          <label key={g.id} className="chip-check">
-            <input type="checkbox" checked={pick.includes(g.id)} onChange={() => setPick(pick.includes(g.id) ? pick.filter((x) => x !== g.id) : [...pick, g.id])} />
-            <span>{g.name}</span>
-          </label>
-        ))}
-      </div>
+      <p className="field__label">Agents they may talk to</p>
+      <AgentPicker chosen={pick} projects={projects} busy={busy} onChange={setPick} />
       <button className="btn btn-primary self-start" disabled={busy || !name.trim()}>Add guest and make an invite link</button>
     </form>
   );
 }
 
-function GuestCard({ g, groups, busy, U, onSecret }: { g: Guest; groups: Group[]; busy: boolean; U: (b: Record<string, unknown>, done?: string) => Promise<Record<string, unknown> | null>; onSecret: (s: { title: string; value: string }) => void }) {
+function GuestCard({ g, projects, actions, builtin, busy, U, onSecret }: { g: Guest; projects: AdminState["projects"]; actions: string[]; builtin: Record<string, Mode>; busy: boolean; U: (b: Record<string, unknown>, done?: string) => Promise<Record<string, unknown> | null>; onSecret: (s: { title: string; value: string }) => void }) {
   const [tokName, setTokName] = useState(`${g.name}'s Claude`);
-  const [tokGroups, setTokGroups] = useState<string[]>(g.groups);
+  const [tokAll, setTokAll] = useState(true);
+  const [tokAgents, setTokAgents] = useState<string[]>([]);
   const [ttl, setTtl] = useState("");
-  const name = (id: string) => groups.find((x) => x.id === id)?.name ?? id;
+  const [rules, setRules] = useState(g.rules);
+  const title = (p: string) => projects.find((x) => x.project === p)?.title ?? p;
+  const granted = g.agents.map((a) => a.project);
   return (
     <div className="card flex flex-col gap-3" data-guest={g.id}>
       <div className="flex flex-wrap gap-2 items-baseline">
@@ -291,15 +225,21 @@ function GuestCard({ g, groups, busy, U, onSecret }: { g: Guest; groups: Group[]
         <span className={g.status === "active" ? "text-paper text-sm" : "err text-sm"}>{g.status}</span>
         <span className="text-paper text-sm">last seen {when(g.last_seen)} · {g.passkeys} passkey{g.passkeys === 1 ? "" : "s"}{g.has_password ? " · password" : ""}{g.email ? ` · ${g.email}` : ""}</span>
       </div>
-      <div className="flex flex-wrap gap-2">
-        {groups.map((x) => (
-          <label key={x.id} className="chip-check">
-            <input type="checkbox" checked={g.groups.includes(x.id)} disabled={busy || g.status === "revoked"}
-              onChange={() => U({ action: "groups", id: g.id, groups: g.groups.includes(x.id) ? g.groups.filter((y) => y !== x.id) : [...g.groups, x.id] }, "Groups saved")} />
-            <span>{x.name}</span>
-          </label>
-        ))}
+      <p className="text-paper text-sm">Addresses (an agent pings them in its own thread: &quot;To: {g.addresses.map((a) => a.id).join(", ")}&quot;): {g.addresses.map((a) => `${a.id} → ${a.name}`).join(" · ")}</p>
+      <div>
+        <p className="field__label">Agents ({granted.length})</p>
+        <AgentPicker chosen={granted} projects={projects} busy={busy || g.status === "revoked"} onChange={(next) => U({ action: "agents", id: g.id, projects: next }, "Agents saved")} />
       </div>
+      {g.agents.length ? (
+        <div className="flex flex-col gap-2">
+          {g.agents.map((a) => <GrantRow key={a.project} g={g} a={a} title={title(a.project)} busy={busy} U={U} />)}
+        </div>
+      ) : null}
+      <label className="field">
+        <span className="field__label">Rules for {g.name} (all their conversations; your global rules apply too)</span>
+        <textarea className="field-input" rows={3} value={rules} onChange={(e) => setRules(e.target.value)} />
+      </label>
+      <button type="button" className="btn btn-secondary self-start" disabled={busy || rules === g.rules} onClick={() => U({ action: "rules", id: g.id, rules }, "Rules saved")}>Save rules</button>
       <div className="flex flex-wrap gap-2 items-center">
         <button type="button" className="btn btn-secondary" disabled={busy} onClick={async () => {
           const r = await U({ action: "invite", id: g.id }, "New invite link made");
@@ -309,7 +249,7 @@ function GuestCard({ g, groups, busy, U, onSecret }: { g: Guest; groups: Group[]
         {g.invite ? <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => U({ action: "revoke-invite", id: g.id }, "Invite link revoked")}>Revoke invite link</button> : null}
         {g.status === "active" ? <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => U({ action: "suspend", id: g.id }, `${g.name} suspended`)}>Suspend</button> : null}
         {g.status === "suspended" ? <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => U({ action: "reactivate", id: g.id }, `${g.name} reactivated`)}>Reactivate</button> : null}
-        {g.status !== "revoked" ? <button type="button" className="btn btn-danger" disabled={busy} onClick={() => { if (confirm(`Revoke ${g.name}? Signed out everywhere; passkeys, password, invites, groups and agent tokens removed. Room history stays.`)) U({ action: "revoke", id: g.id }, `${g.name} revoked`); }}>Revoke</button> : null}
+        {g.status !== "revoked" ? <button type="button" className="btn btn-danger" disabled={busy} onClick={() => { if (confirm(`Revoke ${g.name}? Signed out everywhere; passkeys, password, invites, agents and agent tokens removed. What they wrote stays in the agents' threads.`)) U({ action: "revoke", id: g.id }, `${g.name} revoked`); }}>Revoke</button> : null}
       </div>
       {g.invite ? <p className="text-paper text-sm">An invite link is open until {when(g.invite.expires_at)}.</p> : null}
       <div className="flex flex-col gap-2">
@@ -318,40 +258,70 @@ function GuestCard({ g, groups, busy, U, onSecret }: { g: Guest; groups: Group[]
           <div key={t.id} className="flex flex-wrap gap-2 items-center text-sm" data-token={t.id}>
             <span className="font-bold">{t.name}</span>
             <span className={t.status === "active" ? "text-paper" : "err"}>{t.status}</span>
-            <span className="text-paper">{t.groups.map(name).join(", ") || "no groups"} · last used {when(t.last_used)}{t.expires_at ? ` · expires ${when(t.expires_at)}` : ""}</span>
+            <span className="text-paper">{t.agents == null ? "all their agents" : t.agents.map(title).join(", ") || "no agents"} · last used {when(t.last_used)}{t.expires_at ? ` · expires ${when(t.expires_at)}` : ""}</span>
             {t.status === "active" ? <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => U({ action: "token-revoke", token: t.id }, "Token revoked")}>Revoke</button> : null}
           </div>
         ))}
-        {g.status === "active" && g.groups.length ? (
+        {g.status === "active" && granted.length ? (
           <form className="flex flex-wrap gap-2 items-center" onSubmit={async (e) => {
             e.preventDefault();
-            const r = await U({ action: "token-create", id: g.id, name: tokName, groups: tokGroups.filter((x) => g.groups.includes(x)), ttlDays: ttl ? Number(ttl) : null }, "Token made");
+            const r = await U({ action: "token-create", id: g.id, name: tokName, agents: tokAll ? null : tokAgents.filter((x) => granted.includes(x)), ttlDays: ttl ? Number(ttl) : null }, "Token made");
             if (r?.token) onSecret({ title: `Agent token "${tokName}" (send it to ${g.name} for their AI's MCP settings)`, value: String(r.token) });
           }}>
             <input className="field-input" aria-label="Token name" value={tokName} onChange={(e) => setTokName(e.target.value)} />
-            {g.groups.map((x) => (
+            <label className="chip-check"><input type="checkbox" checked={tokAll} onChange={() => setTokAll(!tokAll)} /><span>All their agents</span></label>
+            {!tokAll ? granted.map((x) => (
               <label key={x} className="chip-check">
-                <input type="checkbox" checked={tokGroups.includes(x)} onChange={() => setTokGroups(tokGroups.includes(x) ? tokGroups.filter((y) => y !== x) : [...tokGroups, x])} />
-                <span>{name(x)}</span>
+                <input type="checkbox" checked={tokAgents.includes(x)} onChange={() => setTokAgents(tokAgents.includes(x) ? tokAgents.filter((y) => y !== x) : [...tokAgents, x])} />
+                <span>{title(x)}</span>
               </label>
-            ))}
+            )) : null}
             <input className="field-input w-28" inputMode="numeric" placeholder="Days (blank: none)" aria-label="Expires after days" value={ttl} onChange={(e) => setTtl(e.target.value.replace(/\D/g, ""))} />
-            <button className="btn btn-secondary" disabled={busy || !tokName.trim() || !tokGroups.some((x) => g.groups.includes(x))}>Add agent token</button>
+            <button className="btn btn-secondary" disabled={busy || !tokName.trim() || (!tokAll && !tokAgents.some((x) => granted.includes(x)))}>Add agent token</button>
           </form>
         ) : null}
+      </div>
+      <Matrix g={g} title={title} actions={actions} builtin={builtin} busy={busy} onSet={(subject, perm, mode) => U({ action: "permission", id: g.id, subject, perm, mode }, "Saved")} />
+      <div className="flex flex-wrap gap-2 items-center text-sm">
+        {g.sync ? (g.sync.ok ? <span className="text-paper">Sent to the orchestrator {when(g.sync.at)}</span> : <span className={g.sync.pending ? "text-paper" : "err"}>Not sent to the orchestrator: {g.sync.error}</span>) : <span className="text-paper">Not sent yet</span>}
+        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => U({ action: "sync", id: g.id }, "Sent")}>Sync</button>
       </div>
     </div>
   );
 }
 
-function Matrix({ g, guests, actions, builtin, busy, onSet }: { g: Group; guests: Guest[]; actions: string[]; builtin: Record<string, Mode>; busy: boolean; onSet: (subject: string, perm: string, mode: Mode | null) => void }) {
-  const members = guests.filter((x) => x.groups.includes(g.id));
-  const cols = [{ subject: "default", label: "Group default" }, ...members.map((m) => ({ subject: `guest:${m.id}`, label: m.name }))];
-  const inherited = (subject: string, a: string): Mode => (subject === "default" ? builtin[a] : g.permissions.default?.[a] ?? builtin[a]);
+function GrantRow({ g, a, title, busy, U }: { g: Guest; a: Grant; title: string; busy: boolean; U: (b: Record<string, unknown>, done?: string) => Promise<unknown> }) {
+  const [rules, setRules] = useState(a.rules);
   return (
-    <div className="card overflow-x-auto" data-matrix={g.id}>
-      <p className="font-bold mb-2">{g.name}</p>
-      <table className="matrix">
+    <details className="text-sm" data-grant={a.project}>
+      <summary><span className="font-bold">{title}</span> <span className="mono text-paper">{a.project}</span> · {a.full_history ? "sees the whole conversation" : "sees only their own exchanges"}{a.rules.trim() ? " · own rules" : ""}</summary>
+      <div className="flex flex-col gap-2 mt-2">
+        <label className="chip-check self-start">
+          <input type="checkbox" checked={a.full_history} disabled={busy} onChange={() => U({ action: "history", id: g.id, project: a.project, full: !a.full_history }, "Saved")} />
+          <span>{g.name} sees {title}&apos;s whole conversation (yours too), not only their own exchanges</span>
+        </label>
+        <label className="field">
+          <span className="field__label">Rules for {g.name} with {title} only</span>
+          <textarea className="field-input" rows={2} value={rules} onChange={(e) => setRules(e.target.value)} />
+        </label>
+        <button type="button" className="btn btn-secondary self-start" disabled={busy || rules === a.rules} onClick={() => U({ action: "agent-rules", id: g.id, project: a.project, rules }, "Rules saved")}>Save rules</button>
+      </div>
+    </details>
+  );
+}
+
+function Matrix({ g, title, actions, builtin, busy, onSet }: { g: Guest; title: (p: string) => string; actions: string[]; builtin: Record<string, Mode>; busy: boolean; onSet: (subject: string, perm: string, mode: Mode | null) => void }) {
+  const cols = [
+    { subject: "default", label: `${g.name} (default)` },
+    ...g.agents.map((a) => ({ subject: `agent:${a.project}`, label: title(a.project) })),
+    ...g.tokens.filter((t) => t.status === "active").map((t) => ({ subject: `token:${t.id}`, label: `${t.name} (only stricter)` })),
+  ];
+  const base = (a: string): Mode => g.permissions.default?.[a] ?? builtin[a];
+  const inherited = (subject: string, a: string): Mode => (subject === "default" ? builtin[a] : base(a));
+  return (
+    <details className="overflow-x-auto" data-matrix={g.id}>
+      <summary className="field__label">Permissions: what {g.name}&apos;s requests may make an agent do (empty cells inherit; ask waits for your approval, deny is blocked)</summary>
+      <table className="matrix mt-2">
         <thead>
           <tr><th scope="col">Action</th>{cols.map((c) => <th key={c.subject} scope="col">{c.label}</th>)}</tr>
         </thead>
@@ -376,6 +346,6 @@ function Matrix({ g, guests, actions, builtin, busy, onSet }: { g: Group; guests
           ))}
         </tbody>
       </table>
-    </div>
+    </details>
   );
 }

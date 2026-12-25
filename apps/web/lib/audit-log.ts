@@ -5,11 +5,21 @@ import { backendJson } from "@/lib/backend";
 import { all } from "@/lib/db";
 
 /**
- * The audit log (Settings → Audit): this server's entries (sign-ins, guests, groups, permissions, guest messages
- * and uploads, rate limits) merged with the backend's group entries (blocked tool calls, redactions, approvals,
- * injection flags; GET /app/v1/groups-audit), newest first, filterable by guest and group.
+ * The audit log (Settings → Audit): this server's entries (sign-ins, guests, grants, permissions, guest messages
+ * and uploads, rate limits) merged with the orchestrator's guest entries (blocked tool calls, redactions, approvals,
+ * injection flags, pings, wake-ups; GET /app/v1/guests-audit), newest first, filterable by guest and agent.
+ * `group` is what an entry is about: an agent (a guest's message), or a group id in entries from before 2026-12-24.
  */
 export interface AuditRow { ts: number; source: "web" | "backend"; action: string; actor: string | null; group: string | null; detail: string; ip: string | null }
+
+type BEntry = { ts: number; action: string; guest_id?: string | null; group_id?: string | null; actor?: unknown; detail?: string };
+/** The orchestrator's actor (a string, or {type, id, guest_id?}) as text: "guest:1", "guest_agent:3", "owner". */
+const actorText = (a: unknown): string | null => {
+  if (a == null) return null;
+  if (typeof a === "string") return a;
+  const o = a as { type?: string; id?: string | number };
+  return o.type ? (o.id != null && o.id !== "" ? `${o.type}:${o.id}` : o.type) : JSON.stringify(a).slice(0, 80);
+};
 
 export async function auditRows(f: { guest?: number | null; group?: string | null; before?: number | null; limit?: number }): Promise<AuditRow[]> {
   const limit = Math.min(Math.max(f.limit ?? 200, 1), 5000);
@@ -32,10 +42,10 @@ export async function auditRows(f: { guest?: number | null; group?: string | nul
     .filter((r) => f.guest == null || r.actor === `guest:${f.guest}` || r.group_id === `guest:${f.guest}` || tokenOf(r.actor, f.guest))
     .map((r): AuditRow => ({ ts: r.ts, source: "web", action: r.action, actor: r.actor, group: r.group_id?.startsWith("guest:") ? null : r.group_id, detail: r.detail, ip: r.ip }));
   const oldest = web.length ? web[web.length - 1].ts : 0;
-  const b = await backendJson<{ entries?: { ts: number; action: string; group_id?: string; actor?: string; detail?: string }[] }>(`groups-audit?after=${Math.max(0, oldest - 1)}`);
+  const b = await backendJson<{ entries?: BEntry[] }>(`groups-audit?after=${Math.max(0, oldest - 1)}`);
   const back = (b?.entries ?? [])
-    .filter((e) => (!f.group || e.group_id === f.group) && (f.guest == null || String(e.actor ?? "").startsWith(`guest:${f.guest}`) || String(e.actor ?? "").includes(`guest_id=${f.guest}`)) && (!f.before || e.ts < f.before))
-    .map((e): AuditRow => ({ ts: e.ts, source: "backend", action: e.action, actor: e.actor ?? null, group: e.group_id ?? null, detail: e.detail ?? "", ip: null }));
+    .filter((e) => (!f.group || (e.detail ?? "").includes(f.group)) && (f.guest == null || String(e.guest_id ?? e.group_id ?? "") === String(f.guest)) && (!f.before || e.ts < f.before))
+    .map((e): AuditRow => ({ ts: e.ts, source: "backend", action: e.action, actor: actorText(e.actor), group: null, detail: e.detail ?? "", ip: null }));
   return [...web, ...back].sort((x, y) => y.ts - x.ts).slice(0, limit);
 }
 
@@ -54,6 +64,6 @@ const cell = (v: unknown) => {
 };
 
 export function toCsv(rows: AuditRow[]): string {
-  const head = "time,source,action,actor,group,detail,ip";
+  const head = "time,source,action,actor,about,detail,ip";
   return [head, ...rows.map((r) => [new Date(r.ts * 1000).toISOString(), r.source, r.action, r.actor, r.group, r.detail, r.ip].map(cell).join(","))].join("\n") + "\n";
 }

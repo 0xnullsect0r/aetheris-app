@@ -60,7 +60,7 @@ type Rec = { start(): void; stop(): void; onresult: ((e: { results: ArrayLike<Ar
  * reads it: the worker (default) or Aetheris. Dictation (the browser's speech recognition) only
  * when the owner turned it on in settings.
  */
-export function Composer({ project, room, disabled, dictation, onSend, draftKey, uploader, placeholder }: { project: boolean; room?: string | null; disabled?: boolean; dictation: boolean; onSend: (text: string, to?: "worker" | "aetheris", attachments?: Attachment[]) => void; draftKey: string; /** Guests (docs/groups.md): their own upload route. */ uploader?: (file: File) => Promise<Attachment>; placeholder?: string }) {
+export function Composer({ project, disabled, dictation, onSend, draftKey, uploader, placeholder }: { project: boolean; disabled?: boolean; dictation: boolean; onSend: (text: string, to?: "worker" | "aetheris", attachments?: Attachment[]) => void; draftKey: string; /** Guests (docs/guests.md): their own upload route. */ uploader?: (file: File) => Promise<Attachment>; placeholder?: string }) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Pending[]>([]);
   const [drop, setDrop] = useState(false);
@@ -180,7 +180,7 @@ export function Composer({ project, room, disabled, dictation, onSend, draftKey,
             ref={ref}
             rows={1}
             value={text}
-            placeholder={placeholder ?? (room ? (to === "worker" ? `Message ${room} (as yourself)` : `Ask Aetheris in ${room}`) : project ? (to === "worker" ? "Message the worker" : "Message Aetheris about this project") : "Message Aetheris")}
+            placeholder={placeholder ?? (project ? (to === "worker" ? "Message the worker" : "Message Aetheris about this project") : "Message Aetheris")}
             aria-label="Message"
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => {

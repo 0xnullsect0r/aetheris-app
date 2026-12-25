@@ -121,7 +121,7 @@ describe("events → timeline", () => {
   });
 });
 
-describe("rooms: who a message is from and to (docs/groups.md)", () => {
+describe("rooms: who a message is from and to (docs/guests.md)", () => {
   const msg = (data: Record<string, unknown>) => {
     const s = run([ev("message", data)]);
     const it = s.items[0];
@@ -156,6 +156,9 @@ describe("rooms: who a message is from and to (docs/groups.md)", () => {
   it("falls back to the room's addressing only for room messages, never on plain thread messages", () => {
     expect(toTag(msg({ role: "user", text: "x", source: "app", to: "aetheris" }))).toBeNull();
     expect(toTag(msg({ role: "user", text: "x", actor: { type: "guest", name: "Sam" }, to: "aetheris" }))).toBe("to Aetheris");
+    // the orchestrator's to: "agent" (for the thread's agent) and "people" (addresses name them) aren't targets
+    expect(toTag(msg({ role: "user", text: "x", source: "group", actor: { type: "guest", name: "Sam" }, to: "agent" }))).toBeNull();
+    expect(toTag(msg({ role: "user", text: "x", source: "group", actor: { type: "guest", name: "Sam" }, to: "people", addresses: ["beth"], to_names: ["Beth"] }))).toBe("to Beth");
     expect(toTag(msg({ role: "user", text: "x", actor: { type: "guest", name: "Sam" }, to: "lgi" }))).toBe("to lgi");
     expect(toTag(msg({ role: "user", text: "x", actor: { type: "guest", name: "Sam" }, to: "room" }))).toBeNull();
     expect(toTag(msg({ role: "user", text: "x", actor: { type: "guest", name: "Sam" }, to_all: true }))).toBe("to everyone");

@@ -42,7 +42,7 @@ const b64 = (s: string) => {
 
 /**
  * Web Push from the installed app: on an iPhone (iOS 16.4+) only once it's on the Home Screen and opened from there.
- * Notifies when an agent, Aetheris or Ari writes in one of your rooms.
+ * Notifies when an agent answers you or someone pings you in an agent's thread.
  */
 function Notifications({ say }: { say: (ok: boolean, t: string) => void }) {
   const [state, setState] = useState<"unsupported" | "install" | "off" | "on" | "denied">("unsupported");
@@ -84,7 +84,7 @@ function Notifications({ say }: { say: (ok: boolean, t: string) => void }) {
     say(true, "Notifications are off for this device.");
   }
   if (state === "unsupported") return null;
-  if (state === "install") return <p className="text-paper text-sm">For notifications on an iPhone: tap Share, then Add to Home Screen, and open the rooms from there.</p>;
+  if (state === "install") return <p className="text-paper text-sm">For notifications on an iPhone: tap Share, then Add to Home Screen, and open the app from there.</p>;
   if (state === "denied") return <p className="text-paper text-sm">Notifications are blocked for this site in your settings.</p>;
   return state === "on"
     ? <button type="button" className="btn btn-secondary" onClick={turnOff}>Turn notifications off on this device</button>

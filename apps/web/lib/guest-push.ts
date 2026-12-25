@@ -3,41 +3,37 @@
 import "server-only";
 import webpush from "web-push";
 import { all, now, run } from "@/lib/db";
-import { getGroup, groupAddresses } from "@/lib/groups";
+import { isGranted } from "@/lib/grants";
 import { vapid } from "@/lib/push";
 import { publicUrl } from "@/lib/public-url";
 
 /**
- * Web Push for guests (docs/groups.md): the installed guest app (iOS 16.4+ only from the home screen) subscribes;
- * when an agent, Aetheris or the owner writes in a room, its active members get a notification (never for their own
- * messages, never for notes between guests). The payload is the room and a short line; the service worker
- * (/g/sw.js) shows it and opens the room.
+ * Web Push for guests (docs/guests.md): the installed guest app (iOS 16.4+ only from the home screen) subscribes; the
+ * orchestrator says whom to notify with a live `guest_notify` event (an agent's answer to the guest's message, or a
+ * message in an agent's thread that pings them: "To: andrew", @andrew, ping_guest; never for their own messages). The
+ * payload is the agent and a short line; the service worker (/g/sw.js) shows it and opens that agent's thread.
  */
 export interface GuestPushPayload { title: string; body: string; url: string; tag: string }
 
 type Ev = { id?: number; thread?: string; kind?: string; data?: Record<string, unknown> };
 
 /**
- * Who gets what for this event (pure: tests cover it). A room or an agent conversation (group:<gid>[/<project>]):
- * agents', Aetheris's and the owner's messages notify the group's members; a message addressed to a person
- * ("andrew", in `addresses`) notifies that person, whoever wrote it (not when they wrote it themselves).
+ * Who gets what for this event (pure but for the grant check; tests cover it): a `guest_notify` {guest_ids, agent,
+ * title, event_id, sender_tag, preview} → those guests that still have the agent.
  */
-export function roomNotification(e: Ev): { gid: string; payload: GuestPushPayload; except: number | null; only?: number[] } | null {
-  if (e.kind !== "message" || e.id == null || !e.thread?.startsWith("group:")) return null;
-  const [gid, project] = e.thread.slice(6).split("/");
+export function guestNotification(e: Ev): { guests: number[]; event: number; payload: GuestPushPayload } | null {
+  if (e.kind !== "guest_notify") return null;
   const d = e.data ?? {};
-  const actor = (d.actor ?? {}) as { type?: string; id?: string; guest_id?: string };
-  const g = getGroup(gid);
-  if (!g) return null;
-  const addressed = Array.isArray(d.addresses) ? (d.addresses as string[]) : [];
-  const people = groupAddresses(gid).filter((a) => a.kind === "person" && addressed.includes(a.id)).map((a) => Number(a.guest_id));
-  const author = actor.type === "guest" ? Number(actor.id) : actor.type === "guest_agent" ? Number(actor.guest_id) : null;
-  const only = people.filter((p) => p !== author);
-  if (!only.length && !["agent", "aetheris", "owner"].includes(actor.type ?? "")) return null;
-  const text = String(d.text ?? "").replace(/```[\s\S]*?```/g, "[code]").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim();
-  const who = String(d.sender_tag ?? (actor.type === "owner" ? "Ari" : "Aetheris")).replace(/ \(agent\)$/, "");
-  const url = project ? `/g/${gid}/${project}` : `/g/${gid}`;
-  return { gid, except: null, ...(only.length ? { only } : {}), payload: { title: g.name, body: `${who}: ${text.length > 180 ? `${text.slice(0, 179)}…` : text}`, url, tag: `room-${gid}${project ? `-${project}` : ""}` } };
+  const agent = typeof d.agent === "string" ? d.agent : "";
+  const ids = Array.isArray(d.guest_ids) ? d.guest_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
+  const guests = ids.filter((g) => isGranted(g, agent));
+  if (!agent || !guests.length) return null;
+  const text = String(d.preview ?? "").replace(/```[\s\S]*?```/g, "[code]").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim();
+  const who = String(d.sender_tag ?? "").replace(/ \(agent\)$/, "") || String(d.title ?? agent);
+  return {
+    guests, event: Number(d.event_id) || 0,
+    payload: { title: String(d.title || agent), body: `${who}: ${text.length > 180 ? `${text.slice(0, 179)}…` : text}`, url: `/g/${encodeURIComponent(agent)}`, tag: `agent-${agent}` },
+  };
 }
 
 export function saveSubscription(guestId: number, sub: { endpoint: string; keys: { p256dh: string; auth: string } }) {
@@ -49,14 +45,19 @@ export function removeSubscription(guestId: number, endpoint: string) {
   run("DELETE FROM guest_push WHERE guest_id = ? AND endpoint = ?", guestId, endpoint);
 }
 
-export async function notifyRoom(e: Ev): Promise<number> {
-  const n = roomNotification(e);
+/** (guest, event) pairs already notified: an answer that also pings the guest arrives twice. */
+const sentFor = new Set<string>();
+
+export async function notifyGuests(e: Ev): Promise<number> {
+  const n = guestNotification(e);
   if (!n) return 0;
-  let subs = all<{ endpoint: string; p256dh: string; auth: string; guest_id: number }>(
-    `SELECT p.endpoint, p.p256dh, p.auth, p.guest_id FROM guest_push p
-       JOIN guest_groups m ON m.guest_id = p.guest_id AND m.group_id = ?
-       JOIN guests g ON g.id = p.guest_id AND g.status = 'active'`, n.gid);
-  if (n.only) subs = subs.filter((x) => n.only!.includes(x.guest_id));
+  const who = n.guests.filter((g) => !n.event || !sentFor.has(`${g}:${n.event}`));
+  for (const g of who) if (n.event) sentFor.add(`${g}:${n.event}`);
+  if (sentFor.size > 5000) sentFor.clear();
+  if (!who.length) return 0;
+  const subs = all<{ endpoint: string; p256dh: string; auth: string; guest_id: number }>(
+    `SELECT p.endpoint, p.p256dh, p.auth, p.guest_id FROM guest_push p JOIN guests g ON g.id = p.guest_id AND g.status = 'active'
+      WHERE p.guest_id IN (${who.map(() => "?").join(",")})`, ...who);
   if (!subs.length) return 0;
   const keys = vapid();
   const subject = publicUrl().startsWith("https://") ? publicUrl() : "mailto:owner@localhost";
