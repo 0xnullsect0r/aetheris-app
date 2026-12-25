@@ -244,3 +244,53 @@ class ThreadStoreTest {
         assertEquals(1, s.timeline.size)
     }
 }
+
+class SenderTest {
+    private fun msg(data: String, thread: String = "project:demo") =
+        Timeline.build(listOf(ev(1, "message", data, thread = thread))).single() as MessageItem
+
+    @Test fun ownerMessageIsMine() {
+        val m = msg("""{"role":"user","text":"hi","source":"app"}""")
+        assertTrue(m.mine)
+        assertFalse(Sender.fromOthers(m))
+        assertNull(Sender.toTag(m))
+        assertTrue(msg("""{"role":"user","text":"x","source":"group","actor":{"type":"owner","name":"Owner"}}""").mine)
+    }
+
+    @Test fun guestAndGuestAiAreNotMine() {
+        val g = msg("""{"role":"user","text":"hi","source":"guest","sender_tag":"Sam","actor":{"type":"guest","id":"7","name":"Sam"}}""")
+        assertFalse(g.mine)
+        assertEquals("guest", g.actorType)
+        assertEquals("Sam", g.actorName)
+        assertEquals("Sam", Sender.label(g))
+        val ai = msg("""{"role":"user","text":"hi","sender_tag":"Sam's Claude","actor":{"type":"guest_agent","name":"Sam's Claude"}}""")
+        assertFalse(ai.mine)
+        assertEquals("Sam's Claude · AI", Sender.label(ai))
+        assertEquals("Sam (AI)", Sender.label(msg("""{"role":"user","text":"x","source":"group","sender_tag":"Sam (AI)","actor":{"type":"guest_agent"}}""")))
+        assertEquals("Guest's AI", Sender.label(msg("""{"role":"user","text":"x","actor":{"type":"guest_agent","id":"3"}}""")))
+        // A non-owner actor relayed from a group is someone else's too; an unknown actor type is ignored.
+        assertFalse(msg("""{"role":"user","text":"x","source":"group","actor":{"type":"agent","name":"Report helper"}}""").mine)
+        assertTrue(msg("""{"role":"user","text":"x","source":"app","actor":{"type":"robot","name":"?"}}""").mine)
+    }
+
+    @Test fun guestMessagesGetNoReceipt() {
+        val items = Timeline.build(listOf(ev(1, "message", """{"role":"user","text":"hi","actor":{"type":"guest","name":"Sam"}}""", thread = "project:demo")))
+        assertTrue(Receipts.entries(items).isEmpty())
+    }
+
+    @Test fun toTagForTheOwner() {
+        assertEquals("to you", Sender.toTag(msg("""{"role":"assistant","text":"x","reply_to":{"type":"owner","name":"Owner"}}""")))
+        assertEquals("to Sam", Sender.toTag(msg("""{"role":"assistant","text":"x","reply_to":{"type":"guest","id":"7","name":"Sam"}}""")))
+        assertEquals("to Sam's Claude", Sender.toTag(msg("""{"role":"assistant","text":"x","reply_to":{"type":"guest_agent","name":"Sam's Claude"}}""")))
+        // Addressed by id: display names win over raw addresses; without names the ids show as they are.
+        val agent = """"actor":{"type":"agent","name":"Launcher"},"sender_tag":"Launcher (agent)""""
+        assertEquals("to Sam, Sam's Claude", Sender.toTag(msg("""{"role":"assistant","text":"x",$agent,"to":"sam,sam-claude","addresses":["sam","sam-claude"],"to_names":["Sam","Sam's Claude"]}""")))
+        assertEquals("to sam-claude", Sender.toTag(msg("""{"role":"assistant","text":"x",$agent,"addresses":["sam-claude"]}""")))
+        assertEquals("to sam-claude", Sender.toTag(msg("""{"role":"assistant","text":"x",$agent,"to":"sam-claude"}""")))
+        assertEquals("to everyone", Sender.toTag(msg("""{"role":"assistant","text":"x",$agent,"to_all":true,"to_names":["Sam"]}""")))
+        assertEquals("to Aetheris", Sender.toTag(msg("""{"role":"user","text":"x","actor":{"type":"guest","name":"Sam"},"to":"aetheris"}""")))
+        assertNull(Sender.toTag(msg("""{"role":"user","text":"x","actor":{"type":"guest","name":"Sam"},"to":"room"}""")))
+        // A plain thread message (no actor): its raw `to` is not addressing to show.
+        assertNull(Sender.toTag(msg("""{"role":"user","text":"x","source":"app","to":"aetheris"}""")))
+    }
+}

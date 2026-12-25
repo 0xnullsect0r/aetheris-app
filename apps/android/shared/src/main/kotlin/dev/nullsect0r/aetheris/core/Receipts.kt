@@ -99,7 +99,7 @@ object Receipts {
     fun entries(items: List<Item>, live: Map<String, LiveTurn> = emptyMap()): List<Entry> = items.mapNotNull { it ->
         when (it) {
             is MessageItem -> when {
-                it.role == "user" && it.source != "aetheris" -> Out(it.key, it.ts, it.pending, it.failed)
+                it.mine && it.source != "aetheris" -> Out(it.key, it.ts, it.pending, it.failed)
                 it.role == "system" -> Input(it.ts)
                 it.role == "assistant" && it.urgency == null -> Reply(it.ts, it.turn)
                 else -> null

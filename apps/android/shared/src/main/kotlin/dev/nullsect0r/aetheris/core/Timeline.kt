@@ -3,8 +3,12 @@
 
 package dev.nullsect0r.aetheris.core
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import java.util.TreeMap
 
@@ -32,8 +36,85 @@ data class MessageItem(
     val attachments: List<Attachment> = emptyList(),
     /** Set on deliveries outside a reply (notify, digests); such a message is not a reply. */
     val urgency: String? = null,
+    /** Who wrote it, as the backend signs it (data.sender_tag): "Sam", "Sam's Claude", "Launcher (agent)". */
+    val senderTag: String? = null,
+    /** data.actor.type: owner | guest | guest_agent | agent | aetheris (null when absent or unknown). */
+    val actorType: String? = null,
+    val actorName: String? = null,
+    /** Addressing (data.reply_to, to, addresses, to_names, to_all). */
+    val replyTo: Party? = null,
+    val to: String? = null,
+    val addresses: List<String> = emptyList(),
+    val toNames: List<String> = emptyList(),
+    val toAll: Boolean = false,
 ) : Item {
-    val mine get() = role == "user"
+    /** The owner's own message; a guest's (or a guest AI's) message written into this thread is not. */
+    val mine get() = role == "user" && !Sender.fromOthers(this)
+}
+
+/** A party of a message's addressing or authorship ({type, id, name}). */
+data class Party(val type: String, val name: String, val id: String? = null)
+
+/** Who wrote a message and whom it is addressed to (the web's fromOthers / senderLabel / toTag). */
+object Sender {
+    val ACTOR_TYPES = setOf("owner", "guest", "guest_agent", "agent", "aetheris")
+
+    /** Written by someone other than the owner: a guest or a guest's AI (or a non-owner actor relayed from a group). */
+    fun fromOthers(m: MessageItem): Boolean =
+        m.actorType == "guest" || m.actorType == "guest_agent" ||
+            (m.source in setOf("group", "guest") && m.actorType != null && m.actorType != "owner")
+
+    /** Who wrote it, for a message from someone else: "Sam", "Sam's Claude · AI". */
+    fun label(m: MessageItem): String {
+        val name = m.senderTag?.takeIf { it.isNotBlank() } ?: m.actorName?.takeIf { it.isNotBlank() }
+            ?: when (m.actorType) { "owner" -> "Owner"; "guest_agent" -> "Guest's AI"; else -> "Guest" }
+        return if (m.actorType == "guest_agent" && !Regex("\\bAI\\b").containsMatchIn(name)) "$name · AI" else name
+    }
+
+    /**
+     * The small "to …" tag, seen by the owner: "to you" for a reply to the owner, else "to Sam", "to Sam's Claude".
+     * From reply_to; else (for a message with an actor) to_all / to_names / addresses / to. Null: nothing to show.
+     */
+    fun toTag(m: MessageItem): String? {
+        m.replyTo?.let { r ->
+            if (r.type == "owner") return "to you"
+            if (r.name.isNotBlank()) return "to ${r.name}"
+        }
+        if (m.actorType == null) return null
+        if (m.toAll) return "to everyone"
+        if (m.toNames.isNotEmpty()) return "to ${m.toNames.joinToString(", ")}"
+        if (m.addresses.isNotEmpty()) return "to ${m.addresses.joinToString(", ")}"
+        val to = m.to?.takeIf { it.isNotBlank() && it != "room" && it != "worker" } ?: return null
+        return "to ${if (to == "aetheris") "Aetheris" else to}"
+    }
+
+    internal fun party(v: JsonElement?): Party? {
+        val o = v as? JsonObject ?: return null
+        val type = text(o["type"]).orEmpty()
+        val name = text(o["name"]).orEmpty()
+        if (type.isEmpty() && name.isEmpty()) return null
+        return Party(type, name, text(o["id"]))
+    }
+
+    internal fun names(v: JsonElement?): List<String> =
+        (v as? JsonArray)?.mapNotNull { x -> (if (x is JsonObject) party(x)?.name else text(x))?.takeIf { it.isNotBlank() } }?.take(20) ?: emptyList()
+
+    private fun text(v: JsonElement?): String? = (v as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
+
+    /** The authorship and addressing fields of a message event, onto [m]. */
+    internal fun parse(m: MessageItem, e: Event): MessageItem {
+        val actor = party(e.data["actor"])
+        return m.copy(
+            senderTag = e.str("sender_tag")?.takeIf { it.isNotBlank() },
+            actorType = actor?.type?.takeIf { it in ACTOR_TYPES },
+            actorName = actor?.name?.takeIf { it.isNotBlank() },
+            replyTo = party(e.data["reply_to"]),
+            to = e.str("to")?.takeIf { it.isNotBlank() },
+            addresses = names(e.data["addresses"]),
+            toNames = names(e.data["to_names"]),
+            toAll = (e.data["to_all"] as? JsonPrimitive)?.booleanOrNull == true,
+        )
+    }
 }
 
 data class TurnEnd(
@@ -347,10 +428,10 @@ object Timeline {
         for (e in events) {
             e.turn?.let { t -> turns[t]?.let { if (e.ts > it.lastTs) it.lastTs = e.ts } }
             when (e.kind) {
-                "message" -> out += MessageItem(
+                "message" -> out += Sender.parse(MessageItem(
                     "m${e.id}", e.id, e.ts, e.str("role") ?: "system", e.str("text") ?: "",
                     e.str("source"), e.str("client_id"), e.turn, attachments = e.attachments(), urgency = e.str("urgency"),
-                )
+                ), e)
                 "turn_start" -> {
                     val actor = e.str("actor")
                     turns.values.filter { it.end == null && !it.superseded && it.actor == actor }.forEach { it.superseded = true }

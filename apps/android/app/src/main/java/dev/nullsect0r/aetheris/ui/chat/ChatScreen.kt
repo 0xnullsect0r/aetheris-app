@@ -109,6 +109,7 @@ import androidx.core.content.ContextCompat
 import dev.nullsect0r.aetheris.core.Format
 import dev.nullsect0r.aetheris.core.Item
 import dev.nullsect0r.aetheris.core.MessageItem
+import dev.nullsect0r.aetheris.core.Sender
 import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.SystemItem
 import dev.nullsect0r.aetheris.core.TurnItem
@@ -463,6 +464,8 @@ private fun ItemView(item: Item, ui: ThreadUi, isMain: Boolean, showThinking: Bo
         is MessageItem -> when {
             // What Aetheris writes to a worker (a brief, a follow-up) is user/aetheris: not the owner.
             item.role == "user" && item.source == "aetheris" -> AetherisToWorker(item, threadId, highlight)
+            // A guest (or a guest's AI) writing into this agent's thread: theirs, not the owner's bubble.
+            item.role == "user" && Sender.fromOthers(item) -> GuestMessage(item, threadId, highlight)
             item.role == "user" -> OwnerBubble(item, threadId, highlight, receipt, title)
             item.role == "assistant" -> AssistantMessage(item, isMain, threadId, highlight)
             item.source == "events" -> EventsInput(item, repeat)
@@ -528,13 +531,45 @@ private fun OwnerBubble(m: MessageItem, threadId: String, highlight: String?, re
 @Composable
 private fun AssistantMessage(m: MessageItem, isMain: Boolean, threadId: String, highlight: String?) {
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        if (!isMain || m.source == "worker") {
+        val to = remember(m) { Sender.toTag(m) }
+        if (!isMain || m.source == "worker" || to != null) {
             val who = if (m.source == "worker") "WORKER" else "AETHERIS"
-            Text(who, style = AeType.labelBold, color = Ae.c.label, modifier = Modifier.padding(bottom = 6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+                Text(who, style = AeType.labelBold, color = Ae.c.label)
+                if (to != null) ToTag(to)
+            }
         }
         if (m.text.isNotBlank()) MessageActions(m.text, threadId, Modifier.fillMaxWidth()) { MarkdownText(m.text, highlight = highlight) }
         AttachmentImages(m.attachments, Modifier.padding(top = if (m.text.isBlank()) 0.dp else 10.dp))
         Text(Format.clock(m.ts), style = AeType.monoSmall, color = Ae.c.label, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+/** The small "to Sam" / "to Sam's Claude" / "to you" beside a sender. */
+@Composable
+private fun ToTag(text: String) {
+    Spacer(Modifier.width(8.dp))
+    Text(text, style = AeType.monoSmall, color = if (text == "to you") Ae.c.bone else Ae.c.paper)
+}
+
+/** A guest's (or a guest AI's) message in the owner's agent thread: left-aligned under its sender, like a reply. */
+@Composable
+private fun GuestMessage(m: MessageItem, threadId: String, highlight: String?) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+            Text(Sender.label(m), style = AeType.labelBold, color = Ae.c.paper)
+            Sender.toTag(m)?.let { ToTag(it) }
+            Spacer(Modifier.width(8.dp))
+            Text(Format.clock(m.ts), style = AeType.monoSmall, color = Ae.c.label)
+        }
+        Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+            Box(Modifier.width(2.dp).fillMaxHeight().background(Ae.c.line))
+            Spacer(Modifier.width(12.dp))
+            Column {
+                if (m.text.isNotBlank()) MessageActions(m.text, threadId, Modifier.fillMaxWidth()) { MarkdownText(m.text, highlight = highlight) }
+                AttachmentImages(m.attachments, Modifier.padding(top = if (m.text.isBlank()) 0.dp else 8.dp))
+            }
+        }
     }
 }
 
@@ -968,6 +1003,7 @@ private fun SearchResults(ui: ThreadUi, query: String, isMain: Boolean, threadId
         items(matches, key = { it.key }) { m ->
             val who = when {
                 m.role == "user" && m.source == "aetheris" -> "AETHERIS → WORKER"
+                m.role == "user" && Sender.fromOthers(m) -> Sender.label(m).uppercase()
                 m.role == "user" -> "YOU"
                 m.source == "worker" -> "WORKER"
                 else -> "AETHERIS"

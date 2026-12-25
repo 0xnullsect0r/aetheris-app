@@ -21,6 +21,7 @@ import dev.nullsect0r.aetheris.core.PairCode
 import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.TurnItem
 import dev.nullsect0r.aetheris.core.Receipts
+import dev.nullsect0r.aetheris.core.Sender
 import dev.nullsect0r.aetheris.core.TurnSummary
 import dev.nullsect0r.aetheris.core.WorkerStatus
 import dev.nullsect0r.aetheris.net.ThreadInfo
@@ -97,11 +98,12 @@ object WearModel {
     private fun bubble(m: MessageItem): Bubble {
         val who = when {
             m.role == "user" && m.source == "aetheris" -> "Aetheris → worker"
+            m.role == "user" && Sender.fromOthers(m) -> Sender.label(m)
             m.role == "user" -> "You"
             m.source == "worker" -> "Worker"
             else -> "Aetheris"
         }
-        return Bubble(m.key, m.role == "user" && m.source != "aetheris", who, plain(m.text), m.ts, m.attachments)
+        return Bubble(m.key, m.mine && m.source != "aetheris", who, plain(m.text), m.ts, m.attachments)
     }
 
     /** A finished turn in one short line: "Worked 2 min · 5 steps". */
