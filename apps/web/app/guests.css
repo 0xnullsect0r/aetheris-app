@@ -75,7 +75,7 @@
 .g-main .g-to { border-top: var(--border) solid var(--line-strong); background: var(--ink); }
 .g-main .g-to + .composer { border-top: 0; }
 .g-to__pick { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
-.g-to select { appearance: none; -webkit-appearance: none; background: transparent; color: var(--bone); border: 0; font: inherit; padding: var(--space-1) 1.1rem var(--space-1) 0; min-height: 2rem; max-width: 60vw; text-overflow: ellipsis; cursor: pointer; }
+.g-to select { appearance: none; -webkit-appearance: none; background: transparent; color: var(--bone); border: 0; font-family: inherit; font-size: inherit; line-height: inherit; padding: var(--space-1) 1.1rem var(--space-1) 0; min-height: 2rem; max-width: 60vw; text-overflow: ellipsis; cursor: pointer; }
 .g-to select:focus-visible { outline: var(--border) solid var(--line-strong); }
 .g-to__caret { position: absolute; right: 0; pointer-events: none; }
 .g-to[data-people] select { color: var(--accent-bright); }
