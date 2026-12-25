@@ -34,7 +34,8 @@ import java.util.concurrent.TimeUnit
  * its install prompt and itself refuses an APK signed with another key.
  */
 object Updater {
-    private const val LATEST = "https://api.github.com/repos/0xnullsect0r/aetheris-app/releases/latest"
+    /** The latest GitHub release (BuildConfig.UPDATE_FEED; only a test build points it elsewhere). */
+    private val LATEST = BuildConfig.UPDATE_FEED
     private const val TAG = "Updater"
 
     data class Release(val tag: String, val notes: String, val apkUrl: String, val apkName: String, val size: Long, val sumsUrl: String?) {

@@ -38,6 +38,11 @@ android {
         create("github") {
             dimension = "store"
             buildConfigField("String", "STORE", "\"github\"")
+            // The self-updater's release feed. Only a test build overrides it (-PupdateFeed=…, a fake release on the
+            // LAN); CI and every real build ask GitHub.
+            val updateFeed = (project.findProperty("updateFeed") as String?)
+                ?: "https://api.github.com/repos/0xnullsect0r/aetheris-app/releases/latest"
+            buildConfigField("String", "UPDATE_FEED", "\"$updateFeed\"")
             // The APK carries native code only for phones (arm64) and emulators (x86_64): the wake word's onnxruntime
             // made it 84 MB with every ABI. (The Play bundle is split per device anyway.)
             ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
