@@ -11,7 +11,10 @@ export const APP_REPO_URL = "https://github.com/0xnullsect0r/aetheris-app";
 /** Google Play closed test: its own testers group (anyone can join), then the opt-in page. */
 export const TESTERS_GROUP_URL = "https://groups.google.com/g/aetheris-testers";
 export const PLAY_OPT_IN_URL = "https://play.google.com/apps/testing/dev.nullsect0r.aetheris";
-export const APK_URL = `${APP_REPO_URL}/releases/latest`;
+/** The newest signed APK itself (the release also attaches it under this fixed name), and the releases page. */
+export const APK_URL = `${APP_REPO_URL}/releases/latest/download/Aetheris.apk`;
+export const WEAR_APK_URL = `${APP_REPO_URL}/releases/latest/download/Aetheris-wear.apk`;
+export const RELEASES_URL = `${APP_REPO_URL}/releases/latest`;
 
 /**
  * The project website's frame (only when AETHERIS_SITE=true: this instance is also Aetheris's

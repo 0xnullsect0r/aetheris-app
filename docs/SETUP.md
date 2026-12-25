@@ -69,7 +69,7 @@ kept by `app/proguard-rules.pro` (without that rule every release build crashed 
 
 ## 3. Install it and pair it
 
-**From a release:** download `Aetheris-<version>.apk` from the GitHub releases page and open it on the phone
+**From a release:** download [`Aetheris.apk`](https://github.com/0xnullsect0r/aetheris-app/releases/latest/download/Aetheris.apk) (always the newest; each release also has `Aetheris-<version>.apk`) from the GitHub releases page and open it on the phone
 (allow "install unknown apps" for your browser or file manager). A later APK installs over it and keeps your data.
 
 **With adb**, cable or wireless:

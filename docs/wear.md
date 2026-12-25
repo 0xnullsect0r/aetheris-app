@@ -36,7 +36,7 @@ code works in every case.
 
 You need a computer with `adb` (Android platform tools) on the same Wi-Fi as the watch.
 
-1. Download **Aetheris-<version>-wear.apk** from the
+1. Download [**Aetheris-wear.apk**](https://github.com/0xnullsect0r/aetheris-app/releases/latest/download/Aetheris-wear.apk) (or **Aetheris-<version>-wear.apk**) from the
    [latest release](https://github.com/0xnullsect0r/aetheris-app/releases/latest).
 2. On the watch, turn on developer options: **Settings → System → About → Versions**, tap
    **Build number** seven times (on some watches it's under Settings → About watch → Software).

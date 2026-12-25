@@ -1,7 +1,7 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import type { Metadata } from "next";
-import { APK_URL, PLAY_OPT_IN_URL, TESTERS_GROUP_URL } from "@/components/site/Frame";
+import { APK_URL, PLAY_OPT_IN_URL, RELEASES_URL, TESTERS_GROUP_URL, WEAR_APK_URL } from "@/components/site/Frame";
 import { signupConfigured } from "@/lib/testers";
 import { ButtonLink, Section } from "@/vendor/brand/components/parts";
 import { TesterForm } from "@/vendor/brand/components/tester-form";
@@ -56,7 +56,9 @@ export default function TestPage() {
             Become a tester on <a className="link" href={PLAY_OPT_IN_URL} rel="noopener">Google Play&apos;s testing page</a> and install it from there.
           </p> : null}
           <p>
-            Not on Google Play? The signed APK is on the <a className="link" href={APK_URL} rel="noopener">releases page</a>.
+            Not on Google Play? <a className="link" href={APK_URL} rel="noopener">Download the signed APK</a> (and{" "}
+            <a className="link" href={WEAR_APK_URL} rel="noopener">the watch app</a>), or see the{" "}
+            <a className="link" href={RELEASES_URL} rel="noopener">releases page</a> for checksums and older versions.
           </p>
         </div>
       </Section>

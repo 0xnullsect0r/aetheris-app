@@ -4,6 +4,11 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.33 (2026-12-25)
+
+- Releases attach the newest APKs under fixed names too (`Aetheris.apk`, `Aetheris-wear.apk`), so `releases/latest/download/Aetheris.apk` always works; the site's "Android APK" button and /test link straight to the APK (and the watch app), with the releases page for checksums and older versions
+- Docs: the guests and agent groups plan, as shipped in v0.5.25–v0.5.32 (`docs/PLAN-GUESTS.md`)
+
 ## v0.5.32 (2026-12-24)
 
 - "Owner settings" device scope (admin): a paired desktop (eDEX-DE) can manage devices, guests, groups and read the audit log and instance facts (GET /api/owner/instance); passkey-gated to grant, never default; a device can never grant a sensitive scope and can only shorten an expiry
