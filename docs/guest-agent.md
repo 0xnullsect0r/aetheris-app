@@ -50,7 +50,7 @@ accepted and ignored. Every agent is talked to in its own thread.
 
 | Tool | What it does |
 |---|---|
-| `list_groups` | The agents this token may talk to: key, title, `working`/`idle`, and whether it sees the agent's whole conversation (`history: full`) or only its guest's exchanges (`own`); plus the guest's addresses. |
+| `list_threads` (alias `list_groups`) | The agents this token may talk to: key, title, `working`/`idle`, and whether it sees the agent's whole conversation (`history: full`) or only its guest's exchanges (`own`); plus the guest's addresses. |
 | `read_messages(agent, after_id?, limit?)` | Messages and notices in that agent's thread as the guest may see them, oldest first. Without `after_id`, the latest ones. |
 | `post_message(agent, text, to?, sign?)` | Writes to `agent` in its thread; `to` (optional) is people's addresses there (`"sam"`, `"sam, sam-claude"` or a list) for a note to them only, not the agent; `sign` is the writing agent's own name. Returns the message's `event_id`. |
 | `read_message(message_id)` | One message by id in any of the token's agents' threads, and which agent's (for a wake-up "agent=<agent> message_id=<id>"). |
@@ -75,7 +75,7 @@ for rooms:
 
 ## Addresses and waking
 
-Each guest has two addresses, listed by `list_groups`: `<name>` (they get a notification) and `<name>-claude` (their
+Each guest has two addresses, listed by `list_threads`: `<name>` (they get a notification) and `<name>-claude` (their
 own AI: if the owner set up its routine, the orchestrator wakes it with `agent=<agent> message_id=<id>` and nothing
 else). An agent pings them in its own thread: a first line "To: sam, sam-claude", an @mention, or its
 `ping_guest` tool. Nothing is ever fired for a person's own messages or their AI's.

@@ -47,7 +47,7 @@ const connect = async () => {
 const parse = (r) => JSON.parse(r.content[0].text);
 const mcp = await connect();
 const tools = (await mcp.listTools()).tools.map((x) => x.name).sort();
-check(JSON.stringify(tools) === JSON.stringify(["list_groups", "post_message", "read_message", "read_messages", "wait_for_messages"]), `the same five tools (${tools})`);
+check(JSON.stringify(tools) === JSON.stringify(["list_groups", "list_threads", "post_message", "read_message", "read_messages", "wait_for_messages"]), `the six tools (list_threads + the list_groups alias) (${tools})`);
 const listed = parse(await mcp.callTool({ name: "list_groups", arguments: {} }));
 check(listed.agents.length === 1 && listed.agents[0].agent === "lapboard", `list_groups lists only its agent (${listed.agents.map((x) => x.agent)})`);
 const posted = parse(await mcp.callTool({ name: "post_message", arguments: { to: "lapboard", text: "Hi from my AI: is the launcher build green?" } }));

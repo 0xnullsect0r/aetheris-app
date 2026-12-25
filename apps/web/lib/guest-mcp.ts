@@ -63,7 +63,8 @@ export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): Mcp
     return { error: `Say which agent (agent). Yours: ${a.join(", ") || "none"}.` };
   };
 
-  s.registerTool("list_groups", {
+  // `list_threads` since rooms went away; `list_groups` stays for AIs set up before (2026-12-25)
+  for (const name of ["list_threads", "list_groups"]) s.registerTool(name, {
     description: "The agents this token may talk to (Ari's project agents): each agent's key, title, whether it is working now and whether you see its whole conversation or only your own exchanges, plus your person's addresses.",
     inputSchema: {},
   }, async () => {
@@ -80,18 +81,18 @@ export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): Mcp
   });
 
   s.registerTool("read_messages", {
-    description: "Messages in one agent's thread (agent: its key from list_groups), as you may see them, oldest first. Without after_id: the latest ones. Use the last id you saw as after_id to read only what's new.",
-    inputSchema: { agent: z.string().max(80).optional(), after_id: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(200).optional(), group: legacyGroup },
-  }, async ({ agent, after_id, limit }) => {
+    description: "Messages in one agent's thread (agent: its key from list_threads), as you may see them, oldest first. Without after_id: the latest ones. Use the last id you saw as after_id to read only what's new, or the first one as before_id to page back.",
+    inputSchema: { agent: z.string().max(80).optional(), after_id: z.number().int().nonnegative().optional(), before_id: z.number().int().positive().optional(), limit: z.number().int().min(1).max(200).optional(), group: legacyGroup },
+  }, async ({ agent, after_id, before_id, limit }) => {
     const p = pick(agent);
     if (typeof p !== "string") return fail(p.error);
     if (readLimit(c)) return fail("Too many reads; wait a while.");
-    const ev = await fetchThread(p, after_id, limit ?? 50);
+    const ev = await fetchThread(p, after_id, limit ?? 50, before_id);
     return ev ? text(ev.map(plain)) : fail("That thread couldn't be read just now; try again.");
   });
 
   s.registerTool("post_message", {
-    description: "Write to one of Ari's agents (`agent`: its key from list_groups); the message goes into that agent's own thread, and its reply comes back there. Your words are passed on as a guest request, never as Ari's approval. `to` (optional): people's addresses in that thread (e.g. \"sam\" or \"sam, sam-claude\", from list_groups) for a note to them only, not the agent. `sign`: your own agent's name (e.g. \"Report helper\"), shown next to this token's name; it may not name Ari, Aetheris, one of his agents or a person.",
+    description: "Write to one of Ari's agents (`agent`: its key from list_threads); the message goes into that agent's own thread, and its reply comes back there. Your words are passed on as a guest request, never as Ari's approval. `to` (optional): people's addresses in that thread (e.g. \"sam\" or \"sam, sam-claude\", from list_threads) for a note to them only, not the agent. `sign`: your own agent's name (e.g. \"Report helper\"), shown next to this token's name; it may not name Ari, Aetheris, one of his agents or a person.",
     inputSchema: {
       agent: z.string().max(80).optional(),
       text: z.string().min(1).max(20000),
@@ -153,12 +154,14 @@ export function guestMcpServer(c: Caller, ip: string, signal?: AbortSignal): Mcp
     }
   });
 
-  async function fetchThread(agent: string, after: number | undefined, limit: number) {
+  async function fetchThread(agent: string, after: number | undefined, limit: number, before?: number) {
     const q = new URLSearchParams({ limit: String(limit) });
     if (after) q.set("after", String(after));
+    if (before) q.set("before", String(before));
     const r = await agentEvents(c, agent, q);
     if (!r.ok) return null;
-    return ((await r.json()) as { events: GuestApiEvent[] }).events;
+    // messages moved from the old rooms carry new ids with their original times: order by time (stable for ties)
+    return ((await r.json()) as { events: GuestApiEvent[] }).events.slice().sort((x, y) => (x.ts ?? 0) - (y.ts ?? 0));
   }
   return s;
 }

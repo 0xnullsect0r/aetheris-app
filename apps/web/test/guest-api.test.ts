@@ -315,7 +315,7 @@ describe("the MCP server for a guest's AI", () => {
     const list = await rpc(token, "tools/list");
     expect(list.status).toBe(200);
     const tools = list.body!.result!.tools!;
-    expect(tools.map((t) => t.name).sort()).toEqual(["list_groups", "post_message", "read_message", "read_messages", "wait_for_messages"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["list_groups", "list_threads", "post_message", "read_message", "read_messages", "wait_for_messages"]);
     for (const t of tools) expect(t.description).not.toMatch(/\broom\b|shared room/i);
     const agents = await tool(token, "list_groups");
     expect(agents.json.agents).toEqual([
