@@ -11,7 +11,7 @@
 // echoed but never answered (no turn), "#stall" starts a turn with one tool call and result and then
 // goes quiet forever, "#noreply" runs a turn that ends without a reply, "#lost" one whose tool result never came. "#long" runs a slow turn
 // with every kind of step (Grep, Read with an image, Edit, a sub-agent with nested calls, a long
-// and a failing Bash). `interrupt` ends a running scripted turn with status "interrupted".
+// and a failing Bash); "#ask" (in a project) raises a fresh worker question instead of a turn. `interrupt` ends a running scripted turn with status "interrupted".
 //
 //   MOCK_PORT=8787 AETHERIS_APP_TOKEN=dev-token node scripts/mock-backend.mjs
 // MOCK_CONTROL_PORT=<port> also runs a stand-in for the control service (aetheris/control_service.py: Stop Aetheris
@@ -327,6 +327,14 @@ async function quietTurn(thread, actor, end, lost = false) {
   emit(thread, "threads_changed", {}, undefined, false);
 }
 
+/** A worker's question to the owner, in its project thread and main (also on demand: a message with "#ask"). */
+function askQuestion(project) {
+  const qid = "q" + Math.random().toString(16).slice(2, 8);
+  questions[qid] = { qid, worker_id: "w7c3d", project, question: "Should the Android app use the same package-name style as Lapboard (dev.nullsect0r.aetheris)?", options: ["Yes, dev.nullsect0r.aetheris", "Use com.aricummings.aetheris"], urgency: "normal" };
+  emit(`project:${project}`, "question", questions[qid]);
+  emit("main", "question", questions[qid]);
+}
+
 // Some history so a fresh client has something to show.
 (async () => {
   emit("main", "message", { role: "user", text: "What's running right now?", source: "discord" });
@@ -336,10 +344,7 @@ async function quietTurn(thread, actor, end, lost = false) {
   for (let i = 0; i < 3; i++) emit("main", "message", { role: "system", source: "events", text: "(system: worker events, not a message from Ari.) Host events:\n\n- AriPC is back, but copying the standby's work back to it failed, so the workers stay on the standby." });
   emit("project:aetheris-app", "message", { role: "user", text: "Build the web app first, then Android.", source: "app" });
   await scriptedTurn("project:aetheris-app", "Build the web app first", "worker");
-  const qid = "q" + Math.random().toString(16).slice(2, 8);
-  questions[qid] = { qid, worker_id: "w7c3d", project: "aetheris-app", question: "Should the Android app use the same package-name style as Lapboard (dev.nullsect0r.aetheris)?", options: ["Yes, dev.nullsect0r.aetheris", "Use com.aricummings.aetheris"], urgency: "normal" };
-  emit("project:aetheris-app", "question", questions[qid]);
-  emit("main", "question", questions[qid]);
+  askQuestion("aetheris-app");
   emit("project:lapboard", "notice", { text: "Pushed v0.18.1; watching CI and running the full test suite.", level: "info" });
   // infra: an earlier finished turn, then the current one, whose turn_start is older than any
   // client's replay: clients see "running" with no open turn.
@@ -560,6 +565,7 @@ http
       json(res, 202, { ok: true, event_id: e.id });
       const actor = t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris";
       if (/#silent/.test(b.text || "")) return;
+      if (/#ask/.test(b.text || "") && t.kind === "project") return void askQuestion(t.id.slice("project:".length));
       if (/#stall|#noreply|#lost/.test(b.text || "")) return void quietTurn(seg[1], actor, /#noreply|#lost/.test(b.text), /#lost/.test(b.text));
       if (b.surface === "voice-assistant" && seg[1] === "main") void voiceTurn(b.text || "");
       else void scriptedTurn(seg[1], (b.text || "") + (atts.length ? " image" : ""), t.kind === "project" && b.to !== "aetheris" ? "worker" : "aetheris", /#long/.test(b.text || ""));

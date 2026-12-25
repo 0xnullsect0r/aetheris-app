@@ -12,7 +12,8 @@ const PW = process.env.PW || "correct horse battery";
 mkdirSync(OUT, { recursive: true });
 
 const browser = await chromium.launch();
-const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+// 1024 wide: the two-pane tablet layout (ChatApp, .tlink rows); the desktop workspace (>= 1100) has e2e/desktop.mjs.
+const ctx = await browser.newContext({ viewport: { width: 1024, height: 900 } });
 const page = await ctx.newPage();
 const errors = [];
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -24,7 +25,8 @@ if (page.url().includes("/setup")) {
   await page.fill("#name", "Ari");
   await page.fill("#password", PW);
   await page.click("text=Create the owner");
-  await page.waitForTimeout(800);
+  // The passkey step (where the browser offers one) or straight to /chat; a cold dev server takes seconds either way.
+  await page.waitForFunction(() => location.pathname.startsWith("/chat") || [...document.querySelectorAll("a")].some((a) => a.textContent === "Later"), null, { timeout: 30000 });
   if (await page.isVisible("text=Later")) await page.click("text=Later");
 } else {
   await page.goto(`${BASE}/login`);
