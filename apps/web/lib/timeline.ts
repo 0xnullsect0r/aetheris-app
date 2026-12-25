@@ -236,7 +236,7 @@ function applyOne(s: ThreadState, e: AeEvent): ThreadState {
         id: e.id,
         ts: e.ts,
         role: (["user", "assistant", "system"].includes(str(d.role)) ? d.role : "assistant") as Message["role"],
-        text: str(d.text),
+        text: namesOf(d.addresses)?.length ? withoutAddressLine(str(d.text)) : str(d.text),
         source: str(d.source),
         turn: turnId,
         clientId: str(d.client_id) || undefined,
@@ -528,6 +528,13 @@ export const fromOthersFor = (m: Pick<Message, "actorType" | "senderTag"> & Part
 
 /** Who wrote it, for one of the viewer's own messages: "You", or their AI's label ("Doorbell helper (via Sam's Claude) · AI"). */
 export const ownLabel = (m: Pick<Message, "senderTag" | "actorName" | "actorType">) => (m.actorType === "guest_agent" ? senderLabel(m) : "You");
+
+/**
+ * An agent's ping starts with an address line ("To: sam, sam-claude", docs/guests.md) that the orchestrator turns into
+ * `addresses`; the "to Sam's Claude" tag shows it, so the line itself is dropped from what's displayed.
+ */
+export const ADDRESS_LINE = /^\s*to:[ \t]*@?[a-z0-9][a-z0-9-]*(?:[ \t]*,[ \t]*@?[a-z0-9][a-z0-9-]*)*[ \t]*(?:\r?\n|$)/i;
+export const withoutAddressLine = (text: string) => text.replace(ADDRESS_LINE, "");
 
 /** Who wrote it, for a message from someone else: "Sam", "Sam's Claude · AI". */
 export function senderLabel(m: Pick<Message, "senderTag" | "actorName" | "actorType">): string {

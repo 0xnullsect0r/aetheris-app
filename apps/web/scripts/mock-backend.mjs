@@ -446,11 +446,19 @@ http
     }
     // Guests (docs/guests.md): the web pushes each guest's snapshot; a guest talks to a granted agent in its own
     // thread (project:<agent>) through the guest routes, the acting guest in X-Aetheris-Actor. No rooms: groups are 410.
+    // MOCK_NO_GUESTS=1: an orchestrator from before the guests API (the web shows "Backend update pending")
+    if (process.env.MOCK_NO_GUESTS === "1" && (seg[0] === "guests" || seg[0] === "guest")) return json(res, 404, { error: "not found" });
     if (seg[0] === "groups") return json(res, 410, { error: "groups and rooms were removed: guests talk in agent threads", see: "/app/v1/guests" });
     if (seg[0] === "guests" && seg.length === 1 && req.method === "GET") return json(res, 200, { guests: Object.entries(guests).map(([id, g]) => ({ id, ...g })) });
     if (seg[0] === "guests" && seg.length === 2 && req.method === "PUT") {
       const created = !guests[seg[1]];
-      guests[seg[1]] = await body(req);
+      const snap = await body(req);
+      // addresses are unique across guests, as on the orchestrator
+      for (const a of snap.addresses ?? []) {
+        const other = Object.entries(guests).find(([id, g]) => id !== seg[1] && (g.addresses ?? []).some((x) => x.id === a.id));
+        if (other) return json(res, 422, { error: `address ${a.id} belongs to ${other[1].name ?? other[0]}` });
+      }
+      guests[seg[1]] = snap;
       return json(res, created ? 201 : 200, { ok: true, created });
     }
     if (seg[0] === "guests" && seg.length === 2 && req.method === "DELETE") {
@@ -476,7 +484,7 @@ http
         if (!pr || !mine(pr) || !["message", "notice"].includes(e.kind) || !String(e.data.text || "").trim()) return null;
         if (!full(pr) && String(e.data.guest_id || "") !== gid) return null;
         const own = e.data.source === "group" && String(e.data.guest_id || "") === gid;
-        const d = { text: e.data.text, ...(e.kind === "message" ? { role: e.data.role === "assistant" ? "assistant" : "user", actor: e.data.actor ?? { type: e.data.role === "user" ? "owner" : "agent" }, sender_tag: e.data.sender_tag ?? (e.data.role === "user" ? "Ari" : `${threads[e.thread]?.title ?? pr} (agent)`) } : { level: e.data.level || "info" }), ...(e.data.client_id ? { client_id: e.data.client_id } : {}), ...(e.data.attachments ? { attachments: e.data.attachments } : {}), ...(own ? { mine: true } : {}) };
+        const d = { text: e.data.text, ...(e.kind === "message" ? { role: e.data.role === "assistant" ? "assistant" : "user", actor: e.data.actor ?? { type: e.data.role === "user" ? "owner" : "agent" }, sender_tag: e.data.sender_tag ?? (e.data.role === "user" ? "Ari" : `${threads[e.thread]?.title ?? pr} (agent)`) } : { level: e.data.level || "info" }), ...Object.fromEntries(["to", "addresses", "to_names", "reply_to"].filter((k) => e.data[k] != null).map((k) => [k, e.data[k]])), ...(e.data.client_id ? { client_id: e.data.client_id } : {}), ...(e.data.attachments ? { attachments: e.data.attachments } : {}), ...(own ? { mine: true } : {}) };
         return { id: e.id, ts: e.ts, thread: e.thread, agent: pr, kind: e.kind, data: d };
       };
       const page = (pr) => {
@@ -660,6 +668,13 @@ http
       for (let i = 0; i < Number(b.count || 0); i++) add(i, t0 + i, `seed ${i + 1}`);
       for (let i = 0; i < Number(b.copied || 0); i++) add(i, t0 - 3600 + i, `copied ${i + 1}`);
       return json(res, 200, { ok: true, last: nextId - 1 });
+    }
+    // One message as the orchestrator would store it (`data` as is: actor, sender_tag, addresses, to_names, guest_id…),
+    // for visual tests of guests' AI messages and agents' pings.
+    if (p === "mock/event" && req.method === "POST") {
+      const b = await body(req);
+      const e = emit(b.thread, b.kind || "message", b.data || {});
+      return json(res, 200, { ok: true, id: e.id });
     }
     if (p === "usage" && req.method === "GET") return json(res, 200, { ...usage, candidates: Object.keys(threads).filter((t) => t !== "main").map((t) => t.slice(8)) });
     if (p === "usage/priority" && req.method === "PUT") {

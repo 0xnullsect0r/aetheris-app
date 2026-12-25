@@ -17,7 +17,7 @@ import { ArchiveIcon, BackIcon, GearIcon, InterruptIcon, PauseIcon, PlayIcon, Sp
 import { Mark } from "@/components/Mark";
 import { computeReceipts, entriesOf, type Receipt } from "@/lib/receipts";
 import type { AeEvent, GuestViewer, Item, ThreadState } from "@/lib/timeline";
-import { fromOthersFor, ownLabel, senderLabel } from "@/lib/timeline";
+import { fromOthersFor, ownLabel, senderLabel, withoutAddressLine } from "@/lib/timeline";
 import { postJson } from "@/components/api";
 import { HoldBanner, InboxBar, OwnerControls } from "@/components/chat/Controls";
 import { ControlContext, useControl, useControls } from "@/components/chat/useControl";
@@ -39,7 +39,7 @@ export const ago = (ts: number) => {
 };
 
 /** A one-line preview of markdown: no markers, one space between words. */
-export const plain = (md: string) => /^\s*\(system:/i.test(md) ? `Worker events · ${systemPreview(md)}` : md.replace(/```[\s\S]*?```/g, " ").replace(/[*_`#>|]+/g, "").replace(/^\s*[-+]\s+/gm, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
+export const plain = (md: string) => /^\s*\(system:/i.test(md) ? `Worker events · ${systemPreview(md)}` : withoutAddressLine(md).replace(/```[\s\S]*?```/g, " ").replace(/[*_`#>|]+/g, "").replace(/^\s*[-+]\s+/gm, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
 
 export function threadState(t: ThreadInfo): string {
   if (t.kind === "main") return "";
