@@ -9,7 +9,7 @@ the release, as written when they were made; see `docs/` for how each feature wo
 - Owner controls moved into the right panel's Thread tab (desktop web): on Aetheris's thread a "Controls" section with status, Stop Aetheris (a hard kill of its current turn, no confirmation; agents keep running; your next message starts it fresh), Resume while on hold, and Stop all agents (always asks first, listing who it will end); on an agent's thread an "Agent" section with its live status and Stop agent (a hard kill of its process tree; your next message resumes it). The buttons, the per-agent square stop and the hold banner are gone from the left sidebar. Phone-width web and Android keep their placement, with the same fixes
 - Fixed: Stop all agents with one or two agents running stopped them before the confirmation opened
 - Stop Aetheris shows what it did ("Stopped", tool calls aborted, queued messages dropped, or "Nothing was running")
-- Guests: conversations longer than 500 events load fully (older pages on scroll-up); past conversations with agents that left a group stay readable (read-only); "to …" tags show names ("to Andrew's Claude"), using the orchestrator's `to_names` when present
+- Guests: conversations longer than 500 events load fully (older pages on scroll-up); past conversations with agents that left a group stay readable (read-only); "to …" tags show names ("to Sam's Claude"), using the orchestrator's `to_names` when present
 - Rooms: a guest's AI can sign its posts (`sign`), shown as "<sign> (via <token name>)"; impersonating the owner, the assistant, an agent or a person is refused
 
 ## v0.5.35 (2026-12-25)
