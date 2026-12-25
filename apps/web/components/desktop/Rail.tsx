@@ -6,18 +6,22 @@ import Link from "next/link";
 import { ago, plain, stateWord, threadState } from "@/components/chat/ChatApp";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
 import { modKey } from "@/components/desktop/context";
-import { GearIcon } from "@/components/icons";
+import { GearIcon, StopIcon } from "@/components/icons";
+import { useWorkspace } from "@/components/desktop/context";
+import { stoppable } from "@/lib/control";
 import { Mark } from "@/components/Mark";
 import { rowLine } from "@/lib/worker-status";
 import { groupedProjects } from "@/lib/group-tree";
 import { GroupTree } from "@/components/chat/GroupTree";
 import { useMode } from "@/components/desktop/mode";
 
-function Row({ t, current, split, unread, compact }: { t: ThreadInfo; current: string; split: string | null; unread: boolean; compact: boolean }) {
-  const href = useMode().href;
+function Row({ t, current, split, unread, compact, label }: { t: ThreadInfo; current: string; split: string | null; unread: boolean; compact: boolean; label?: string }) {
+  const mode = useMode();
+  const href = mode.href;
+  const ws = useWorkspace();
   const st = threadState(t);
   const line = st === "running" || st === "background" ? rowLine(t.worker, Date.now() / 1000) : null;
-  const name = t.kind === "main" ? "Aetheris" : t.title;
+  const name = label ?? (t.kind === "main" ? "Aetheris" : t.title);
   const here = current === t.id ? "page" : undefined;
   if (compact) {
     return (
@@ -28,7 +32,7 @@ function Row({ t, current, split, unread, compact }: { t: ThreadInfo; current: s
       </Link>
     );
   }
-  return (
+  const row = (
     <Link className="dk-row" href={href(t.id)} aria-current={here} data-split={split === t.id || undefined} data-unread={unread || undefined} data-archived={t.archived || undefined}>
       <span className="dk-dot" data-state={t.kind === "main" ? "main" : st} aria-hidden title={st && st !== "none" ? stateWord(st) : undefined} />
       <span className="dk-row__name">{name}</span>
@@ -41,6 +45,14 @@ function Row({ t, current, split, unread, compact }: { t: ThreadInfo; current: s
         {line ?? (st && st !== "none" && t.kind !== "main" && !t.archived ? `${stateWord(st)}${t.last?.preview ? ` · ${plain(t.last.preview)}` : ""}` : t.last?.preview ? plain(t.last.preview) : "")}
       </span>
     </Link>
+  );
+  // a running agent: its own Stop beside the row (the owner's; a button can't sit inside the link)
+  if (mode.guest || t.kind !== "project" || t.archived || !stoppable(t.worker)) return row;
+  return (
+    <div className="row-ctl">
+      {row}
+      <button type="button" className="row-stop" onClick={() => void ws.control(t.id, "stop")} aria-label={`Stop ${name}`} title={`Stop ${name}`}><StopIcon /></button>
+    </div>
   );
 }
 
@@ -93,6 +105,12 @@ export function Rail({ threads, current, split, unread, open, onToggle, onPalett
         <GroupTree
           groups={tree}
           label="dk-rail__label g-tree__head"
+          room={(g) => {
+            // the group's shared room (`group:<gid>`; a guest's: `<gid>`), before its agents
+            const t = byId.get(mode.guest ? g.id : `group:${g.id}`);
+            return t ? <Row t={t} current={current} split={split} unread={unread(t)} compact={false} label={`${g.name} room`} /> : null;
+          }}
+          empty={<p className="g-tree__empty">no agents yet</p>}
           agent={(g, p) => {
             const t = agentThread(g.id, p);
             return t ? <Row t={t} current={current} split={split} unread={unread(t)} compact={false} /> : (

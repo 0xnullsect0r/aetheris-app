@@ -101,7 +101,19 @@ export interface Message {
   /** Group rooms (docs/groups.md): who wrote it ("Guest A", "Ari", "Launcher (agent)") and what kind of sender. */
   senderTag?: string;
   actorType?: "owner" | "guest" | "guest_agent" | "agent" | "aetheris";
+  /** The sender's id and name (`actor`), when the backend sends them. */
+  actorId?: string;
+  actorName?: string;
+  /** Rooms: who it was addressed to (`to`: an agent, `aetheris` or `room`; `addresses`: names; `to_all`). */
+  to?: string;
+  addresses?: string[];
+  toAll?: boolean;
+  /** Whom this answers (`reply_to`): "to Sam", "to Sam's Claude", "to you". */
+  replyTo?: Party;
 }
+
+/** A person or agent named on a message (`actor`, `reply_to`). */
+export interface Party { type: string; id?: string; name: string }
 
 export interface Question {
   qid: string;
@@ -216,6 +228,12 @@ function applyOne(s: ThreadState, e: AeEvent): ThreadState {
         attachments: attachmentsOf(d.attachments),
         senderTag: str(d.sender_tag) || undefined,
         actorType: actorTypeOf(d.actor),
+        actorId: partyOf(d.actor)?.id,
+        actorName: partyOf(d.actor)?.name || undefined,
+        to: str(d.to) || undefined,
+        addresses: namesOf(d.addresses),
+        toAll: d.to_all === true || undefined,
+        replyTo: partyOf(d.reply_to) ?? undefined,
       };
       // The echo of an optimistic message replaces it.
       if (m.clientId) {
@@ -433,5 +451,44 @@ function actorTypeOf(a: unknown): Message["actorType"] {
   return typeof t === "string" && ACTOR_TYPES.has(t) ? (t as Message["actorType"]) : undefined;
 }
 
-/** In a room, a message someone other than the owner wrote shows as theirs, not "You". */
-export const fromOthers = (m: Pick<Message, "actorType">) => m.actorType === "guest" || m.actorType === "guest_agent";
+function partyOf(v: unknown): Party | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const type = str(o.type);
+  const name = str(o.name);
+  if (!type && !name) return null;
+  return { type, name, ...(typeof o.id === "string" || typeof o.id === "number" ? { id: String(o.id) } : {}) };
+}
+
+function namesOf(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = v.map((x) => (typeof x === "string" ? x : partyOf(x)?.name ?? "")).filter(Boolean).slice(0, 20);
+  return out.length ? out : undefined;
+}
+
+/**
+ * In a room (or the owner's project thread, for a guest's message relayed there: source `group`), a message someone
+ * other than the owner wrote shows as theirs, not "You".
+ */
+export const fromOthers = (m: Pick<Message, "actorType"> & Partial<Pick<Message, "source">>) =>
+  m.actorType === "guest" || m.actorType === "guest_agent" || (m.source === "group" && !!m.actorType && m.actorType !== "owner");
+
+/** Who wrote it, for a message from someone else: "Sam", "Sam's Claude · AI". */
+export function senderLabel(m: Pick<Message, "senderTag" | "actorName" | "actorType">): string {
+  const name = m.senderTag || m.actorName || (m.actorType === "owner" ? "Owner" : m.actorType === "guest_agent" ? "Guest's AI" : "Guest");
+  return m.actorType === "guest_agent" && !/\bAI\b/.test(name) ? `${name} · AI` : name;
+}
+
+/**
+ * The small "to …" tag on a message: "to Sam", "to Sam's Claude", or "to you" when it names the viewer (the
+ * owner, or a guest by name). From `reply_to`; for a room message without it, from `to_all` / `addresses` / `to`.
+ */
+export function toTag(m: Pick<Message, "replyTo" | "to" | "addresses" | "toAll" | "actorType">, viewer?: { guest?: string } | null): string | null {
+  const isViewer = (p: Party) => (viewer?.guest ? p.type === "guest" && p.name === viewer.guest : p.type === "owner");
+  if (m.replyTo?.name || m.replyTo?.type === "owner") return isViewer(m.replyTo) ? "to you" : `to ${m.replyTo.name || "the owner"}`;
+  if (!m.actorType) return null;   // a plain thread message: no addressing to show
+  if (m.toAll) return "to everyone";
+  if (m.addresses?.length) return `to ${m.addresses.join(", ")}`;
+  if (m.to && m.to !== "room" && m.to !== "worker") return `to ${m.to === "aetheris" ? "Aetheris" : m.to}`;
+  return null;
+}

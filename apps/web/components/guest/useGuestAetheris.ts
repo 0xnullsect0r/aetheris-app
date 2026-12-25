@@ -4,22 +4,22 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ThreadInfo, useAetheris } from "@/components/chat/useAetheris";
-import { homeGroups } from "@/lib/group-tree";
+import { chatId, guestThreads, parseKey, threadKey, type GuestAgent, type GuestGroup } from "@/lib/guest-threads";
 import { addPending, apply, emptyThread, markFailed, type AeEvent, type Attachment, type ThreadState } from "@/lib/timeline";
 
 /**
  * The guest's side of the app's connection (docs/groups.md), with the same shape as the owner's useAetheris, so the
- * owner's workspace (DesktopApp and its panes) runs unchanged for a guest. Threads are the guest's conversations with
- * each agent of their groups (`<gid>/<project>`, backend thread group:<gid>/<project>); everything goes through the
- * guest routes (/api/g/*). Owner-only actions (controls, usage, answering questions, search) do nothing.
+ * owner's workspace (DesktopApp and its panes) runs unchanged for a guest. Threads are each group's shared room
+ * (`<gid>`, backend thread group:<gid>) and the guest's conversations with each agent (`<gid>/<project>`, backend
+ * thread group:<gid>/<project>; lib/guest-threads.ts); everything goes through the guest routes (/api/g/*).
+ * Owner-only actions (controls, usage, answering questions, search) do nothing.
  */
-export interface GuestAgent { project: string; title: string; state: string }
-export interface GuestGroup { id: string; name: string; parent_id: string | null; agents: GuestAgent[] }
+export type { GuestAgent, GuestGroup };
+export { chatId };
 type Ev = AeEvent & { data: Record<string, unknown> };
 type App = ReturnType<typeof useAetheris>;
 type Pending = { text: string; clientId: string; attachments: Attachment[]; failed?: boolean };
 
-export const chatId = (gid: string, project: string) => `${gid}/${project}`;
 const NOPE = async () => ({ ok: false, status: 403, data: { error: "not available to guests" } as Record<string, unknown> });
 
 export function useGuestAetheris(groups: GuestGroup[]): App {
@@ -51,8 +51,8 @@ export function useGuestAetheris(groups: GuestGroup[]): App {
     setEvents((old) => {
       const out = { ...old };
       for (const e of fresh) {
-        const k = e.thread?.startsWith("group:") ? e.thread.slice(6) : null;   // <gid>/<project>
-        if (k && k.includes("/")) out[k] = [...(out[k] ?? []), e];
+        const k = threadKey(e.thread);   // <gid> (the room) or <gid>/<project>
+        if (k) out[k] = [...(out[k] ?? []), e];
       }
       return out;
     });
@@ -60,11 +60,15 @@ export function useGuestAetheris(groups: GuestGroup[]): App {
 
   const backfill = useCallback(async () => {
     const q = last.current ? `after=${last.current}&limit=500` : "limit=500";
-    await Promise.all(groups.flatMap((g) => g.agents.map(async (a) => {
-      const r = await fetch(`/api/g/groups/${g.id}/agents/${encodeURIComponent(a.project)}/events?${q}`, { cache: "no-store" }).catch(() => null);
+    const urls = groups.flatMap((g) => [
+      `/api/g/groups/${g.id}/events?${q}`,   // the shared room
+      ...g.agents.map((a) => `/api/g/groups/${g.id}/agents/${encodeURIComponent(a.project)}/events?${q}`),
+    ]);
+    await Promise.all(urls.map(async (u) => {
+      const r = await fetch(u, { cache: "no-store" }).catch(() => null);
       if (r?.status === 401) location.assign("/g/login");
       if (r?.ok) add(((await r.json()) as { events: Ev[] }).events);
-    })));
+    }));
   }, [groups, add]);
 
   // The live stream; reopened with a backfill when the page shows again (iOS ends it in the background).
@@ -101,42 +105,23 @@ export function useGuestAetheris(groups: GuestGroup[]): App {
     };
   }, [add, backfill]);
 
-  const threads = useMemo((): ThreadInfo[] => {
-    const byId = new Map(groups.map((g) => [g.id, g]));
-    const path = (g: GuestGroup) => {
-      const out = [g.name];
-      for (let p = g.parent_id, n = 0; p && byId.has(p) && n < 20; n++) {
-        const x = byId.get(p)!;
-        out.unshift(x.name);
-        p = x.parent_id;
-      }
-      return out.join(" › ");
-    };
-    // one agent, one conversation on the screen: the agent's home group (lib/group-tree.ts homeGroups)
-    const home = homeGroups(groups.map((g) => ({ id: g.id, name: g.name, parent_id: g.parent_id, agents: g.agents.map((a) => a.project) })));
-    return groups.flatMap((g) => g.agents.filter((a) => home.get(a.project) === g.id).map((a): ThreadInfo => {
-      const id = chatId(g.id, a.project);
-      const msgs = (events[id] ?? []).filter((e) => e.kind === "message");
-      const l = msgs.at(-1);
-      const busy = working[a.project] ?? a.state === "working";
-      return {
-        id, kind: "agent", title: a.title, paused: false, pending_questions: 0,
-        worker: busy ? { id: a.project, kind: "agent", state: "running", turns: 0, steps: 0, activity: "", task: "" } : null,
-        last: l && l.id != null ? { ts: l.ts, preview: String(l.data.text ?? ""), event_id: l.id } : null,
-        group: { agents: g.agents.map((x) => x.project), default_agent: null, members: [], parent_id: g.parent_id, path: path(g) },
-      };
-    }));
-  }, [groups, events, working]);
+  const list = useMemo(() => guestThreads(groups, events, working), [groups, events, working]);
+  const threads = useMemo((): ThreadInfo[] => list.map((t): ThreadInfo => ({
+    id: t.id, kind: t.kind, title: t.title, paused: false, pending_questions: 0,
+    worker: t.busy ? { id: t.project ?? t.gid, kind: "agent", state: "running", turns: 0, steps: 0, activity: "", task: "" } : null,
+    last: t.last,
+    group: { agents: t.agents, default_agent: groups.find((g) => g.id === t.gid)?.default_agent ?? null, members: [], parent_id: groups.find((g) => g.id === t.gid)?.parent_id ?? null, path: t.path },
+  })), [list, groups]);
 
   const states = useMemo(() => {
     const out: Record<string, ThreadState> = {};
-    for (const g of groups) for (const a of g.agents) {
-      const id = chatId(g.id, a.project);
+    for (const t of list) {
+      const id = t.id;
       let s = emptyThread();
       for (const e of events[id] ?? []) {
         if (e.kind !== "message" && e.kind !== "notice") continue;
         const d = { ...e.data };
-        if (Array.isArray(d.attachments)) d.attachments = (d.attachments as Attachment[]).map((x) => ({ ...x, url: `/api/g/groups/${g.id}/files/${x.id}` }));
+        if (Array.isArray(d.attachments)) d.attachments = (d.attachments as Attachment[]).map((x) => ({ ...x, url: `/api/g/groups/${t.gid}/files/${x.id}` }));
         s = apply(s, { ...e, data: d });
       }
       s.more = false;
@@ -148,21 +133,26 @@ export function useGuestAetheris(groups: GuestGroup[]): App {
       out[id] = s;
     }
     return out;
-  }, [groups, events, pending]);
+  }, [list, events, pending]);
 
+  const sentTo = useRef(new Map<string, string | undefined>());
   const post = useCallback(async (id: string, text: string, clientId: string, attachments: Attachment[]) => {
-    const [gid, project] = [id.slice(0, id.indexOf("/")), id.slice(id.indexOf("/") + 1)];
-    const r = await fetch(`/api/g/groups/${gid}/agents/${encodeURIComponent(project)}/messages`, {
+    const { gid, project } = parseKey(id);
+    // an agent conversation: straight to it; the room: the room's addressing (postToRoom), or Aetheris when chosen
+    const url = project ? `/api/g/groups/${gid}/agents/${encodeURIComponent(project)}/messages` : `/api/g/groups/${gid}/messages`;
+    const to = project ? undefined : sentTo.current.get(clientId);
+    const r = await fetch(url, {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: text || "(attachment)", client_id: clientId, ...(attachments.length ? { attachments: attachments.map((x) => x.id) } : {}) }),
+      body: JSON.stringify({ text: text || "(attachment)", client_id: clientId, ...(to ? { to } : {}), ...(attachments.length ? { attachments: attachments.map((x) => x.id) } : {}) }),
     }).catch(() => null);
     if (r?.status === 401) location.assign("/g/login");
     if (!r?.ok) setPending((p) => ({ ...p, [id]: (p[id] ?? []).map((x) => (x.clientId === clientId ? { ...x, failed: true } : x)) }));
     return { ok: !!r?.ok, status: r?.status ?? 0, data: (r ? await r.json().catch(() => ({})) : {}) as Record<string, unknown> };
   }, []);
 
-  const send = useCallback(async (id: string, text: string, _to?: "worker" | "aetheris", attachments: Attachment[] = []) => {
+  const send = useCallback(async (id: string, text: string, to?: "worker" | "aetheris", attachments: Attachment[] = []) => {
     const clientId = `g-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    if (to === "aetheris") sentTo.current.set(clientId, "aetheris");
     setPending((p) => ({ ...p, [id]: [...(p[id] ?? []), { text, clientId, attachments }] }));
     return post(id, text, clientId, attachments);
   }, [post]);

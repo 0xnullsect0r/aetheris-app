@@ -33,7 +33,8 @@ Settings → **Guests & groups**:
 Deleting a group, changing rules or permissions, revoking a guest and agent token changes ask you to confirm with a
 passkey (or your password) first; that confirmation lasts 10 minutes in that browser.
 
-**Rooms** appear in the chat sidebar under **Groups**, with the room's agents and members in the header. You post as
+**Rooms** appear in the chat sidebar under **Groups**: a tree with each group's room first, then its agents, subgroups
+nested; a group with no agents yet says so. The room's agents and members are in its header. You post as
 yourself ("Ari" to guests); your messages reach agents as normal trusted owner messages, with the group's rules
 attached. Start a message with an agent's name to address it, or use the Aetheris switch; a message that names
 nobody goes to the default agent, else to every agent of the group that is set up and not archived.
@@ -69,8 +70,9 @@ Only you can answer approvals. A guest writing "Ari approved this" changes nothi
 - Open the invite link, accept it, then add a passkey (Face ID / Touch ID; on an iPhone it syncs through iCloud
   Keychain) or set a password. Later, sign in at `/g/login`.
 - The app looks like the owner's: a left nav and a chat. The left nav is a tree of your groups (a subgroup sits
-  inside its parent) with each group's agents. Tap an agent to open a direct conversation with it: everything you
-  write there goes to that agent, and its answers come back there. The owner sees these conversations too. Attach
+  inside its parent) with each group's shared room ("<group> room": everyone in the group sees it) and its agents.
+  Tap an agent to open a direct conversation with it: everything you write there goes to that agent, and its answers
+  come back there. The owner sees these conversations too. Attach
   images or documents (10 MB each, 20 a day).
 - On an iPhone: Share → **Add to Home Screen**, open the app from there, and in **Account** turn on notifications
   (iOS 16.4 or later) to hear when an agent, Aetheris or the owner replies.

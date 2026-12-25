@@ -1,7 +1,7 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { describe, expect, it } from "vitest";
-import { addPending, apply, emptyThread, fmtSeconds, gerundAt, nestSteps, turnSummary, type AeEvent, type ThreadState } from "@/lib/timeline";
+import { addPending, apply, emptyThread, fmtSeconds, fromOthers, gerundAt, nestSteps, senderLabel, toTag, turnSummary, type AeEvent, type ThreadState } from "@/lib/timeline";
 
 let id = 0;
 const ev = (kind: string, data: Record<string, unknown>, turn?: string, persisted = true, ts = 1000 + id): AeEvent => ({ ...(persisted ? { id: ++id } : {}), ts, thread: "main", kind, turn, data });
@@ -118,5 +118,59 @@ describe("events → timeline", () => {
   it("ignores unknown kinds and malformed data", () => {
     const s = run([ev("mystery", {}), ev("tool_result", { call_id: "nope" }, "t3"), ev("message", { role: 5, text: null })]);
     expect(s.items.some((i) => i.type === "message")).toBe(true);
+  });
+});
+
+describe("rooms: who a message is from and to (docs/groups.md)", () => {
+  const msg = (data: Record<string, unknown>) => {
+    const s = run([ev("message", data)]);
+    const it = s.items[0];
+    if (it.type !== "message") throw new Error("not a message");
+    return it.message;
+  };
+
+  it("keeps to, addresses, to_all, reply_to and the actor's name", () => {
+    const m = msg({ role: "assistant", text: "Done", source: "worker", sender_tag: "Lgi (agent)", actor: { type: "agent", id: "lgi", name: "Lgi" }, to: "room", addresses: ["sam", { name: "sam-claude" }], to_all: true, reply_to: { type: "guest", id: 7, name: "Sam" } });
+    expect(m.to).toBe("room");
+    expect(m.addresses).toEqual(["sam", "sam-claude"]);
+    expect(m.toAll).toBe(true);
+    expect(m.replyTo).toEqual({ type: "guest", id: "7", name: "Sam" });
+    expect(m.actorType).toBe("agent");
+    expect(m.actorName).toBe("Lgi");
+    expect(m.actorId).toBe("lgi");
+  });
+
+  it("tags 'to <name>', or 'to you' for the viewer", () => {
+    const reply = msg({ role: "assistant", text: "x", reply_to: { type: "guest", id: "g1", name: "Sam" } });
+    expect(toTag(reply)).toBe("to Sam");
+    expect(toTag(reply, { guest: "Sam" })).toBe("to you");
+    expect(toTag(reply, { guest: "Beth" })).toBe("to Sam");
+    const ai = msg({ role: "assistant", text: "x", reply_to: { type: "guest_agent", id: "t1", name: "Sam's Claude" } });
+    expect(toTag(ai)).toBe("to Sam's Claude");
+    expect(toTag(ai, { guest: "Sam" })).toBe("to Sam's Claude");
+    const owner = msg({ role: "assistant", text: "x", reply_to: { type: "owner", name: "Ari" } });
+    expect(toTag(owner)).toBe("to you");
+    expect(toTag(owner, { guest: "Sam" })).toBe("to Ari");
+  });
+
+  it("falls back to the room's addressing only for room messages, never on plain thread messages", () => {
+    expect(toTag(msg({ role: "user", text: "x", source: "app", to: "aetheris" }))).toBeNull();
+    expect(toTag(msg({ role: "user", text: "x", actor: { type: "guest", name: "Sam" }, to: "aetheris" }))).toBe("to Aetheris");
+    expect(toTag(msg({ role: "user", text: "x", actor: { type: "guest", name: "Sam" }, to: "lgi" }))).toBe("to lgi");
+    expect(toTag(msg({ role: "user", text: "x", actor: { type: "guest", name: "Sam" }, to: "room" }))).toBeNull();
+    expect(toTag(msg({ role: "user", text: "x", actor: { type: "guest", name: "Sam" }, to_all: true }))).toBe("to everyone");
+  });
+
+  it("a guest's message relayed into the owner's project thread is theirs, labelled with the sender", () => {
+    const g = msg({ role: "user", text: "can you look?", source: "group", actor: { type: "guest", id: "g1", name: "Sam" } });
+    expect(fromOthers(g)).toBe(true);
+    expect(senderLabel(g)).toBe("Sam");
+    const ai = msg({ role: "user", text: "status?", source: "group", actor: { type: "guest_agent", id: "t1", name: "Sam's Claude" } });
+    expect(fromOthers(ai)).toBe(true);
+    expect(senderLabel(ai)).toBe("Sam's Claude · AI");
+    expect(senderLabel(msg({ role: "user", text: "x", source: "group", sender_tag: "Sam (AI)", actor: { type: "guest_agent" } }))).toBe("Sam (AI)");
+    // the owner's own messages stay "You"
+    expect(fromOthers(msg({ role: "user", text: "x", source: "app" }))).toBe(false);
+    expect(fromOthers(msg({ role: "user", text: "x", source: "group", actor: { type: "owner", name: "Ari" } }))).toBe(false);
   });
 });

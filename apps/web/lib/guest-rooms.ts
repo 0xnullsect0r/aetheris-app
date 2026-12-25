@@ -95,7 +95,7 @@ export const ROOM_KINDS = new Set(["message", "notice", "working"]);
 export function scrub(e: RoomEvent): RoomEvent | null {
   if (!e || !e.kind || !ROOM_KINDS.has(e.kind) || !e.thread?.startsWith("group:")) return null;
   const d = e.data ?? {};
-  const keep = ["role", "text", "actor", "sender_tag", "to", "to_all", "addresses", "client_id", "attachments", "level", "project", "working", "imported"];
+  const keep = ["role", "text", "actor", "sender_tag", "to", "to_all", "addresses", "reply_to", "client_id", "attachments", "level", "project", "working", "imported"];
   const data: Record<string, unknown> = {};
   for (const k of keep) if (k in d) data[k] = d[k];
   return { id: e.id, ts: e.ts, thread: e.thread, kind: e.kind, data };

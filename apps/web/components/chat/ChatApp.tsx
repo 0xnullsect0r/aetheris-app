@@ -17,10 +17,14 @@ import { ArchiveIcon, BackIcon, GearIcon, InterruptIcon, PauseIcon, PlayIcon, Sp
 import { Mark } from "@/components/Mark";
 import { computeReceipts, entriesOf, type Receipt } from "@/lib/receipts";
 import type { AeEvent, Item, ThreadState } from "@/lib/timeline";
-import { fromOthers } from "@/lib/timeline";
+import { fromOthers, senderLabel } from "@/lib/timeline";
 import { groupedProjects } from "@/lib/group-tree";
 import { GroupTree } from "@/components/chat/GroupTree";
 import { postJson } from "@/components/api";
+import { HoldBanner, InboxBar, OwnerControls } from "@/components/chat/Controls";
+import { ControlContext, useControl, useControls } from "@/components/chat/useControl";
+import { stoppable } from "@/lib/control";
+import { toTag } from "@/lib/timeline";
 import { PriorityPicker, PriorityPrompt, UsagePanel, UsageWidget } from "@/components/usage/Usage";
 import { useQuiet } from "@/lib/quiet";
 import { shownUsage, type UsageAction } from "@/lib/usage";
@@ -46,7 +50,8 @@ export function threadState(t: ThreadInfo): string {
 /** The state word on a badge: "background" reads "waiting" (it waits on background work). */
 export const stateWord = (st: string) => (st === "background" ? "waiting" : st);
 
-function Rail({ threads, current, connected, usageAction }: { threads: ThreadInfo[] | null; current: string | null; connected: boolean; usageAction: (a: UsageAction) => ReturnType<typeof postJson> }) {
+function Rail({ threads, current, connected, usageAction, onStop }: { threads: ThreadInfo[] | null; current: string | null; connected: boolean; usageAction: (a: UsageAction) => ReturnType<typeof postJson>; onStop: (t: ThreadInfo) => void }) {
+  const controls = useControls();
   const usage = shownUsage(threads?.find((t) => t.kind === "main")?.usage);
   const [open, setOpen] = useState(false);
   const [picker, setPicker] = useState<"first" | "edit" | null>(null);
@@ -60,6 +65,8 @@ function Rail({ threads, current, connected, usageAction }: { threads: ThreadInf
       </div>
       {usage && open ? <UsagePanel u={usage} threads={threads} act={usageAction} placement="sheet" onClose={() => setOpen(false)} onPriorities={() => (setOpen(false), setPicker("edit"))} /> : null}
       {usage && picker ? <PriorityPicker u={usage} threads={threads} act={usageAction} first={picker === "first"} onClose={() => setPicker(null)} /> : null}
+      <HoldBanner c={controls} variant="phone" />
+      <OwnerControls c={controls} threads={threads} variant="phone" />
       <div className="rail__list">
         <PriorityPrompt u={usage} onChoose={() => setPicker("first")} />
         {threads == null ? <p className="eyebrow px-4 py-3">Loading…</p> : null}
@@ -76,7 +83,7 @@ function Rail({ threads, current, connected, usageAction }: { threads: ThreadInf
           const row = (t: ThreadInfo, archivedRow = false) => {
             const st = threadState(t);
             const line = st === "running" || st === "background" ? rowLine(t.worker, Date.now() / 1000) : null;
-            return (
+            const link = (
               <Link className={archivedRow ? "tlink tlink--archived" : "tlink"} href={`/chat/${encodeURIComponent(t.id)}`} aria-current={current === t.id ? "page" : undefined}>
                 <span className="tlink__name">{t.kind === "main" ? "Aetheris" : t.title}</span>
                 <span className="tlink__time">{t.last ? ago(t.last.ts) : ""}</span>
@@ -93,6 +100,13 @@ function Rail({ threads, current, connected, usageAction }: { threads: ThreadInf
                 ) : null}
               </Link>
             );
+            // a running agent gets its own Stop beside the row (a button can't sit inside the link)
+            return t.kind === "project" && !t.archived && stoppable(t.worker) ? (
+              <div className="row-ctl">
+                {link}
+                <button type="button" className="row-stop" onClick={() => onStop(t)} aria-label={`Stop ${t.title}`} title={`Stop ${t.title}`}><StopIcon /></button>
+              </div>
+            ) : link;
           };
           return (
             <>
@@ -105,6 +119,8 @@ function Rail({ threads, current, connected, usageAction }: { threads: ThreadInf
               {tree.length ? <p className="eyebrow px-4 pt-4 pb-1">Groups</p> : null}
               <GroupTree
                 groups={tree}
+                room={(g) => row({ ...g.thread, title: `${g.name} room` })}
+                empty={<p className="g-tree__empty">no agents yet</p>}
                 agent={(_g, p) => {
                   const t = byProject.get(p);
                   return t ? row(t, !!t.archived) : (
@@ -173,12 +189,14 @@ export function ItemView({ item, showThinking, who, onAnswer, receipt, act, repe
     case "message": {
       const m = item.message;
       const others = viewer ? !m.pending && !((m.actorType === "guest" || m.actorType === "guest_agent") && m.senderTag === viewer.guest) : fromOthers(m);
+      const tag = toTag(m, viewer);
+      const toEl = tag ? <span className="msg__to" data-you={tag === "to you" || undefined}>{tag}</span> : null;
       if (m.role === "user" && others) {
         return (
           <div className="msg" data-actor={m.actorType}>
             <div className="msg__label">
-              <span className="msg__who sender-tag" data-actor={m.actorType}>{m.senderTag ?? (m.actorType === "owner" ? "Owner" : "Guest")}</span>
-              {m.actorType === "guest_agent" ? <span className="state">AI</span> : null}
+              <span className="msg__who sender-tag" data-actor={m.actorType}>{senderLabel(m)}</span>
+              {toEl}
               <span className="msg__time">{clock(m.ts)}</span>
             </div>
             {m.text ? <div className="msg__body">{m.text}</div> : null}
@@ -192,6 +210,7 @@ export function ItemView({ item, showThinking, who, onAnswer, receipt, act, repe
             <div className="msg__label">
               {m.source && m.source !== "app" && m.source !== "aetheris" ? <span className="msg__src">via {m.source}</span> : null}
               <span className="msg__who">{m.source === "aetheris" ? "Aetheris → worker" : "You"}</span>
+              {toEl}
               <span className="msg__time">{clock(m.ts)}</span>
             </div>
             {m.text ? <div className="msg__body">{m.text}</div> : null}
@@ -214,6 +233,7 @@ export function ItemView({ item, showThinking, who, onAnswer, receipt, act, repe
           <div className="msg__label">
             <span className="msg__who">{m.senderTag ? (viewer ? m.senderTag.replace(/ \(agent\)$/, "") : m.senderTag) : m.source === "worker" ? who : "Aetheris"}</span>
             {m.actorType === "agent" ? <span className="state">agent</span> : null}
+            {toEl}
             <span className="msg__time">{clock(m.ts)}</span>
             {m.urgency && m.urgency !== "normal" && m.urgency !== "low" ? <span className="state" data-state="error">{m.urgency}</span> : null}
           </div>
@@ -235,6 +255,8 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
   const project = info?.kind === "project";
   const who = project ? (info?.worker ? `${info.worker.kind} ${info.worker.id}` : "Worker") : "Aetheris";
   const settings = app.settings;
+  const controls = useControls();
+  const isMain = info?.kind === "main";
 
   // Stay pinned to the bottom while new content arrives, unless the owner scrolled up.
   // Only new content scrolls (not opening a turn's timeline).
@@ -282,7 +304,7 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
   const liveRow = project && !!state && needsLiveRow(info?.worker, running);
   const footer = project && !!state && badge === "background" ? backgroundFooter(info?.worker, Date.now() / 1000) : null;
   const ctl = async (action: "interrupt" | "stop" | "pause" | "resume" | "archive" | "unarchive") => {
-    if (action === "stop" && !confirm("Stop this worker? Its session is kept; a new message resumes it.")) return;
+    if (action === "stop" && !confirm(stopConfirm(info?.title ?? "this agent"))) return;
     if (action === "archive" && !confirm("Archive this project? It leaves the list (find it under Archived) and Aetheris treats it as done. You can restore it.")) return;
     setBusy(action);
     const r = await app.control(id, action);
@@ -328,6 +350,7 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
           </p>
         </div>
         <div className="bar__actions">
+          {isMain ? <OwnerControls c={controls} threads={app.threads} variant="phone" only="hold" /> : null}
           {speaking ? (
             <button type="button" className="icon-btn" onClick={() => { speaking.pause(); setSpeaking(null); }} aria-label="Stop reading aloud"><SpeakerIcon /> Stop</button>
           ) : null}
@@ -350,6 +373,7 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
           ) : null}
         </div>
       </header>
+      <HoldBanner c={controls} variant="phone" />
       <div className="scroll" ref={scroller} onScroll={onScroll}>
         <div className="convo">
           {state?.more && items.length ? <p className="notice">Scroll up for older messages</p> : null}
@@ -371,6 +395,7 @@ function ThreadView({ info, state, app }: { info: ThreadInfo | null; id: string;
           {footer ? <p className="bg-footer" role="status"><span className="bg-footer__dot" aria-hidden />{footer}</p> : null}
         </div>
       </div>
+      {isMain ? <InboxBar c={controls} variant="phone" /> : null}
       <Composer
         project={project || info?.kind === "group"}
         room={info?.kind === "group" ? info.title : null}
@@ -393,8 +418,12 @@ const subscribeDesk = (f: () => void) => {
   return () => m.removeEventListener("change", f);
 };
 
+/** The confirmation before a per-agent Stop (the backend now really ends the agent). */
+export const stopConfirm = (name: string) => `Stop ${name}? This ends the agent now; whatever it was doing stops.`;
+
 export function ChatApp() {
   const app = useAetheris();
+  const controls = useControl(app.subscribe);
   useQuiet();   // starts the idle/hidden watch that pauses animations (lib/quiet.ts)
   usePresence();   // while the owner uses this tab, the other clients hold their notifications
   const pathname = usePathname();
@@ -431,13 +460,18 @@ export function ChatApp() {
   }, [current, app.threads, router]);
 
   const desk = useSyncExternalStore(subscribeDesk, () => matchMedia(DESKTOP).matches, () => false);
-  if (desk) return <DesktopApp app={app} current={current ?? "main"} />;
+  if (desk) return <ControlContext.Provider value={controls}><DesktopApp app={app} current={current ?? "main"} /></ControlContext.Provider>;
 
   const info = app.threads?.find((t) => t.id === shown) ?? (shown === "main" ? ({ id: "main", kind: "main", title: "Aetheris", worker: null, paused: false, pending_questions: 0, last: null } as ThreadInfo) : null);
 
   return (
+    <ControlContext.Provider value={controls}>
     <div className="app" data-view={current ? "thread" : "list"}>
-      <Rail threads={app.threads} current={shown} connected={app.connected} usageAction={app.usageAction} />
+      <Rail threads={app.threads} current={shown} connected={app.connected} usageAction={app.usageAction} onStop={async (t) => {
+        if (!confirm(stopConfirm(t.title))) return;
+        const r = await app.control(t.id, "stop");
+        if (!r.ok) alert(String(r.data.error ?? "That didn't work."));
+      }} />
       {app.backendDown && !app.threads ? (
         <section className="main">
           <div className="empty">
@@ -452,5 +486,6 @@ export function ChatApp() {
         <section className="main" />
       )}
     </div>
+    </ControlContext.Provider>
   );
 }

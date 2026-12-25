@@ -10,7 +10,7 @@ import { clock, FRAMES, useTicker } from "@/components/chat/TurnBlock";
 import { useWorkspace } from "@/components/desktop/context";
 import { stallText, type Receipt } from "@/lib/receipts";
 import { useMode } from "@/components/desktop/mode";
-import { fmtSeconds, fromOthers, gerundAt, liveCounts, turnSummary, type Item, type Message, type Question, type Step, type ThinkingStep, type ToolStep, type Turn } from "@/lib/timeline";
+import { fmtSeconds, fromOthers, senderLabel, toTag, gerundAt, liveCounts, turnSummary, type Item, type Message, type Question, type Step, type ThinkingStep, type ToolStep, type Turn } from "@/lib/timeline";
 import { editDiff, outputPreview, repeatStamp, resultSummary, systemPreview, toolTitle, turnFlow, type Repeated } from "@/lib/workspace";
 
 /** Shared by the transcript and the inspector: an output, its first lines or all of it. */
@@ -91,12 +91,12 @@ function ThinkingRow({ step }: { step: ThinkingStep }) {
 }
 
 /** Assistant text: "●" and the markdown, prose capped at a reading width. */
-function Said({ m, who, streaming }: { m: { text: string; ts?: number; attachments?: Message["attachments"] }; who?: string; streaming?: boolean }) {
+function Said({ m, who, streaming, to }: { m: { text: string; ts?: number; attachments?: Message["attachments"] }; who?: string; streaming?: boolean; /** "to Sam", "to you" */ to?: string | null }) {
   return (
     <div className="dt-said">
       <span className="dt-dot dt-dot--said" aria-hidden>●</span>
       <div className="dt-said__body">
-        {who ? <p className="dt-who">{who}{m.ts ? ` · ${clock(m.ts)}` : ""}</p> : null}
+        {who ? <p className="dt-who">{who}{to ? <> <span className="dt-to" data-you={to === "to you" || undefined}>{to}</span></> : null}{m.ts ? ` · ${clock(m.ts)}` : ""}</p> : null}
         {m.text ? <Markdown text={m.text} streaming={streaming} /> : null}
         <ImageStrip images={m.attachments ?? []} />
       </div>
@@ -238,10 +238,11 @@ export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canI
     case "message": {
       const m = item.message;
       const others = viewer ? !m.pending && !((m.actorType === "guest" || m.actorType === "guest_agent") && m.senderTag === viewer) : fromOthers(m);
+      const tag = toTag(m, viewer ? { guest: viewer } : null);
       if (m.role === "user" && others) {
         return (
           <div className="dt-delivery" data-actor={m.actorType}>
-            <Said m={m} who={`${m.senderTag ?? (m.actorType === "owner" ? "Owner" : "Guest")}${m.actorType === "guest_agent" ? " · AI" : ""}`} />
+            <Said m={m} who={senderLabel(m)} to={tag} />
           </div>
         );
       }
@@ -252,7 +253,7 @@ export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canI
             <div className="dt-user__row">
               <span className="dt-gt" aria-hidden>&gt;</span>
               <div className="dt-user__text">{m.text}</div>
-              <span className="dt-user__meta">{from ? `${from} · ` : ""}{clock(m.ts)}</span>
+              <span className="dt-user__meta">{tag ? <><span className="dt-to" data-you={tag === "to you" || undefined}>{tag}</span> </> : null}{from ? `${from} · ` : ""}{clock(m.ts)}</span>
             </div>
             <div className="dt-user__extra">
               <ImageStrip images={m.attachments ?? []} />
@@ -272,7 +273,7 @@ export function TranscriptItem({ item, thread, who, receipt, act, onAnswer, canI
       }
       return (
         <div data-urgency={m.urgency && m.urgency !== "normal" && m.urgency !== "low" ? m.urgency : undefined} className="dt-delivery">
-          <Said m={m} who={`${m.senderTag ? (viewer ? m.senderTag.replace(/ \(agent\)$/, "") : m.senderTag) : m.source === "worker" ? who : "Aetheris"}${m.urgency && m.urgency !== "normal" && m.urgency !== "low" ? ` · ${m.urgency}` : ""}`} />
+          <Said m={m} to={tag} who={`${m.senderTag ? (viewer ? m.senderTag.replace(/ \(agent\)$/, "") : m.senderTag) : m.source === "worker" ? who : "Aetheris"}${m.urgency && m.urgency !== "normal" && m.urgency !== "low" ? ` · ${m.urgency}` : ""}`} />
         </div>
       );
     }

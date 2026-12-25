@@ -49,6 +49,15 @@ check((await api("/api/groups", { action: "parent", gid: lgi, parent: fam })).st
 check((await api("/api/groups", { action: "parent", gid: fam, parent: lgi })).status === 400, "no cycles");
 await api("/api/groups", { action: "create", name: `Other ${run}`, id: other });
 await api("/api/groups", { action: "agents", gid: other, projects: ["route-planner"] });
+await api("/api/groups", { action: "create", name: `Empty ${run}`, id: `empty-${run}` });
+// the owner's sidebar: groups as a tree with each room and its agents; a group with no agents still renders
+await owner.reload();
+const ownerFam = owner.locator(`.dk-rail details.g-tree:has(> summary:has-text("Family ${run}"))`).first();
+await ownerFam.waitFor({ timeout: 15000 });
+check(await ownerFam.locator(`.dk-row:has-text("Family ${run} room")`).first().isVisible(), "owner: the group's room row is in its tree");
+const ownerEmpty = owner.locator(`.dk-rail details.g-tree:has(> summary:has-text("Empty ${run}"))`);
+check(await ownerEmpty.locator("text=no agents yet").isVisible(), "owner: a group with no agents says so");
+await owner.screenshot({ path: `${OUT}/owner-groups-tree.png` });
 const a = await api("/api/guests", { action: "create", name: `Guest A ${run}`, groups: [fam, lgi] });
 check(!!a.body.invite?.url, "invite link for the guest");
 
@@ -68,6 +77,13 @@ const famLinks = await famNode.locator(":scope > .g-tree__body > .g-tree__agent 
 check(JSON.stringify(famLinks.sort()) === JSON.stringify(["aetheris-app", "lapboard"]), `the group's agents (${famLinks})`);
 check(!(await ga.isVisible(`text=Other ${run}`)) && !(await ga.isVisible("text=route-planner")), "nothing of other groups");
 await ga.screenshot({ path: `${OUT}/guest-tree.png` });
+// the group's shared room is in the tree too (before its agents), and opens
+const roomRow = famNode.locator(`:scope > .g-tree__body > a.tlink:has-text("Family ${run} room")`);
+check(await roomRow.isVisible(), "the guest sees the group's shared room");
+await roomRow.click();
+await ga.waitForURL(new RegExp(`/g/${fam}$`));
+check((await ga.textContent(".bar__title")) === `Family ${run} room`, "the room opens as its own conversation");
+await ga.click("header.bar a.back");
 
 await famNode.locator(':scope > .g-tree__body > .g-tree__agent a.tlink:has-text("lapboard")').click();
 await ga.waitForURL(new RegExp(`/g/${fam}/lapboard$`));

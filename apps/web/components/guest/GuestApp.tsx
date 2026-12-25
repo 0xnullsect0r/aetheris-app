@@ -45,18 +45,24 @@ export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
   const app = useGuestAetheris(groups);
   const pathname = usePathname();
   const parts = pathname.split("/").filter(Boolean).map((p) => decodeURIComponent(p)); // ["g", gid?, agent?]
-  const current = parts[1] && parts[2] ? chatId(parts[1], parts[2]) : null;
+  // /g/<gid>: the group's shared room; /g/<gid>/<agent>: a direct conversation with one agent
+  const current = parts[1] ? (parts[2] ? chatId(parts[1], parts[2]) : parts[1]) : null;
   const known = current ? app.threads?.find((t) => t.id === current) ?? null : null;
   const curGid = parts[1] ?? groups[0]?.id ?? "";
+  // the tree's agents: the group's list plus any agent the guest has a conversation with (lib/guest-threads.ts)
+  const tree = useMemo(() => groups.map((g) => ({
+    id: g.id, name: g.name, parent_id: g.parent_id,
+    agents: app.threads?.find((t) => t.id === g.id)?.group?.agents ?? g.agents.map((a) => a.project),
+  })), [groups, app.threads]);
   const mode = useMemo((): Mode => ({
-    guest: { me, groups: groups.map((g) => ({ id: g.id, name: g.name, parent_id: g.parent_id, agents: g.agents.map((a) => a.project) })), uploader: (f) => guestUpload(curGid, f) },
+    guest: { me, groups: tree, uploader: (f) => guestUpload(curGid, f) },
     href: (id) => `/g/${id.split("/").map(encodeURIComponent).join("/")}`,
     settingsHref: "/g/account",
-  }), [me, groups, curGid]);
+  }), [me, tree, curGid]);
 
   const desk = useSyncExternalStore(subscribeDesk, () => matchMedia(DESKTOP).matches, () => false);
   if (desk) {
-    const first = app.threads?.[0]?.id ?? null;
+    const first = app.threads?.find((t) => t.kind === "agent")?.id ?? app.threads?.[0]?.id ?? null;
     return (
       <ModeContext.Provider value={mode}>
         {known || first ? <DesktopApp app={app} current={known ? known.id : first!} /> : (
@@ -66,9 +72,8 @@ export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
     );
   }
 
-  const tree = groups.map((g) => ({ id: g.id, name: g.name, parent_id: g.parent_id, agents: g.agents.map((a) => a.project) }));
-  const row = (gid: string, project: string) => {
-    const t = app.threads?.find((x) => x.id === chatId(gid, project));
+  const row = (gid: string, project: string | null) => {
+    const t = app.threads?.find((x) => x.id === (project ? chatId(gid, project) : gid));
     if (!t) return null;
     return (
       <Link className="tlink" href={mode.href(t.id)} aria-current={current === t.id ? "page" : undefined}>
@@ -89,7 +94,7 @@ export function GuestApp({ me, groups }: { me: string; groups: GuestGroup[] }) {
           </div>
           <div className="rail__list">
             {groups.length ? <p className="eyebrow px-4 pt-4 pb-1">Groups</p> : <p className="eyebrow px-4 py-3">You aren&apos;t in any group yet.</p>}
-            <GroupTree groups={tree} empty={<p className="tlink__preview px-4 py-2">No agents yet.</p>} agent={(g, p) => row(g.id, p)} />
+            <GroupTree groups={tree} room={(g) => row(g.id, null)} empty={<p className="g-tree__empty">no agents yet</p>} agent={(g, p) => row(g.id, p)} />
           </div>
           <div className="rail__foot">
             <Link className="icon-btn" href="/g/account" data-variant="ghost">{me} · Settings</Link>
@@ -138,7 +143,7 @@ function Conversation({ me, info, state, gid, onSend }: { me: string; info: Thre
           <p className="bar__title">{info.title}</p>
           <p className="bar__sub">
             {working ? <span className="state" data-state="running">running</span> : null}
-            <span>{info.group?.path ?? ""} · agent</span>
+            <span>{info.group?.path ?? ""} · {info.kind === "group" ? `shared room · agents: ${info.group?.agents.join(", ") || "none yet"}` : "agent"}</span>
           </p>
         </div>
       </header>
@@ -150,7 +155,9 @@ function Conversation({ me, info, state, gid, onSend }: { me: string; info: Thre
           {!items.length && !working ? (
             <div className="empty">
               <p className="eyebrow">{info.title}</p>
-              <p className="text-paper">Messages here go straight to this agent. Ari sees this conversation too, and anything that changes code, deploys or costs money waits for his approval.</p>
+              <p className="text-paper">{info.kind === "group"
+                ? "The group's shared room: everyone in the group sees what's written here. Start with an agent's name to address it; otherwise it goes to the group's default agent."
+                : "Messages here go straight to this agent. Ari sees this conversation too, and anything that changes code, deploys or costs money waits for his approval."}</p>
             </div>
           ) : null}
           {items.map((it) => (
