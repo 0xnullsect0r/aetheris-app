@@ -58,6 +58,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 object AppEvents {
     val pairLink = MutableStateFlow<PairLink?>(null)
     val openThread = MutableStateFlow<String?>(null)
+    /** The thread last shown (the thread list opens the folders holding it). */
+    val currentThread = MutableStateFlow<String?>(null)
     /** Images shared into the app, waiting for the owner to pick a thread. */
     val shared = MutableStateFlow<List<android.net.Uri>?>(null)
     /** Images handed to a thread's composer (thread id → uris), taken by that composer. */
@@ -165,6 +167,7 @@ private fun Screens() {
             }
             composable(Routes.THREAD, arguments = listOf(navArgument("id") { type = NavType.StringType })) { e ->
                 val id = e.arguments?.getString("id") ?: "main"
+                LaunchedEffect(id) { AppEvents.currentThread.value = id }
                 ChatScreen(id, onBack = { nav.popBackStack() })
             }
             composable(Routes.SETTINGS) {

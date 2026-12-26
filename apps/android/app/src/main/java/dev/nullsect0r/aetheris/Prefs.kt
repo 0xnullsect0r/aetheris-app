@@ -111,6 +111,11 @@ class Prefs(context: Context) {
         get() = p.getLong("priorityNudgeHiddenUntil", 0)
         set(v) = p.edit().putLong("priorityNudgeHiddenUntil", v).apply()
 
+    /** The sidebar folders shut on the thread list (folder ids; folders start open). */
+    var collapsedFolders: Set<String>
+        get() = p.getStringSet("collapsedFolders", null)?.toSet() ?: emptySet()
+        set(v) = p.edit().putStringSet("collapsedFolders", v.toSet()).apply()
+
     /** Composer target in project threads: thread id → "worker" | "aetheris". */
     fun composeTarget(thread: String): String = p.getString("to:$thread", "worker") ?: "worker"
     fun setComposeTarget(thread: String, to: String) = p.edit().putString("to:$thread", to).apply()

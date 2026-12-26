@@ -76,6 +76,10 @@ data class ThreadInfo(
     val archived: Boolean = false,
     /** The main thread's weekly subscription usage (absent on older servers). */
     val usage: UsageInfo? = null,
+    /** The owner's sidebar folder this agent is in (`threads?shares=1`; absent: in none, or an older server). */
+    val folder: dev.nullsect0r.aetheris.core.FolderRef? = null,
+    /** The active guests this agent is shared with (`threads?shares=1`). */
+    @SerialName("shared_with") val sharedWith: List<String> = emptyList(),
 ) {
     val isMain get() = id == "main"
     val running get() = worker?.state == "running"

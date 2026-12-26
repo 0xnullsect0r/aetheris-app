@@ -52,7 +52,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.nullsect0r.aetheris.core.Folders
 import dev.nullsect0r.aetheris.core.Format
 import dev.nullsect0r.aetheris.core.SystemEvents
 import dev.nullsect0r.aetheris.core.WorkerStatus
@@ -92,6 +94,16 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
     LaunchedEffect(Unit) { if (Build.VERSION.SDK_INT >= 33) askNotify.launch(Manifest.permission.POST_NOTIFICATIONS) }
 
     val split = remember(threads) { ThreadLists.split(threads) }
+    // Sidebar folders: which are shut is kept on the phone; the folders holding the thread last open are opened.
+    var collapsed by remember { mutableStateOf(Repo.prefs.collapsedFolders) }
+    val current by dev.nullsect0r.aetheris.ui.AppEvents.currentThread.collectAsState()
+    val currentFolder = threads.firstOrNull { it.id == current }?.folder
+    LaunchedEffect(current, currentFolder) {
+        val next = Folders.opened(collapsed, currentFolder)
+        if (next !== collapsed) { collapsed = next; Repo.prefs.collapsedFolders = next }
+    }
+    val folderTree = remember(split.projects) { Folders.group(split.projects) { it.folder } }
+    val folderRows = remember(folderTree, collapsed) { Folders.rows(folderTree, collapsed) { it.id } }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     val usage = remember(threads) { dev.nullsect0r.aetheris.core.Usage.of(threads) }
     var usageOpen by rememberSaveable { mutableStateOf(false) }
@@ -162,8 +174,19 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
                 val projects = split.projects
                 if (projects.isNotEmpty()) {
                     item("projects") { LabelRule("Projects", Modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 8.dp)) }
-                    items(projects, key = { it.id }) { t ->
-                        ThreadRow(t, now, onStop = if (!t.archived && dev.nullsect0r.aetheris.core.Control.stoppable(t.worker?.state)) ({ askStop = t }) else null) { onOpen(t.id) }
+                    // the owner's sidebar folders (docs/guests.md, "Sidebar folders"), then the agents in none
+                    items(folderRows, key = { it.key }, contentType = { if (it is Folders.Row.Header) "folder" else "thread" }) { r ->
+                        when (r) {
+                            is Folders.Row.Header -> FolderRow(r.branch.name, r.branch.count, r.depth, r.open) {
+                                val next = if (r.open) collapsed + r.branch.id else collapsed - r.branch.id
+                                collapsed = next
+                                Repo.prefs.collapsedFolders = next
+                            }
+                            is Folders.Row.Item -> {
+                                val t = r.item
+                                ThreadRow(t, now, indent = FOLDER_INDENT * r.depth, onStop = if (!t.archived && dev.nullsect0r.aetheris.core.Control.stoppable(t.worker?.state)) ({ askStop = t }) else null) { onOpen(t.id) }
+                            }
+                        }
                     }
                 } else if (list.loadedOnce) {
                     item("empty") {
@@ -238,7 +261,7 @@ fun StateChip(state: String, pulse: Boolean = true) {
 }
 
 @Composable
-private fun ThreadRow(t: ThreadInfo, now: Long, onStop: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun ThreadRow(t: ThreadInfo, now: Long, indent: Dp = 0.dp, onStop: (() -> Unit)? = null, onClick: () -> Unit) {
     val title = if (t.isMain) "Aetheris" else t.title.ifBlank { t.project ?: t.id }
     val state = t.chipState
     val time = t.last?.ts?.let { Format.relative(it, now) }.orEmpty()
@@ -251,6 +274,7 @@ private fun ThreadRow(t: ThreadInfo, now: Long, onStop: (() -> Unit)? = null, on
     val spoken = buildString {
         append(title)
         if (!t.isMain && state != null) append(", ${WorkerWords.state(state)}")
+        if (t.sharedWith.isNotEmpty()) append(", shared with ${t.sharedWith.joinToString()}")
         if (t.pendingQuestions > 0) append(", ${t.pendingQuestions} question${if (t.pendingQuestions == 1) "" else "s"} waiting")
         if (time.isNotEmpty()) append(", $time")
         append(". $preview")
@@ -261,7 +285,7 @@ private fun ThreadRow(t: ThreadInfo, now: Long, onStop: (() -> Unit)? = null, on
             Modifier.weight(1f)
                 .clickable(role = Role.Button, onClickLabel = "Open") { onClick() }
                 .clearAndSetSemantics { contentDescription = spoken }
-                .padding(start = 20.dp, end = if (onStop != null) 4.dp else 20.dp, top = 14.dp, bottom = 14.dp),
+                .padding(start = 20.dp + indent, end = if (onStop != null) 4.dp else 20.dp, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.Top,
         ) {
             Avatar(t)
@@ -296,6 +320,32 @@ private fun ThreadRow(t: ThreadInfo, now: Long, onStop: (() -> Unit)? = null, on
         // a running agent: its own Stop on the row
         if (onStop != null) IconAction(AeIcons.StopOutline, "Stop $title", onStop, Modifier.padding(end = 8.dp), tint = Ae.c.danger)
       }
+        Hairline()
+    }
+}
+
+/** How far each folder level steps in. */
+private val FOLDER_INDENT = 16.dp
+
+/** A sidebar folder's header: chevron, name and how many agents it holds (its subfolders' too); tap to open or shut. */
+@Composable
+private fun FolderRow(name: String, count: Int, depth: Int, open: Boolean, onToggle: () -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClickLabel = if (open) "Collapse" else "Expand") { onToggle() }
+                .clearAndSetSemantics { contentDescription = "Folder $name, $count agent${if (count == 1) "" else "s"}, ${if (open) "expanded" else "collapsed"}" }
+                .padding(start = 20.dp + FOLDER_INDENT * depth, end = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(AeIcons.ChevronRight, null, Modifier.size(16.dp).rotate(if (open) 90f else 0f), tint = Ae.c.label)
+            Spacer(Modifier.width(8.dp))
+            Icon(AeIcons.Folder, null, Modifier.size(16.dp), tint = if (open) Ae.c.paper else Ae.c.label)
+            Spacer(Modifier.width(10.dp))
+            Text(name, style = AeType.name.copy(fontSize = AeType.small.fontSize), color = Ae.c.bone, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Spacer(Modifier.width(8.dp))
+            Text(count.toString(), style = AeType.monoSmall, color = Ae.c.label)
+        }
         Hairline()
     }
 }

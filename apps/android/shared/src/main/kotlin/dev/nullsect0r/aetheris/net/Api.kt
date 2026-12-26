@@ -120,7 +120,8 @@ class Api(private val server: String, private val token: String = "", private va
 
     // ---- forwarded to the backend (/api/a/…)
 
-    override fun threads(): List<ThreadInfo> = get<ThreadList>(url("api", "a", "threads")).threads
+    /** `?shares=1`: each project thread's sidebar `folder` and `shared_with` (older servers ignore the flag). */
+    override fun threads(): List<ThreadInfo> = get<ThreadList>(url("api", "a", "threads", query = mapOf("shares" to "1"))).threads
 
     override fun events(thread: String, before: Long?, limit: Int): EventPage {
         val o = json.parseToJsonElement(text(req(url("api", "a", "threads", thread, "events", query = mapOf(
