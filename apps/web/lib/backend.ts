@@ -199,7 +199,9 @@ export async function forward(req: Request, path: string, device?: Device | null
 }
 
 /** The control routes the control service answers (Stop Aetheris / Resume, Stop all agents, its health). */
-export const CONTROL_SERVICE_PATHS = new Set(["control/hold", "control/stop-agents", "control/health"]);
+/** GET control too: the service answers it from the database while the orchestrator is wedged, so the app keeps
+ * showing its Stop buttons (they are hidden until GET control answers). */
+export const CONTROL_SERVICE_PATHS = new Set(["control", "control/hold", "control/stop-agents", "control/health"]);
 /**
  * How long the control service gets. Its forced paths take ~20 s (control_service.py: Stop = brain 3 s + busy grace 5 s,
  * remote kills 4 s, the DB hold 4 s, health probes 6 s; Stop all = scan 4 s + sweep 4.5 s + rescan 4 s + DB 4 s).
@@ -207,6 +209,8 @@ export const CONTROL_SERVICE_PATHS = new Set(["control/hold", "control/stop-agen
  */
 export const CONTROL_TIMEOUT_MS = 25_000;
 export const CONTROL_HEALTH_TIMEOUT_MS = 5_000;
+/** GET control: the service asks the orchestrator 2.5 s, then reads the database. */
+export const CONTROL_STATE_TIMEOUT_MS = 7_000;
 /**
  * The control service's statuses that mean "ask the orchestrator instead": 404 (no AETHERIS_APP_TOKEN on the service,
  * or an older one without the route), 405, and 500/502/504 (it crashed, or a proxy in front of it couldn't reach it).
@@ -229,7 +233,7 @@ export async function forwardControl(req: Request, path: string, device?: Device
   if (!token) return Response.json({ error: "AETHERIS_APP_TOKEN is not set on the web server" }, { status: 503 });
   const body = req.method === "POST" ? await req.text() : undefined;
   if (body && body.length > 256_000) return Response.json({ error: "too large" }, { status: 413 });
-  const timeout = AbortSignal.timeout(req.method === "GET" ? CONTROL_HEALTH_TIMEOUT_MS : CONTROL_TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(req.method !== "GET" ? CONTROL_TIMEOUT_MS : path === "control" ? CONTROL_STATE_TIMEOUT_MS : CONTROL_HEALTH_TIMEOUT_MS);
   try {
     const res = await fetch(`${controlUrl()}/app/v1/${path}`, {
       method: req.method,

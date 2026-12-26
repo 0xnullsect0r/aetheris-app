@@ -1,8 +1,8 @@
 // Aetheris — Copyright (C) 2026 Ari Cummings
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CONTROL_HEALTH_TIMEOUT_MS, CONTROL_TIMEOUT_MS, controlUrl, forwardControl, forwardRoute } from "@/lib/backend";
-import { agentTitle, applyControlEvent, holdText, parseControl, runningAgents, stopAllText, stoppable, stopResult, waitingText } from "@/lib/control";
+import { CONTROL_HEALTH_TIMEOUT_MS, CONTROL_SERVICE_PATHS, CONTROL_STATE_TIMEOUT_MS, CONTROL_TIMEOUT_MS, controlUrl, forwardControl, forwardRoute } from "@/lib/backend";
+import { agentTitle, applyControlEvent, holdText, parseControl, retryableStop, runningAgents, STOP_RETRIES, stopAllText, stopGaveUpText, stoppable, stopResult, stopRetryText, waitingText } from "@/lib/control";
 
 describe("the owner's controls are forwarded (docs/protocol.md, \"Owner controls\")", () => {
   it("allows exactly the control routes, with the owner's scopes", () => {
@@ -228,6 +228,23 @@ describe("forwardControl against control_service.py's contract", () => {
     expect(spy).toHaveBeenCalledWith(CONTROL_HEALTH_TIMEOUT_MS);
   });
 
+  it("GET control goes to the service (it answers while the orchestrator is wedged), with its own timeout", async () => {
+    expect(CONTROL_SERVICE_PATHS.has("control")).toBe(true);
+    const spy = vi.spyOn(AbortSignal, "timeout");
+    stub(() => Response.json({ hold: { active: false }, main: { busy: false }, brain_unreachable: true }));
+    const res = await forwardControl(get("control"), "control");
+    expect(((await res.json()) as { brain_unreachable: boolean }).brain_unreachable).toBe(true);
+    expect(seen.map((s) => s.url)).toEqual([SERVICE + "control"]);
+    expect(spy).toHaveBeenCalledWith(CONTROL_STATE_TIMEOUT_MS);
+  });
+
+  it("GET control on an older service without the route (404) asks the orchestrator", async () => {
+    stub(() => Response.json({ error: "not found" }, { status: 404 }));
+    const res = await forwardControl(get("control"), "control");
+    expect(res.headers.get("x-aetheris-control")).toBe("brain");
+    expect(seen.map((s) => s.url)).toEqual([SERVICE + "control", BRAIN + "control"]);
+  });
+
   it("gives the POSTs long enough for the service's forced paths (~20 s)", async () => {
     const spy = vi.spyOn(AbortSignal, "timeout");
     stub(() => Response.json({ ok: true }));
@@ -334,5 +351,18 @@ describe("forwardControl against control_service.py's contract", () => {
     stub(() => Response.json({ ok: true }));
     await forwardControl(get("control/health"), "control/health");
     expect(seen[0].url).toBe("http://elsewhere:1/app/v1/control/health");
+  });
+});
+
+describe("a stop that can't get through says so and retries (Ari, 2026-12-26)", () => {
+  it("retries only what can't be a real answer", () => {
+    expect([0, 502, 504].every(retryableStop)).toBe(true);
+    expect([200, 401, 409, 422, 503].some(retryableStop)).toBe(false);
+  });
+  it("says it plainly", () => {
+    expect(stopRetryText("stop", 0, 1)).toBe(`Stop Aetheris didn't get through (couldn't reach the server). Trying again in 5 s (attempt 2 of ${STOP_RETRIES})…`);
+    expect(stopRetryText("stop-agents", 504, 3)).toContain("the control service didn't finish in time");
+    expect(stopGaveUpText("stop")).toContain("did NOT get through");
+    expect(stopGaveUpText("stop")).toContain("scripts/stop-aetheris");
   });
 });
