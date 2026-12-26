@@ -262,7 +262,14 @@ service asks the orchestrator first and, when it doesn't answer in 3 s or its tu
 | `POST control/hold` `{"action": "stop"}` | → `{"ok", "path": "brain" \| "forced", "killed": [pids], "restarted", "hold", "text"}`. `forced`: the orchestrator's own Claude Code processes were SIGKILLed, the hold set in its database, and (unresponsive: 3 failed health checks in 6 s) the orchestrator restarted hard. `text` says honestly what happened; clients show it as it is. `ok: false` = nothing could be done (`text` says why). |
 | `POST control/hold` `{"action": "resume"}` | → `{"ok", "path", "hold", "text"}`; the hold is cleared in the database when the orchestrator doesn't answer. |
 | `POST control/stop-agents` `{"confirm"}` | → `{"ok", "path": "brain+sweep" \| "sweep", "stopped": [ids], "hosts": [{"host", "killed", "left"}], "pending", "text"}`: the orchestrator's stop, then every agent process on every worker host killed directly, records marked stopped. `ok: false` = processes are left (`text` names the hosts). `409 {"error", "would_stop"}` as above. |
+| `GET control` | → the orchestrator's own answer (plus `"control_service": true`) when it gives one in 2.5 s; else the state from the database: `hold` as usual, `main.busy` false, `agents.live` from the records, `"brain_unreachable": true` and a `text`. The web server sends it here first too (7 s timeout), so the app's Stop buttons (hidden until `GET control` answers) show while the orchestrator is wedged. |
 | `GET control/health` | → `{"ok", "service": "control", "brain": {"healthy", "fails", "pid", "cpu", "restarts", "last_restart", …}}` (its watchdog restarts an orchestrator that fails 4 health checks 15 s apart). |
+
+**A stop that can't get through** (the web server unreachable or timed out: status 0, or `502` / `504`) is retried by
+the web app every 5 s, up to 12 times, saying so plainly each time ("Stop Aetheris didn't get through (…). Trying again
+in 5 s (attempt 2 of 12)…"); repeating a stop is safe. A failed stop's text stays until the next action. After the last
+try it says nothing was stopped and points at the out-of-band stop (the backend's `scripts/stop-aetheris`, or
+`python -m aetheris.control_service stop` on its machine).
 
 The stream carries `control` events on thread `main` (`{"hold": {…}}` and/or `{"inbox": {"pending", "busy"}}`), which
 update the same state sooner, and live-only `notice` events on `main` that acknowledge a control ("Got it — …").

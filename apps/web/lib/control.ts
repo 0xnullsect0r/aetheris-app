@@ -108,3 +108,26 @@ export function stopResult(d: Record<string, unknown>): string {
   const dropped = num(d.dropped);
   return ["Stopped.", tools ? `${tools} tool call${tools === 1 ? "" : "s"} aborted.` : "", dropped ? `${dropped} queued message${dropped === 1 ? "" : "s"} dropped.` : ""].filter(Boolean).join(" ");
 }
+
+/**
+ * A Stop that couldn't get through is retried on its own (Ari, 2026-12-26: "clicked Stop and nothing happened").
+ * Retried: 0 (the web server can't be reached or the request timed out), 502 (a proxy couldn't reach it) and 504 (the
+ * control service was still working when the web server gave up: a repeated Stop is safe, it only re-asserts the hold
+ * and the service never restarts the brain twice within 30 s). Not retried: real answers (200 with ok false, 401,
+ * 409, 422) and 503 (the web server has no backend token: retrying can't help).
+ */
+export const STOP_RETRIES = 12;
+export const STOP_RETRY_MS = 5_000;
+export const retryableStop = (status: number) => status === 0 || status === 502 || status === 504;
+
+/** What the owner sees between attempts: plain about what failed, and that it is trying again. */
+export function stopRetryText(what: "stop" | "stop-agents", status: number, attempt: number, max = STOP_RETRIES): string {
+  const name = what === "stop" ? "Stop Aetheris" : "Stop all agents";
+  const why = status === 504 ? "the control service didn't finish in time" : status === 502 ? "the server couldn't reach Aetheris" : "couldn't reach the server";
+  return `${name} didn't get through (${why}). Trying again in ${STOP_RETRY_MS / 1000} s (attempt ${attempt + 1} of ${max})…`;
+}
+
+export function stopGaveUpText(what: "stop" | "stop-agents", max = STOP_RETRIES): string {
+  const name = what === "stop" ? "Stop Aetheris" : "Stop all agents";
+  return `${name} did NOT get through after ${max} tries: nothing was stopped. Use the out-of-band stop: scripts/stop-aetheris on the workstation (or ssh to the VM and run .venv/bin/python -m aetheris.control_service stop).`;
+}

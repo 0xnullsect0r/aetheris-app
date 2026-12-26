@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
 import { useControls, type Controls } from "@/components/chat/useControl";
@@ -78,14 +78,18 @@ export function HoldBanner({ c, variant }: { c: Controls | null; variant: Varian
 }
 
 /** A result line that fades after a few seconds. */
-function useNote(): [string | null, (s: string | null) => void] {
-  const [note, setNote] = useState<string | null>(null);
+/** The result note. A stop's result is the control service's honest text and can be long: it stays 20 s; with
+ * sticky (a failure, a retry in progress) it stays until the next action (it was gone after 6 s, so a Stop that
+ * didn't work looked like nothing happened). */
+function useNote(): [string | null, (s: string | null, sticky?: boolean) => void] {
+  const [note, setNoteRaw] = useState<{ text: string; sticky: boolean } | null>(null);
   useEffect(() => {
-    if (!note) return;
-    const t = setTimeout(() => setNote(null), 6000);
+    if (!note || note.sticky) return;
+    const t = setTimeout(() => setNoteRaw(null), 20_000);
     return () => clearTimeout(t);
   }, [note]);
-  return [note, setNote];
+  const set = useCallback((s: string | null, sticky = false) => setNoteRaw(s ? { text: s, sticky } : null), []);
+  return [note?.text ?? null, set];
 }
 
 /**
@@ -103,16 +107,17 @@ function useOwnerActions(c: Controls | null, threads: ThreadInfo[] | null) {
   const close = () => (setAsking(false), setErr(null));
   const stopAetheris = async () => {
     if (!c) return;
-    setNote(null);
-    const r = await c.hold("stop");
+    setNote("Stopping…", true);
+    setFailed(false);
+    const r = await c.hold("stop", undefined, (t) => (setFailed(true), setNote(t, true)));
     setFailed(!r.ok);
-    setNote(r.ok ? r.text ?? "Stopped." : r.error ?? "Couldn't stop Aetheris.");
+    setNote(r.ok ? r.text ?? "Stopped." : r.error ?? "Couldn't stop Aetheris.", !r.ok);
   };
   const resume = async () => {
     if (!c) return;
     const r = await c.hold("resume");
     setFailed(!r.ok);
-    setNote(r.ok ? r.text || "Resumed." : r.error ?? "Couldn't resume.");
+    setNote(r.ok ? r.text || "Resumed." : r.error ?? "Couldn't resume.", !r.ok);
   };
   const askStopAll = () => (setNote(null), setErr(null), setAsking(true));
   const dialog = asking && c ? (
@@ -124,7 +129,7 @@ function useOwnerActions(c: Controls | null, threads: ThreadInfo[] | null) {
       </>}
       confirm="Stop them" busy={c.busy != null} error={err} onClose={close}
       onConfirm={async () => {
-        const r = await c.stopAll();
+        const r = await c.stopAll((t) => setErr(t));
         if (r.ok) {
           close();
           setFailed(false);
@@ -187,10 +192,10 @@ export function OwnerPanel({ threads }: { threads: ThreadInfo[] | null }) {
         </div>
       ) : null}
       <div className="ctl-panel__act">
-        <button type="button" className="dk-btn ctl-danger ctl-panel__btn" data-tone="danger" disabled={c.busy != null || !a.live} onClick={a.askStopAll} title="End every running agent (asks first)">
+        <button type="button" className="dk-btn ctl-danger ctl-panel__btn" data-tone="danger" disabled={c.busy != null} onClick={a.askStopAll} title="End every running agent (asks first)">
           <StopIcon /> {c.busy === "stop-agents" ? "Stopping…" : `Stop all agents${a.live ? ` (${a.live})` : ""}`}
         </button>
-        <p className="ctl-panel__hint">{a.live ? "Ends every running agent. Asks first." : "No agent is running."}</p>
+        <p className="ctl-panel__hint">{a.live ? "Ends every running agent. Asks first." : "None shows as running here; the server still sweeps every host. Asks first."}</p>
       </div>
       {a.note ? <p className="ctl-panel__note" role="status" data-tone={a.failed ? "err" : undefined}>{a.note}</p> : null}
       {a.dialog}

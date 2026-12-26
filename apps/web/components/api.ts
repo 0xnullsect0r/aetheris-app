@@ -3,9 +3,9 @@
 "use client";
 
 /** JSON POST/PUT from the browser, same origin. Never throws: a network failure is a result too. */
-export async function sendJson(url: string, body: unknown, method = "POST"): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+export async function sendJson(url: string, body: unknown, method = "POST", timeoutMs?: number): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
   try {
-    const r = await fetch(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+    const r = await fetch(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}), ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}) });
     const data = (await r.json().catch(() => ({}))) as Record<string, unknown>;
     return { ok: r.ok, status: r.status, data };
   } catch {
