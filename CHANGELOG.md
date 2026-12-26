@@ -4,8 +4,9 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
-## Unreleased
+## v0.5.47 (2026-12-26)
 
+- Stop that works when the orchestrator is wedged: the Stop buttons come from the control service (they no longer vanish when the orchestrator doesn't answer), a stop that can't get through retries every 5 s and says so, a failed stop's message stays until the next action, Stop all agents is never greyed out by a stale agent count, and control requests time out at 32 s
 - Android: notifications are posted only when Android allows them (notification permission on Android 13+), instead of being thrown at the system; lint is clean of errors
 
 ## v0.5.45 (2026-12-25)
