@@ -97,7 +97,7 @@ export function forwardRoute(segments: string[], method: string): { path: string
 /** Query keys passed through, each with its longest value (a search text may be a sentence). */
 // `profile` (stt: the voice assistant's provider) and `cleanup` (stt: the dictation polish) were once dropped here,
 // so the assistant's speech went to the default, slower recogniser.
-const QUERY_KEYS = new Map([["before", 40], ["after", 40], ["limit", 40], ["since", 40], ["q", 200], ["thread", 300], ["profile", 40], ["cleanup", 4]]);
+const QUERY_KEYS = new Map([["before", 40], ["after", 40], ["limit", 40], ["since", 40], ["q", 200], ["thread", 300], ["profile", 40], ["cleanup", 4], ["ping", 1]]);
 
 /**
  * Forwards one request. `stream` keeps the body streaming (SSE). `device`: the paired device calling,

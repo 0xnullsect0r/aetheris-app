@@ -169,6 +169,14 @@ Live events carry no `id:` line, so `Last-Event-ID` always names the last persis
 reconnect resumes exactly. A `: ping` comment comes every 15 s. Without `since`, only live events
 and events from now on are sent.
 
+The stream opens with `: connected` and `retry: 1000` (EventSource reconnects after 1 s). With
+`ping=1` in the query the keep-alive is an `event: ping` frame (`data: {}`) instead of a comment, so
+an EventSource client sees it: the web app (`lib/live-stream.ts`) reopens a stream that delivered no
+frame for 40 s, and reopens a stream the browser closed for good (a reconnect answered with an
+error, e.g. a 502 while the orchestrator restarts) with backoff (1 s, 2 s … at most 10 s), always
+from the last event id, then refetches the thread list. The status shows "live" exactly while the
+stream is open and delivering.
+
 ## Writing
 
 `POST threads/{id}/messages` `{"text": "…", "client_id": "c-…", "to": "worker" | "aetheris", "surface": "desktop-web"}` →

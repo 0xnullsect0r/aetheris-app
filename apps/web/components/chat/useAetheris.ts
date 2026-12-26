@@ -11,6 +11,7 @@ import type { FolderRef } from "@/lib/folder-tree";
 import { askText } from "@/lib/receipts";
 import { listLags, shareThreads } from "@/lib/thread-list";
 import { runFromEvent, withRun, type RunState } from "@/lib/run-state";
+import { openLiveStream, type LiveStream } from "@/lib/live-stream";
 import { addPending, apply, cloneThread, emptyThread, markFailed, type AeEvent, type Attachment, type ThreadState } from "@/lib/timeline";
 
 export interface WorkerInfo {
@@ -120,51 +121,62 @@ export function useAetheris() {
   }, [bump]);
 
   // The stream: resume from the newest event any thread reported, so nothing between the
-  // thread list and the connection is lost.
+  // thread list and the connection is lost. openLiveStream reopens it from the last event id whenever it drops or
+  // stalls (a bare EventSource gave up for good on a 502 and the app stayed "offline" until a refresh).
   useEffect(() => {
-    let es: EventSource | null = null;
+    let stream: LiveStream | null = null;
     let stop = false;
+    const kinds = ["message", "turn_start", "thinking_delta", "text_delta", "thinking", "tool_call", "tool_result", "turn_end", "question", "question_answered", "worker_state", "notice", "threads_changed", "control", "run_state"];
+    const on = (msg: MessageEvent) => {
+      let e: AeEvent;
+      try {
+        e = JSON.parse(msg.data) as AeEvent;
+      } catch {
+        return;
+      }
+      if (e.kind === "threads_changed") return refetchSoon();
+      // a project's run state, live (never a chat message: lib/timeline.ts isInternal); a threads_changed follows
+      const rs = runFromEvent(e);
+      if (rs) return setThreads((cur) => withRun(cur, rs.project, rs.run));
+      applyEvents([e]);
+      for (const l of listeners.current) l(e);
+      // Activity in a thread whose listed worker isn't working: the list is stale, read it again (at most every 5 s).
+      if (ACTIVITY.has(e.kind) && listLags(threadsRef.current, e.thread) && Date.now() - lagRefetchAt.current > 5_000) {
+        lagRefetchAt.current = Date.now();
+        refetchSoon();
+      }
+      if (!LIVE.has(e.kind) && ["message", "question", "question_answered", "worker_state", "turn_end", "turn_start"].includes(e.kind)) refetchSoon();
+    };
+    const reset = () => {
+      loaded.current.clear();
+      store.current = {};
+      bump();
+      void loadThreads();
+    };
+    // Back online, or the tab shows again: a stream the OS froze in the background reopens at once.
+    const wake = () => stream?.check();
+    const online = () => stream?.reconnect();
     void (async () => {
       const list = await loadThreads();
       void getJson<AppSettings>("/api/settings").then((s) => s && setSettings(s));
       if (stop) return;
       const since = Math.max(0, ...(list ?? []).map((t) => t.last?.event_id ?? 0));
-      es = new EventSource(`/api/a/stream${since ? `?since=${since}` : ""}`);
-      es.onopen = () => setConnected(true);
-      es.onerror = () => setConnected(false);
-      const on = (msg: MessageEvent) => {
-        let e: AeEvent;
-        try {
-          e = JSON.parse(msg.data) as AeEvent;
-        } catch {
-          return;
-        }
-        if (e.kind === "threads_changed") return refetchSoon();
-        // a project's run state, live (never a chat message: lib/timeline.ts isInternal); a threads_changed follows
-        const rs = runFromEvent(e);
-        if (rs) return setThreads((cur) => withRun(cur, rs.project, rs.run));
-        applyEvents([e]);
-        for (const l of listeners.current) l(e);
-        // Activity in a thread whose listed worker isn't working: the list is stale, read it again (at most every 5 s).
-        if (ACTIVITY.has(e.kind) && listLags(threadsRef.current, e.thread) && Date.now() - lagRefetchAt.current > 5_000) {
-          lagRefetchAt.current = Date.now();
-          refetchSoon();
-        }
-        if (!LIVE.has(e.kind) && ["message", "question", "question_answered", "worker_state", "turn_end", "turn_start"].includes(e.kind)) refetchSoon();
-      };
-      for (const k of ["message", "turn_start", "thinking_delta", "text_delta", "thinking", "tool_call", "tool_result", "turn_end", "question", "question_answered", "worker_state", "notice", "threads_changed", "control", "run_state"]) {
-        es.addEventListener(k, on as EventListener);
-      }
-      es.addEventListener("reset", () => {
-        loaded.current.clear();
-        store.current = {};
-        bump();
-        void loadThreads();
+      stream = openLiveStream({
+        url: (from) => `/api/a/stream?ping=1${from ? `&since=${from}` : ""}`,
+        kinds: [...kinds, "reset"],
+        since,
+        onState: setConnected,
+        onReopen: () => void loadThreads(),
+        onEvent: (msg) => (msg.type === "reset" ? reset() : on(msg)),
       });
+      window.addEventListener("online", online);
+      document.addEventListener("visibilitychange", wake);
     })();
     return () => {
       stop = true;
-      es?.close();
+      stream?.close();
+      window.removeEventListener("online", online);
+      document.removeEventListener("visibilitychange", wake);
     };
   }, [applyEvents, loadThreads, refetchSoon, bump]);
 
