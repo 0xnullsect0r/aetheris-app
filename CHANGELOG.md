@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## Unreleased
+
+- Android: notifications are posted only when Android allows them (notification permission on Android 13+), instead of being thrown at the system; lint is clean of errors
+
 ## v0.5.45 (2026-12-25)
 
 - Android: the sidebar folders (collapsible, nested; e.g. Andrew › Lackner/LGI), as on the web

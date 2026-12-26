@@ -73,7 +73,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 .build()
             val tag = intent.getStringExtra("tag")
             val id = intent.getIntExtra("id", 0)
-            runCatching { NotificationManagerCompat.from(context).notify(tag, id, n) }
+            Post.notify(context, tag, id, n)
             // setTimeoutAfter isn't honoured for an updated notification on every launcher: clear
             // a successful one ourselves (within goAsync's time).
             if (r.isSuccess) { kotlinx.coroutines.delay(2500); runCatching { NotificationManagerCompat.from(context).cancel(tag, id) } }

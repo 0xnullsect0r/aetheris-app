@@ -78,7 +78,7 @@ object Notifier {
             .addAction(NotificationActions.answer(ctx, qid, thread, options, null, id))
             .extend(wear(NotifyKeys.question(qid)))
             .build()
-        runCatching { NotificationManagerCompat.from(ctx).notify(id, n) }
+        Post.notify(ctx, null, id, n)
     }
 
     /** New assistant replies in main: one notification, updated with the latest. */
@@ -98,7 +98,7 @@ object Notifier {
             .setAutoCancel(true)
             .setContentIntent(open(ctx, "main", 1))
             .build()
-        runCatching { NotificationManagerCompat.from(ctx).notify(MESSAGES_ID, n) }
+        Post.notify(ctx, null, MESSAGES_ID, n)
     }
 
     /**
@@ -128,7 +128,7 @@ object Notifier {
             }
             .extend(wear(p.key))
             .build()
-        runCatching { NotificationManagerCompat.from(ctx).notify("ev", id, n) }
+        Post.notify(ctx, "ev", id, n)
     }
 
     /**
