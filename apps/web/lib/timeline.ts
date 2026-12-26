@@ -220,6 +220,24 @@ export function apply(s: ThreadState, e: AeEvent): ThreadState {
   return out;
 }
 
+// Internal turns (worker-event briefs, proactive ticks, background-job reports, the other lane's notes) never render
+// in the chat. The backend no longer sends them; this also hides any an older backend or a cache still has.
+const INTERNAL_RX = /^\s*(?:\(system:|<other-lane>|[-•*\s]*background job finished:|Background job j\w+ done)/i;
+
+export function isInternal(e: Pick<AeEvent, "kind" | "data">): boolean {
+  const d = (e.data ?? {}) as Record<string, unknown>;
+  if (e.kind.startsWith("internal:") || d.internal) return true;
+  if (e.kind === "message" && d.role === "system") return true;
+  if (e.kind === "notice" && d.kind === "background_turn") return true;
+  const text = typeof d.text === "string" ? d.text : "";
+  if ((e.kind === "message" || e.kind === "notice") && d.role !== "assistant" && INTERNAL_RX.test(text)) return true;
+  if (e.kind === "notice") {
+    const items = text.split("\n").filter((l) => l.trim() && !l.trim().endsWith(":"));
+    return items.length > 0 && items.every((l) => INTERNAL_RX.test(l));
+  }
+  return false;
+}
+
 function applyOne(s: ThreadState, e: AeEvent): ThreadState {
   if (e.id != null) {
     if (s.seen.has(e.id)) return s;
@@ -227,6 +245,7 @@ function applyOne(s: ThreadState, e: AeEvent): ThreadState {
     if (s.oldestId == null || e.id < s.oldestId) s.oldestId = e.id;
     if (s.newestId == null || e.id > s.newestId) s.newestId = e.id;
   }
+  if (isInternal(e)) return s;
   const d = e.data ?? {};
   const turnId = e.turn ?? undefined;
   switch (e.kind) {

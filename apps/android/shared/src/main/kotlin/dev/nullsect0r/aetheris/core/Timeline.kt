@@ -464,6 +464,7 @@ object Timeline {
         }
 
         for (e in events) {
+            if (Internal.isInternal(e)) continue   // injected/system turns never render (core/Internal.kt)
             e.turn?.let { t -> turns[t]?.let { if (e.ts > it.lastTs) it.lastTs = e.ts } }
             when (e.kind) {
                 "message" -> out += message(e)
