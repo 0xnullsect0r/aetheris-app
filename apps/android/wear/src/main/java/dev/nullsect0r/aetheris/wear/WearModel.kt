@@ -21,10 +21,12 @@ import dev.nullsect0r.aetheris.core.PairCode
 import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.TurnItem
 import dev.nullsect0r.aetheris.core.Receipts
+import dev.nullsect0r.aetheris.core.RunStates
 import dev.nullsect0r.aetheris.core.Sender
 import dev.nullsect0r.aetheris.core.StaleTurns
 import dev.nullsect0r.aetheris.core.TurnSummary
 import dev.nullsect0r.aetheris.core.WorkerStatus
+import dev.nullsect0r.aetheris.net.RunInfo
 import dev.nullsect0r.aetheris.net.ThreadInfo
 import dev.nullsect0r.aetheris.net.WorkerInfo
 import kotlinx.serialization.json.JsonObject
@@ -264,6 +266,26 @@ object WearModel {
         "suspended" -> "Asleep"
         "exited", "stopped" -> "Stopped"
         else -> s.replaceFirstChar { it.uppercase() }
+    }
+
+    /** A project's run-state chip on the watch: a coloured dot and a short label, the reason as secondary text. */
+    data class RunChip(val label: String, val reason: String, val tone: RunStates.Tone)
+
+    /** The run-state chip for a project thread (core/RunStates), or null: not a project, no `run` (older
+     *  backends) or a state the app doesn't know (never guessed). */
+    fun runChip(t: ThreadInfo?): RunChip? {
+        if (t?.kind != "project") return null
+        val r = RunStates.valid(t.run) ?: return null
+        return RunChip(RunStates.word(r.state), r.reason, RunStates.tone(r.state))
+    }
+
+    /** Spoken words for the chip: "run state no compute: The desktop has no headroom." */
+    fun runWords(c: RunChip): String = "run state ${c.label}" + if (c.reason.isNotEmpty()) ": ${c.reason}" else ""
+
+    /** The thread list after a live `run_state` event (the same list for any other event or no change). */
+    fun withRunEvent(threads: List<ThreadInfo>, e: Event): List<ThreadInfo> {
+        val (project, run: RunInfo) = RunStates.fromEvent(e) ?: return threads
+        return RunStates.withRun(threads, project, run)
     }
 
     /** The pairing message from the phone: {"url","name","token"}. */

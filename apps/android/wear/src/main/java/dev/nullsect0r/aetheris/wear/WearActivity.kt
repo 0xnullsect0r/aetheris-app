@@ -42,7 +42,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -134,6 +137,7 @@ private object C {
     val line = Color(0xFF262A22)
     val ok = Color(0xFF6FBF73)
     val danger = Color(0xFFE5705C)
+    val warn = Color(0xFFE0A85A)
 }
 
 /** Rounded on the watch: square corners get clipped by a round screen (the phone keeps square ones). */
@@ -429,6 +433,29 @@ private fun stateColor(s: String?): Color = when (s) {
     else -> C.paper
 }
 
+private fun runColor(tone: dev.nullsect0r.aetheris.core.RunStates.Tone): Color = when (tone) {
+    dev.nullsect0r.aetheris.core.RunStates.Tone.OK -> C.ok
+    dev.nullsect0r.aetheris.core.RunStates.Tone.INFO -> C.accent
+    dev.nullsect0r.aetheris.core.RunStates.Tone.WARN -> C.warn
+    dev.nullsect0r.aetheris.core.RunStates.Tone.IDLE -> C.paper
+    dev.nullsect0r.aetheris.core.RunStates.Tone.MUTED -> C.label
+    dev.nullsect0r.aetheris.core.RunStates.Tone.DANGER -> C.danger
+}
+
+/** A project's run state (WearModel.runChip): a dot and a short label, centred; the reason under it when [reason]. */
+@Composable
+private fun RunChip(c: WearModel.RunChip, reason: Boolean = true) {
+    val color = runColor(c.tone)
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = WearModel.runWords(c) }) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.background(C.ink3, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 2.dp)) {
+            Dot(color)
+            Spacer(Modifier.width(5.dp))
+            Text(c.label, color = color, fontSize = 12.sp, maxLines = 1)
+        }
+        if (reason && c.reason.isNotEmpty()) Text(c.reason, color = C.label, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp))
+    }
+}
+
 /** The age of cached data under a header, when offline or stale ("Offline · Updated 2 min ago"). */
 @Composable
 private fun freshnessNote(savedAt: Long, online: Boolean): String? {
@@ -492,12 +519,24 @@ private fun ProjectButton(t: ThreadInfo, onLong: () -> Unit, onClick: () -> Unit
     val questions = if (t.pendingQuestions > 0) "${t.pendingQuestions} question${if (t.pendingQuestions == 1) "" else "s"}" else null
     // Running: what it's doing now ("pnpm test…") rather than the bare state.
     val extra = listOfNotNull(step ?: state, questions).joinToString(" · ")
+    val run = WearModel.runChip(t)
     FilledTonalButton(
         onClick = onClick, onLongClick = onLong, onLongClickLabel = "Pause, resume or interrupt",
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = listOfNotNull(t.title.ifBlank { t.project ?: t.id }, state, step?.let { "now: $it" }, questions).joinToString(", ") },
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = listOfNotNull(t.title.ifBlank { t.project ?: t.id }, state, step?.let { "now: $it" }, questions, run?.let { WearModel.runWords(it) }).joinToString(", ") },
         icon = { Dot(stateColor(t.chipState)) },
         label = { Text(t.title.ifBlank { t.project ?: t.id }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        secondaryLabel = if (extra.isEmpty()) null else ({ Text(extra, color = when (t.chipState) { "running" -> C.bright; "background" -> C.label; else -> C.paper }, maxLines = 2, overflow = TextOverflow.Ellipsis) }),
+        secondaryLabel = if (extra.isEmpty() && run == null) null else ({
+            // The run-state chip leads (a coloured dot and its short label), then what the worker is doing.
+            val base = when (t.chipState) { "running" -> C.bright; "background" -> C.label; else -> C.paper }
+            val text = buildAnnotatedString {
+                if (run != null) {
+                    withStyle(SpanStyle(color = runColor(run.tone))) { append("\u25CF "); append(run.label) }
+                    if (extra.isNotEmpty()) append(" · ")
+                }
+                withStyle(SpanStyle(color = base)) { append(extra) }
+            }
+            Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }),
     )
 }
 
@@ -593,6 +632,7 @@ private fun ThreadScreen(id: String, onQuestion: (String) -> Unit, onDictated: (
                 item(key = "header") {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                         Header(title)
+                        WearModel.runChip(info)?.let { RunChip(it) }
                         if (note != null) Text(note, color = C.label, fontSize = 12.sp, textAlign = TextAlign.Center)
                     }
                 }
@@ -1044,6 +1084,7 @@ private fun ProjectScreen(id: String, onOpen: () -> Unit, onDone: () -> Unit) {
         ScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item { Header(title) }
             if (t != null) {
+                WearModel.runChip(t)?.let { c -> item(key = "run") { RunChip(c) } }
                 item {
                     Note(listOfNotNull(WearModel.state(t), WearModel.projectStep(t)).joinToString(" · ").ifEmpty { "No worker" }, if (t.running) C.bright else C.paper, 13)
                 }

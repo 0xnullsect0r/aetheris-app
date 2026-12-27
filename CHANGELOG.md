@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## Unreleased
+
+- Watch: why each project is or isn't running: the run-state chip (a coloured dot and a short label: running, starting, no compute, budget, paused, held, archived, violation) leads the project's row in the list, and sits under the title on the project and conversation screens with its reason as a second line; updated live by the `run_state` event, nothing on older backends
+
 ## v0.5.49 (2026-12-26)
 
 - Answers to agents' questions are what you chose: a tapped option sends its full text, a typed answer what was typed, and a lone key or bare punctuation is never sent (owner answers were recorded as "?", "/", "K", "n": the desktop web's shortcut keys typed into a focused question input went out with Enter, and Android's notification Answer allowed system-generated smart replies, now off). A question without options offers "Use the recommendation" ("Go with your recommendation.") beside the free-text field, on the web, the phone, the watch and in notifications

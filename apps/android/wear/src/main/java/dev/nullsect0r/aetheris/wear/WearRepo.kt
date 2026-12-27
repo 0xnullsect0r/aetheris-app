@@ -387,6 +387,13 @@ object WearRepo {
     }
 
     private suspend fun handle(e: Event) {
+        // A project's run state: the chip in the list and the project screens updates in place (core/RunStates);
+        // it is internal (core/Internal.kt), never a chat row.
+        if (e.kind == "run_state") {
+            val next = WearModel.withRunEvent(threads.value, e)
+            if (next !== threads.value) threads.value = next
+            return
+        }
         if (e.kind in setOf("threads_changed", "message", "turn_start", "turn_end", "question", "question_answered", "worker_state")) {
             scope.launch { refresh() }
         }
