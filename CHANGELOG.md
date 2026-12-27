@@ -4,7 +4,7 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
-## Unreleased
+## v0.5.52 (2026-12-27)
 
 - The run-state chip everywhere a project is listed: the desktop web's inspector (its state with the reason below), its Workers list and the stop-all agent list, the command palette's project rows, and the Android quick switcher; the home-screen widget adds a one-line count ("2 running · 1 no compute"). Nothing on older backends
 
