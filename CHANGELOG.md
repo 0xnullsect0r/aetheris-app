@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.51 (2026-12-26)
+
+- Web app: the live connection mends itself: a dropped or silently stalled event stream (the web server's 502 while the orchestrator restarts, a link that stops delivering, a tab the OS froze) reopens on its own with backoff from the last event id, so no messages are missed and no page refresh is needed; "live" shows only while it is. Uses the backend's keep-alive pings (`ping=1`); against an older backend an idle stream just reopens every 40 s
+
 ## v0.5.50 (2026-12-26)
 
 - Watch: why each project is or isn't running: the run-state chip (a coloured dot and a short label: running, starting, no compute, budget, paused, held, archived, violation) leads the project's row in the list, and sits under the title on the project and conversation screens with its reason as a second line; updated live by the `run_state` event, nothing on older backends
