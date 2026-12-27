@@ -26,6 +26,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
+import dev.nullsect0r.aetheris.core.Answers
 import dev.nullsect0r.aetheris.core.NotifyKeys
 import dev.nullsect0r.aetheris.core.PushPayload
 import dev.nullsect0r.aetheris.core.PushPayloads
@@ -110,12 +111,13 @@ object WearNotify {
             .setAutoCancel(true)
             .setContentIntent(open)
         if (p.kind == "question" && p.qid != null) {
-            val input = RemoteInput.Builder(KEY_TEXT).setLabel("Answer").apply {
-                if (p.options.isNotEmpty()) setChoices(p.options.take(5).toTypedArray())
-            }.build()
+            // the options in full, or the recommendation (core/Answers); never generated smart replies
+            val choices = p.options.filter { it.isNotBlank() }.take(5).ifEmpty { listOf(Answers.RECOMMENDATION) }
+            val input = RemoteInput.Builder(KEY_TEXT).setLabel("Answer").setChoices(choices.toTypedArray()).build()
             val i = Intent(ctx, AnswerReceiver::class.java).putExtra("qid", p.qid).putExtra("id", id)
+                .putStringArrayListExtra("options", ArrayList(p.options))
             val pi = PendingIntent.getBroadcast(ctx, id, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
-            b.addAction(NotificationCompat.Action.Builder(R.drawable.ic_stat_aetheris, "Answer", pi).addRemoteInput(input).build())
+            b.addAction(NotificationCompat.Action.Builder(R.drawable.ic_stat_aetheris, "Answer", pi).addRemoteInput(input).setAllowGeneratedReplies(false).build())
         }
         runCatching { NotificationManagerCompat.from(ctx).notify(NotifyKeys.TAG, id, b.build()) }
     }
@@ -132,13 +134,15 @@ class AnswerReceiver : BroadcastReceiver() {
         val qid = intent.getStringExtra("qid")
         if (text.isNullOrEmpty() || qid == null) return
         val repo = WearRepo.init(context.applicationContext)
+        // a lone key or stray character is never an answer (core/Answers)
+        val refused = Answers.problem(text, intent.getStringArrayListExtra("options") ?: arrayListOf())
         val done = goAsync()
         repo.scope.launch {
-            val r = repo.answer(qid, text)
+            val r = if (refused != null) Result.failure(IllegalArgumentException(refused)) else repo.answer(qid, text)
             val n = NotificationCompat.Builder(context, WearNotify.CHANNEL_MESSAGES)
                 .setSmallIcon(R.drawable.ic_stat_aetheris)
                 .setContentTitle(if (r.isSuccess) "Answered" else "Not sent")
-                .setContentText(if (r.isSuccess) text else repo.describe(r.exceptionOrNull()!!))
+                .setContentText(if (r.isSuccess) text else refused ?: repo.describe(r.exceptionOrNull()!!))
                 .setSilent(true).setAutoCancel(true).setTimeoutAfter(if (r.isSuccess) 3000 else 60_000)
                 .build()
             runCatching { NotificationManagerCompat.from(context).notify(NotifyKeys.TAG, intent.getIntExtra("id", 0), n) }

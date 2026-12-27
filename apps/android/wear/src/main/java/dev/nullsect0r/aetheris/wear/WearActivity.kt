@@ -109,6 +109,7 @@ import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import androidx.wear.input.RemoteInputIntentHelper
 import androidx.wear.remote.interactions.RemoteActivityHelper
+import dev.nullsect0r.aetheris.core.Answers
 import dev.nullsect0r.aetheris.core.Attachment
 import dev.nullsect0r.aetheris.core.Freshness
 import dev.nullsect0r.aetheris.core.QuestionItem
@@ -842,7 +843,7 @@ private fun QuestionScreen(thread: String, qid: String, onDone: () -> Unit) {
                 .onFailure { result = if ((it as? dev.nullsect0r.aetheris.net.ApiError)?.code == 409) "Already answered" else WearRepo.describe(it); sending = false }
         }
     }
-    val speak = rememberInput("Your answer") { answer(it) }
+    val speak = rememberInput("Your answer") { said -> Answers.problem(said, q?.options ?: emptyList())?.let { result = it } ?: answer(said.trim()) }
     val state = rememberScalingLazyListState()
     ScreenScaffold(
         scrollState = state,
@@ -859,6 +860,9 @@ private fun QuestionScreen(thread: String, qid: String, onDone: () -> Unit) {
             } else {
                 item { Text(WearModel.plain(q.question), color = C.bone, fontSize = 18.sp, lineHeight = 24.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)) }
                 if (q.answered) item { Note("Answered: ${q.answer}", C.ok, 15) } else {
+                    if (q.options.isEmpty()) item(key = "rec") {
+                        Button(onClick = { answer(Answers.RECOMMENDATION) }, enabled = !sending, modifier = Modifier.fillMaxWidth(), label = { Text("Use the recommendation", maxLines = 2, fontSize = 16.sp) })
+                    }
                     items(q.options, key = { "o:$it" }) { o ->
                         Button(onClick = { answer(o) }, enabled = !sending, modifier = Modifier.fillMaxWidth(), label = { Text(o, maxLines = 3, fontSize = 16.sp) })
                     }

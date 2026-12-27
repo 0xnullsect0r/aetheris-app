@@ -10,6 +10,7 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
+import dev.nullsect0r.aetheris.core.Answers
 import dev.nullsect0r.aetheris.data.Repo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -31,14 +32,22 @@ object NotificationActions {
     }
 
     fun answer(ctx: Context, qid: String, thread: String, options: List<String>, tag: String?, id: Int): NotificationCompat.Action {
-        val input = RemoteInput.Builder(KEY).setLabel("Answer").apply {
-            if (options.isNotEmpty()) setChoices(options.take(5).toTypedArray())
-        }.build()
-        val pi = pending(ctx, { putExtra("kind", "answer"); putExtra("qid", qid); putExtra("thread", thread); putExtra("tag", tag); putExtra("id", id) }, ("a:$qid").hashCode())
+        // The choices are the options in full (or the recommendation); never system-generated smart replies, which
+        // were recorded as answers ("?", "K").
+        val input = RemoteInput.Builder(KEY).setLabel("Answer")
+            .setChoices(answerChoices(options).toTypedArray()).build()
+        val pi = pending(ctx, {
+            putExtra("kind", "answer"); putExtra("qid", qid); putExtra("thread", thread); putExtra("tag", tag); putExtra("id", id)
+            putStringArrayListExtra("options", ArrayList(options))
+        }, ("a:$qid").hashCode())
         return NotificationCompat.Action.Builder(dev.nullsect0r.aetheris.R.drawable.ic_stat_aetheris, "Answer", pi)
-            .addRemoteInput(input).setAllowGeneratedReplies(true)
+            .addRemoteInput(input).setAllowGeneratedReplies(false)
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build()
     }
+
+    /** A question notification's choices: its options (at most 5, in full), or the recommendation when it has none. */
+    fun answerChoices(options: List<String>): List<CharSequence> =
+        options.filter { it.isNotBlank() }.take(5).ifEmpty { listOf(Answers.RECOMMENDATION) }
 
     fun reply(ctx: Context, thread: String, to: String?, tag: String?, id: Int): NotificationCompat.Action {
         val input = RemoteInput.Builder(KEY).setLabel("Reply").setChoices(QUICK).build()
@@ -55,9 +64,13 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(NotificationActions.KEY)?.toString()?.trim()
         if (text.isNullOrEmpty()) return
         val repo = Repo.init(context.applicationContext)
+        val options = intent.getStringArrayListExtra("options") ?: arrayListOf()
+        // a lone key or a stray character is never an answer (core/Answers); the notification says why
+        val refused = if (intent.getStringExtra("kind") == "answer") Answers.problem(text, options) else null
         val done = goAsync()
         Repo.scope.launch(Dispatchers.IO) {
             val r = runCatching {
+                if (refused != null) throw IllegalArgumentException(refused)
                 when (intent.getStringExtra("kind")) {
                     "answer" -> repo.api().answer(intent.getStringExtra("qid") ?: error("no question"), text)
                     else -> repo.api().send(intent.getStringExtra("thread") ?: "main", text, "c-" + UUID.randomUUID(), intent.getStringExtra("to"))
@@ -68,7 +81,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
             val n = NotificationCompat.Builder(context, Notifier.CHANNEL_MESSAGES)
                 .setSmallIcon(dev.nullsect0r.aetheris.R.drawable.ic_stat_aetheris)
                 .setContentTitle(if (r.isSuccess) "Sent" else "Not sent")
-                .setContentText(if (r.isSuccess) text else repo.describe(r.exceptionOrNull()!!))
+                .setContentText(if (r.isSuccess) text else refused ?: repo.describe(r.exceptionOrNull()!!))
                 .setSilent(true).setAutoCancel(true).setTimeoutAfter(if (r.isSuccess) 4000 else 60_000)
                 .build()
             val tag = intent.getStringExtra("tag")

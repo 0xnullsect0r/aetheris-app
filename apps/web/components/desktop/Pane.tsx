@@ -21,6 +21,7 @@ import { useSettledState } from "@/components/chat/useSettled";
 import { settleTurns } from "@/lib/stale-turns";
 import { backgroundFooter, isWorking, needsLiveRow, plainActivity } from "@/lib/worker-status";
 import { openQuestions } from "@/lib/workspace";
+import { optionAnswer } from "@/lib/answers";
 
 export const titleOf = (t: ThreadInfo | null | undefined) => (!t ? "…" : t.kind === "main" ? "Aetheris" : t.title);
 
@@ -150,7 +151,8 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
       if (!q || n < 1 || n > q.options.length) return false;
       if (chosen?.qid === q.qid && chosen.n === n) {
         setChosen(null);
-        void app.answer(q.qid, q.options[n - 1]);
+        const a = optionAnswer(q.options, n - 1);
+        if (a != null) void app.answer(q.qid, a);
       } else setChosen({ qid: q.qid, n });
       return true;
     },
@@ -158,7 +160,8 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
       const q = newestOpen;
       if (!q || !chosen || chosen.qid !== q.qid) return false;
       setChosen(null);
-      void app.answer(q.qid, q.options[chosen.n - 1]);
+      const a = optionAnswer(q.options, chosen.n - 1);
+      if (a != null) void app.answer(q.qid, a);
       return true;
     },
     cancelPick: () => {

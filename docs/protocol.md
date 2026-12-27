@@ -98,7 +98,7 @@ belong to no turn, including the `user`/`system` message that started it (it pre
 | `tool_call` | yes | `call_id`, `name`, `input` (object, strings over 64 KB cut), `kind`: `bash` · `tool` · `mcp` · `agent`, `summary` (one line), `parent` (call id of the sub-agent call that made it, or null) |
 | `tool_result` | yes | `call_id`, `output` (text, cut at 64 KB), `is_error`, `truncated` |
 | `turn_end` | yes | `seconds`, `thinking_seconds`, `tool_calls` (non-bash), `bash_calls`, `status`: `done` · `error` · `interrupted`, `cost_usd` (workers: the session's running total) |
-| `question` | yes | `qid`, `worker_id`, `project`, `question`, `options` (strings, may be empty), `urgency`. Sent to the project thread **and** to `main` (same `qid`), as is `question_answered`. |
+| `question` | yes | `qid`, `worker_id`, `project`, `question`, `options` (strings, may be empty), `urgency`. Sent to the project thread **and** to `main` (same `qid`), as is `question_answered`. Clients answer with `POST questions/<qid>/answer`: a tapped option sends its full text, a typed answer what was typed (never a lone character or bare punctuation), and a question without options offers "Use the recommendation" (`"Go with your recommendation."`). |
 | `question_answered` | yes | `qid`, `answer`, `by` (`owner` · `aetheris`) |
 | `worker_state` | yes | `worker_id`, `project`, `state`, `activity`, `background`, `last_activity` (as on the worker object, "Threads") |
 | `notice` | yes | `text`, `level`: `info` · `warn` · `error`; `source`: `worker_note` (a worker's milestone note via `tell_owner`, then also `urgency`: `low` · `normal` · `urgent` · `critical`), absent on the backend's own notices |

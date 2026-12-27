@@ -9,6 +9,7 @@ import { Markdown } from "@/components/chat/Markdown";
 import { clock, FRAMES, useTicker } from "@/components/chat/TurnBlock";
 import { useWorkspace } from "@/components/desktop/context";
 import { stallText, type Receipt } from "@/lib/receipts";
+import { answerProblem, optionAnswer, RECOMMENDATION } from "@/lib/answers";
 import { useMode } from "@/components/desktop/mode";
 import { fmtSeconds, fromOthersFor, ownLabel, senderLabel, toTag, gerundAt, liveCounts, turnSummary, type Item, type Message, type Question, type Step, type ThinkingStep, type ToolStep, type Turn } from "@/lib/timeline";
 import { editDiff, outputPreview, repeatStamp, resultSummary, systemPreview, toolTitle, turnFlow, type Repeated } from "@/lib/workspace";
@@ -184,13 +185,21 @@ function QuestionBlock({ q, onAnswer, keys, chosen }: { q: Question; onAnswer: (
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const answered = q.answer != null;
-  async function go(a: string) {
-    if (!a.trim() || busy) return;
+  // `a` is sent exactly as given: an option's full text, the recommendation, or a checked typed answer (lib/answers.ts).
+  async function send(a: string | null) {
+    if (a == null || busy) return;
     setBusy(true);
     setError("");
-    const r = await onAnswer(q.qid, a.trim());
+    const r = await onAnswer(q.qid, a);
     setBusy(false);
     if (!r.ok) setError(String(r.data.error ?? "Couldn't send the answer."));
+    else setText("");
+  }
+  function typed() {
+    // a shortcut key typed into this input ("?", "/", "k") and then Enter is not an answer
+    const problem = answerProblem(text, q.options);
+    if (problem) return setError(problem);
+    void send(text.trim());
   }
   return (
     <section className="dt-q" id={`q-${q.qid}`} data-answered={answered} aria-label="Question from a worker">
@@ -200,18 +209,23 @@ function QuestionBlock({ q, onAnswer, keys, chosen }: { q: Question; onAnswer: (
         <p className="dt-q__answer">└ Answered{q.by === "aetheris" ? " by Aetheris" : ""}: {q.answer}</p>
       ) : (
         <>
-          {q.options.length ? (
-            <div className="dt-q__opts">
-              {q.options.map((o, i) => (
-                <button key={o} type="button" className="dt-q__opt" data-chosen={chosen === i + 1 || undefined} disabled={busy} onClick={() => go(o)}>
+          <div className="dt-q__opts">
+            {q.options.length ? (
+              q.options.map((o, i) => (
+                <button key={`${i}:${o}`} type="button" className="dt-q__opt" data-chosen={chosen === i + 1 || undefined} disabled={busy} onClick={() => void send(optionAnswer(q.options, i))}>
                   <span className="dt-q__key">{i + 1}</span>{o}
                 </button>
-              ))}
-            </div>
-          ) : null}
-          <form className="dt-q__form" onSubmit={(e) => { e.preventDefault(); void go(text); }}>
+              ))
+            ) : (
+              <button type="button" className="dt-q__opt dt-q__opt--rec" disabled={busy} onClick={() => void send(RECOMMENDATION)} title={`Answers "${RECOMMENDATION}"`}>
+                Use the recommendation
+              </button>
+            )}
+          </div>
+          <form className="dt-q__form" onSubmit={(e) => { e.preventDefault(); typed(); }}>
             <span className="dt-gt" aria-hidden>&gt;</span>
-            <input className="dt-q__input" placeholder={q.options.length ? "Or type an answer, Enter to send" : "Type an answer, Enter to send"} value={text} onChange={(e) => setText(e.target.value)} aria-label="Answer" />
+            <input className="dt-q__input" placeholder={q.options.length ? "Or type an answer, Enter to send" : "Or type your own answer, Enter to send"} value={text} onChange={(e) => (setText(e.target.value), setError(""))} aria-label="Answer" />
+            <button type="submit" className="dk-btn" disabled={busy || !text.trim()}>Send</button>
           </form>
           {keys && q.options.length ? (
             <p className="dt-q__hint">

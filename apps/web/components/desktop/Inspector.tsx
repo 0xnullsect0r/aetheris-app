@@ -17,6 +17,7 @@ import { ArchiveIcon, CopyIcon, InterruptIcon, PauseIcon, PlayIcon, XIcon } from
 import { bashCommand } from "@/lib/timeline";
 import { backgroundLine, plainActivity, waitingOn } from "@/lib/worker-status";
 import { findStep, openQuestions, threadImages, toolTitle } from "@/lib/workspace";
+import { optionAnswer } from "@/lib/answers";
 
 function Copy({ text, label = "Copy" }: { text: string; label?: string }) {
   const [done, setDone] = useState(false);
@@ -141,7 +142,7 @@ function Questions({ app, items }: { app: App; items: ReturnType<typeof openQues
           <button type="button" className="dk-qs__text" onClick={() => document.getElementById(`q-${q.qid}`)?.scrollIntoView({ block: "center", behavior: "smooth" })}>{q.question}</button>
           {q.options.length ? (
             <div className="dk-qs__opts">
-              {q.options.map((o, i) => <button key={o} type="button" className="dk-mini" onClick={() => void app.answer(q.qid, o)}><span className="dt-q__key">{i + 1}</span>{o}</button>)}
+              {q.options.map((o, i) => <button key={`${i}:${o}`} type="button" className="dk-mini" onClick={() => { const a = optionAnswer(q.options, i); if (a != null) void app.answer(q.qid, a); }}><span className="dt-q__key">{i + 1}</span>{o}</button>)}
             </div>
           ) : null}
         </li>

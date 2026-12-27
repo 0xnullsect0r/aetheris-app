@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import dev.nullsect0r.aetheris.core.Answers
 import dev.nullsect0r.aetheris.core.Quotes
 import dev.nullsect0r.aetheris.core.TextSearch
 import dev.nullsect0r.aetheris.core.ThreadSearch
@@ -129,6 +130,7 @@ import dev.nullsect0r.aetheris.ui.theme.IconAction
 import dev.nullsect0r.aetheris.ui.theme.Mark
 import dev.nullsect0r.aetheris.ui.theme.Notice
 import dev.nullsect0r.aetheris.ui.theme.PlexMono
+import dev.nullsect0r.aetheris.ui.theme.PrimaryButton
 import dev.nullsect0r.aetheris.ui.theme.SecondaryButton
 import dev.nullsect0r.aetheris.ui.theme.Square
 import dev.nullsect0r.aetheris.ui.theme.TextAction
@@ -613,12 +615,13 @@ private fun QuestionCard(q: QuestionItem) {
     var error by remember { mutableStateOf<String?>(null) }
     var free by rememberSaveable(q.qid + "free") { mutableStateOf("") }
     val answered = q.answer ?: sent
-    fun answer(a: String) {
-        if (busy || a.isBlank()) return
+    // `a` is sent exactly as given: an option's full text, the recommendation, or a checked typed answer (core/Answers).
+    fun answer(a: String?) {
+        if (busy || a == null) return
         busy = true; error = null
         scope.launch {
-            Repo.answer(q.qid, a.trim())
-                .onSuccess { sent = a.trim() }
+            Repo.answer(q.qid, a)
+                .onSuccess { sent = a; free = "" }
                 .onFailure { error = if (it is ApiError && it.code == 409) "Already answered" else Repo.describe(it); if (it is ApiError && it.code == 409) sent = sent ?: "" }
             busy = false
         }
@@ -651,17 +654,20 @@ private fun QuestionCard(q: QuestionItem) {
                 )
             }
         } else {
-            q.options.forEach { o ->
-                SecondaryButton(o, { answer(o) }, Modifier.fillMaxWidth(), enabled = !busy)
+            if (q.options.isEmpty()) {
+                PrimaryButton("Use the recommendation", { answer(Answers.RECOMMENDATION) }, Modifier.fillMaxWidth(), enabled = !busy)
+            }
+            q.options.forEachIndexed { i, o ->
+                SecondaryButton(o, { answer(Answers.option(q.options, i)) }, Modifier.fillMaxWidth(), enabled = !busy)
             }
             Row(Modifier.fillMaxWidth().border(1.dp, Ae.c.lineStrong).background(Ae.c.ink), verticalAlignment = Alignment.CenterVertically) {
                 BasicTextField(
-                    free, { free = it }, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp).semantics { contentDescription = "Your answer" },
+                    free, { free = it; error = null }, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp).semantics { contentDescription = "Your answer" },
                     textStyle = AeType.body.copy(color = Ae.c.bone), cursorBrush = SolidColor(Ae.c.accentBright), maxLines = 4,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    decorationBox = { inner -> Box { if (free.isEmpty()) Text(if (q.options.isEmpty()) "Your answer" else "Or write an answer", style = AeType.body, color = Ae.c.label); inner() } },
+                    decorationBox = { inner -> Box { if (free.isEmpty()) Text(if (q.options.isEmpty()) "Or write your own answer" else "Or write an answer", style = AeType.body, color = Ae.c.label); inner() } },
                 )
-                IconAction(AeIcons.Send, "Send answer", { answer(free) }, enabled = free.isNotBlank() && !busy, tint = Ae.c.accentBright)
+                IconAction(AeIcons.Send, "Send answer", { Answers.problem(free, q.options)?.let { error = it } ?: answer(free.trim()) }, enabled = free.isNotBlank() && !busy, tint = Ae.c.accentBright)
             }
             if (busy) Text("Sending…", style = AeType.monoSmall, color = Ae.c.label)
         }
