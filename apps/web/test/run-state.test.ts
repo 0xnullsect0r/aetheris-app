@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { parseRun, RUN_STATES, runFromEvent, runTone, withRun, type RunState } from "@/lib/run-state";
 import { apply, emptyThread, isInternal, type AeEvent } from "@/lib/timeline";
 import { RunChip } from "@/components/chat/RunChip";
+import { Palette, type PaletteItem } from "@/components/desktop/Palette";
 
 describe("parseRun", () => {
   it("reads every state", () => {
@@ -65,5 +66,19 @@ describe("RunChip", () => {
   });
   it("renders nothing without a run field", () => {
     expect(renderToStaticMarkup(createElement(RunChip, { run: undefined }))).toBe("");
+  });
+});
+
+describe("the desktop palette's project rows", () => {
+  const item = (runState?: unknown): PaletteItem => ({ id: "t:project:lapboard", group: "Threads", label: "lapboard", dot: "idle", runState, run: () => {} });
+  it("carry the run-state chip", () => {
+    const html = renderToStaticMarkup(createElement(Palette, { items: [item({ state: "compute", reason: "No headroom.", at: 1 })], placeholder: "Jump", onClose: () => {} }));
+    expect(html).toContain('data-run="compute"');
+    expect(html).toContain("no compute");
+  });
+  it("show no chip without a run field", () => {
+    const html = renderToStaticMarkup(createElement(Palette, { items: [item()], placeholder: "Jump", onClose: () => {} }));
+    expect(html).toContain("lapboard");
+    expect(html).not.toContain("run-chip");
   });
 });

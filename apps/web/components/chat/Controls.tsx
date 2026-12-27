@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
 import { useControls, type Controls } from "@/components/chat/useControl";
 import { stateWord, threadState } from "@/components/chat/ChatApp";
+import { RunChip } from "@/components/chat/RunChip";
 import { PlayIcon, StopIcon } from "@/components/icons";
 import { holdText, runningAgents, stopAllText, stoppable, waitingText } from "@/lib/control";
 
@@ -125,7 +126,7 @@ function useOwnerActions(c: Controls | null, threads: ThreadInfo[] | null) {
       title={agents.length ? `Stop ${agents.length === 1 ? "1 agent" : `${agents.length} agents`}?` : "Stop all agents?"}
       body={<>
         <p>{agents.length ? stopAllText(agents.map((t) => t.id), (id) => agents.find((t) => t.id === id)?.title) : "No agent shows as running here; the server stops any it still has."}</p>
-        {agents.length ? <ul className="ctl-dialog__list">{agents.map((t) => <li key={t.id}>{t.title}{t.worker ? ` · ${stateWord(threadState(t))}` : ""}</li>)}</ul> : null}
+        {agents.length ? <ul className="ctl-dialog__list">{agents.map((t) => <li key={t.id}>{t.title}{t.worker ? ` · ${stateWord(threadState(t))}` : ""} <RunChip run={t.run} /></li>)}</ul> : null}
       </>}
       confirm="Stop them" busy={c.busy != null} error={err} onClose={close}
       onConfirm={async () => {

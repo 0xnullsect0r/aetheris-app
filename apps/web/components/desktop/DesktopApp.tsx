@@ -360,6 +360,7 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
         label: t.kind === "main" ? "Aetheris" : t.title,
         hint: [t.kind === "main" ? "main conversation" : st && st !== "none" ? stateWord(st) : "", t.archived ? "archived" : "", t.cwd ?? ""].filter(Boolean).join(" · "),
         dot: t.kind === "main" ? "main" : st,
+        runState: t.kind === "project" ? t.run : undefined,
         run: () => (palette === "split" ? (setSplit(t.id), setFocus(1)) : go(t.id)),
       };
     });

@@ -7,6 +7,7 @@ import dev.nullsect0r.aetheris.core.Event
 import dev.nullsect0r.aetheris.core.Item
 import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.Quotes
+import dev.nullsect0r.aetheris.core.RunStates
 import dev.nullsect0r.aetheris.net.ThreadInfo
 import kotlinx.serialization.Serializable
 
@@ -24,6 +25,8 @@ data class WidgetData(
     val updatedAt: Long = 0,
     /** Which thread state [newest] was read for ("<thread>#<pending>#<last event>"): re-read only when it changes. */
     val newestFor: String? = null,
+    /** How many live projects are in each run state (core/RunStates); empty on older backends. */
+    val runs: Map<String, Int> = emptyMap(),
 )
 
 /** The widget's numbers and words (pure, unit-tested). */
@@ -53,8 +56,15 @@ object WidgetModel {
             newest = newest.takeIf { live.any { it.pendingQuestions > 0 } },
             updatedAt = now,
             newestFor = newestFor,
+            runs = live.filter { it.kind == "project" }.mapNotNull { RunStates.valid(it.run)?.state }.groupingBy { it }.eachCount(),
         )
     }
+
+    private val RUN_ORDER = listOf("running", "starting", "compute", "budget", "violation", "held", "paused", "archived")
+
+    /** "3 running · 1 no compute" from the projects' run states; null when no project has one (an older backend). */
+    fun runSummary(d: WidgetData): String? =
+        RUN_ORDER.mapNotNull { s -> d.runs[s]?.takeIf { it > 0 }?.let { "$it ${RunStates.word(s)}" } }.joinToString(" · ").ifEmpty { null }
 
     /** "1 question", "3 questions", "No questions". */
     fun questions(d: WidgetData) = when (d.questions) {

@@ -13,6 +13,8 @@ import { useWorkspace, type App } from "@/components/desktop/context";
 import { interruptible, titleOf } from "@/components/desktop/Pane";
 import { OutputLines } from "@/components/desktop/Transcript";
 import { AgentStop, OwnerPanel } from "@/components/chat/Controls";
+import { RunChip } from "@/components/chat/RunChip";
+import { parseRun } from "@/lib/run-state";
 import { ArchiveIcon, CopyIcon, InterruptIcon, PauseIcon, PlayIcon, XIcon } from "@/components/icons";
 import { bashCommand } from "@/lib/timeline";
 import { backgroundLine, plainActivity, waitingOn } from "@/lib/worker-status";
@@ -164,6 +166,7 @@ export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: {
   const images = threadImages(items);
   const qs = openQuestions(items);
   const sel = ws.selected;
+  const run = info?.kind === "project" ? parseRun(info.run) : null;
   return (
     <aside className="dk-insp" aria-label="Inspector">
       <div className="dk-insp__tabs" role="tablist">
@@ -186,6 +189,7 @@ export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: {
             {info?.kind === "project" ? (
               <>
                 <dl className="dk-kv">
+                  {run ? <KV k="Run"><RunChip run={run} />{run.reason ? <span className="dk-insp__reason">{run.reason}</span> : null}</KV> : null}
                   {w ? <KV k="Worker">{w.kind} {w.id}</KV> : <KV k="Worker"><span className="dk-dim">none (a message starts one)</span></KV>}
                   {w?.state === "running" ? <KV k="Doing">{plainActivity(w.activity) || "Working"}</KV> : null}
                   {w?.state === "background" ? <KV k="Doing">{backgroundLine(w, now)}</KV> : null}
@@ -213,6 +217,7 @@ export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: {
                         <Link href={href(t.id)}>
                           <span className="dk-dot" data-state={s} aria-hidden />
                           <span className="dk-workers__name">{t.title}</span>
+                          <RunChip run={t.run} />
                           <span className="dk-dim">{s && s !== "none" ? stateWord(s) : "no worker"}</span>
                         </Link>
                       </li>

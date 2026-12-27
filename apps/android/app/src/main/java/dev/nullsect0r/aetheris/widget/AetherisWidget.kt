@@ -148,13 +148,15 @@ private fun Content(ctx: Context, d: WidgetData) {
                 Text("Open Aetheris to connect", style = TextStyle(color = c(PAPER), fontSize = 13.sp))
                 return@Column
             }
-            val spoken = WidgetModel.questions(d) + ". " + WidgetModel.running(d) + (d.newest?.let { ". Newest question from ${it.project}: ${it.text}" } ?: "")
+            val runLine = WidgetModel.runSummary(d)
+            val spoken = WidgetModel.questions(d) + ". " + WidgetModel.running(d) + (runLine?.let { ". Projects: $it" } ?: "") + (d.newest?.let { ". Newest question from ${it.project}: ${it.text}" } ?: "")
             Row(GlanceModifier.semantics { contentDescription = spoken }, verticalAlignment = Alignment.Bottom) {
                 Text(d.questions.toString(), style = TextStyle(color = c(if (d.questions > 0) BRIGHT else BONE), fontSize = 30.sp, fontWeight = FontWeight.Bold))
                 Spacer(GlanceModifier.width(6.dp))
                 Text(if (d.questions == 1) "question" else "questions", style = TextStyle(color = c(PAPER), fontSize = 13.sp), modifier = GlanceModifier.padding(bottom = 5.dp))
             }
             Text(WidgetModel.running(d, names = wide), style = TextStyle(color = c(if (d.running.isNotEmpty()) BRIGHT else LABEL), fontSize = 12.sp), maxLines = 1)
+            if (runLine != null) Text(runLine, style = TextStyle(color = c(PAPER), fontSize = 11.sp), maxLines = 1)
             val q = d.newest
             if (roomy && q != null) {
                 Spacer(GlanceModifier.height(8.dp))

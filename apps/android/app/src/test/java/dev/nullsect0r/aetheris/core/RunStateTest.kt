@@ -4,7 +4,9 @@
 package dev.nullsect0r.aetheris.core
 
 import dev.nullsect0r.aetheris.net.RunInfo
+import dev.nullsect0r.aetheris.net.ThreadInfo
 import dev.nullsect0r.aetheris.net.ThreadList
+import dev.nullsect0r.aetheris.widget.WidgetModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -62,5 +64,21 @@ class RunStateTest {
         assertSame(out, RunStates.withRun(out, "lapboard", run))
         assertSame(out, RunStates.withRun(out, "lapboard", RunInfo("running", "old", 50.0)))   // older event loses
         assertSame(list, RunStates.withRun(list, "nobody", run))
+    }
+
+    @Test fun widgetCountsProjectsByRunState() {
+        val threads = listOf(
+            ThreadInfo("main", "main", "Aetheris", run = RunInfo("running", "", 1.0)),   // main never counts
+            ThreadInfo("project:a", run = RunInfo("running", "", 1.0)),
+            ThreadInfo("project:b", run = RunInfo("running", "", 1.0)),
+            ThreadInfo("project:c", run = RunInfo("compute", "No headroom.", 1.0)),
+            ThreadInfo("project:d", run = RunInfo("dreaming", "", 1.0)),                  // unknown: ignored
+            ThreadInfo("project:e"),                                                    // absent: ignored
+        )
+        val d = WidgetModel.from(threads, null, null, 0)
+        assertEquals("2 running · 1 no compute", WidgetModel.runSummary(d))
+        assertEquals(d, WidgetModel.decode(WidgetModel.encode(d)))
+        assertNull(WidgetModel.runSummary(WidgetModel.from(listOf(ThreadInfo("project:e")), null, null, 0)))   // older backend: no line
+        assertNull(WidgetModel.runSummary(WidgetModel.decode("""{"paired":true}""")))                          // a saved widget from before
     }
 }
