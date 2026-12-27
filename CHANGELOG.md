@@ -7,6 +7,7 @@ the release, as written when they were made; see `docs/` for how each feature wo
 ## Unreleased
 
 - Answers to agents' questions are what you chose: a tapped option sends its full text, a typed answer what was typed, and a lone key or bare punctuation is never sent (owner answers were recorded as "?", "/", "K", "n": the desktop web's shortcut keys typed into a focused question input went out with Enter, and Android's notification Answer allowed system-generated smart replies, now off). A question without options offers "Use the recommendation" ("Go with your recommendation.") beside the free-text field, on the web, the phone, the watch and in notifications
+- Why each project is or isn't running: the thread list's new `run` field (running, starting, no compute, budget, paused, held, archived, violation) is a small chip in the project's list row and thread header, its reason as the tooltip or secondary line, updated live by the `run_state` event (never shown in the chat); nothing on older backends. Web and Android phone
 
 ## v0.5.48 (2026-12-26)
 

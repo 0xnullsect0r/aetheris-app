@@ -10,6 +10,7 @@ import type { WorkerBackground } from "@/lib/worker-status";
 import type { FolderRef } from "@/lib/folder-tree";
 import { askText } from "@/lib/receipts";
 import { listLags, shareThreads } from "@/lib/thread-list";
+import { runFromEvent, withRun, type RunState } from "@/lib/run-state";
 import { addPending, apply, cloneThread, emptyThread, markFailed, type AeEvent, type Attachment, type ThreadState } from "@/lib/timeline";
 
 export interface WorkerInfo {
@@ -46,6 +47,8 @@ export interface ThreadInfo {
   last: { ts: number; preview: string; event_id: number } | null;
   /** Main thread only: the weekly usage the brain paces (lib/usage.ts). */
   usage?: Usage | null;
+  /** Project threads: why it is or isn't running (lib/run-state.ts); absent on older backends. */
+  run?: RunState | null;
 }
 export interface AppSettings {
   voiceReplies: boolean;
@@ -137,6 +140,9 @@ export function useAetheris() {
           return;
         }
         if (e.kind === "threads_changed") return refetchSoon();
+        // a project's run state, live (never a chat message: lib/timeline.ts isInternal); a threads_changed follows
+        const rs = runFromEvent(e);
+        if (rs) return setThreads((cur) => withRun(cur, rs.project, rs.run));
         applyEvents([e]);
         for (const l of listeners.current) l(e);
         // Activity in a thread whose listed worker isn't working: the list is stale, read it again (at most every 5 s).
@@ -146,7 +152,7 @@ export function useAetheris() {
         }
         if (!LIVE.has(e.kind) && ["message", "question", "question_answered", "worker_state", "turn_end", "turn_start"].includes(e.kind)) refetchSoon();
       };
-      for (const k of ["message", "turn_start", "thinking_delta", "text_delta", "thinking", "tool_call", "tool_result", "turn_end", "question", "question_answered", "worker_state", "notice", "threads_changed", "control"]) {
+      for (const k of ["message", "turn_start", "thinking_delta", "text_delta", "thinking", "tool_call", "tool_result", "turn_end", "question", "question_answered", "worker_state", "notice", "threads_changed", "control", "run_state"]) {
         es.addEventListener(k, on as EventListener);
       }
       es.addEventListener("reset", () => {

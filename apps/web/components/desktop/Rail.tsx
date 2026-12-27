@@ -13,6 +13,7 @@ import { rowLine } from "@/lib/worker-status";
 import { useMode } from "@/components/desktop/mode";
 import { FolderTree } from "@/components/chat/FolderTree";
 import { groupByFolder, refChain } from "@/lib/folder-tree";
+import { RunChip } from "@/components/chat/RunChip";
 
 const threadKey = (t: ThreadInfo) => t.id;
 
@@ -37,6 +38,7 @@ function Row({ t, current, split, unread, compact }: { t: ThreadInfo; current: s
       <span className="dk-dot" data-state={t.kind === "main" ? "main" : st} aria-hidden title={st && st !== "none" ? stateWord(st) : undefined} />
       <span className="dk-row__name">{name}</span>
       <span className="dk-row__right">
+        {t.kind === "project" ? <RunChip run={t.run} /> : null}
         {t.pending_questions ? <span className="dk-row__badge" aria-label={`${t.pending_questions} open questions`}>{t.pending_questions}?</span> : null}
         {unread ? <span className="dk-row__unread" aria-label="Unread" /> : null}
         <span className="dk-row__time">{t.last ? ago(t.last.ts) : ""}</span>

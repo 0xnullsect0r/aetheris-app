@@ -56,12 +56,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nullsect0r.aetheris.core.Folders
 import dev.nullsect0r.aetheris.core.Format
+import dev.nullsect0r.aetheris.core.RunStates
 import dev.nullsect0r.aetheris.core.SystemEvents
 import dev.nullsect0r.aetheris.core.WorkerStatus
 import dev.nullsect0r.aetheris.core.WorkerWords
 import dev.nullsect0r.aetheris.data.Conn
 import dev.nullsect0r.aetheris.data.Repo
 import dev.nullsect0r.aetheris.net.ThreadInfo
+import dev.nullsect0r.aetheris.net.RunInfo
 import dev.nullsect0r.aetheris.ui.theme.Ae
 import dev.nullsect0r.aetheris.ui.theme.AeIcons
 import dev.nullsect0r.aetheris.ui.theme.AeType
@@ -261,9 +263,28 @@ fun StateChip(state: String, pulse: Boolean = true) {
 }
 
 @Composable
+fun runColor(state: String): Color = when (RunStates.tone(state)) {
+    RunStates.Tone.OK -> Ae.c.ok
+    RunStates.Tone.INFO -> Ae.c.accentBright
+    RunStates.Tone.WARN -> Ae.c.warn
+    RunStates.Tone.IDLE -> Ae.c.paper
+    RunStates.Tone.MUTED -> Ae.c.muted
+    RunStates.Tone.DANGER -> Ae.c.danger
+}
+
+/** A project's run state (core/RunStates): a small chip; its reason is the spoken description. Nothing when absent. */
+@Composable
+fun RunChip(run: RunInfo?, modifier: Modifier = Modifier) {
+    val r = RunStates.valid(run) ?: return
+    val c = runColor(r.state)
+    Chip(RunStates.word(r.state), modifier.semantics { contentDescription = "Run state ${RunStates.word(r.state)}${if (r.reason.isNotEmpty()) ": ${r.reason}" else ""}" }, color = c, dot = c)
+}
+
+@Composable
 private fun ThreadRow(t: ThreadInfo, now: Long, indent: Dp = 0.dp, onStop: (() -> Unit)? = null, onClick: () -> Unit) {
     val title = if (t.isMain) "Aetheris" else t.title.ifBlank { t.project ?: t.id }
     val state = t.chipState
+    val run = if (t.kind == "project") RunStates.valid(t.run) else null
     val time = t.last?.ts?.let { Format.relative(it, now) }.orEmpty()
     // Running or in the background: what it's doing, in place of the last message.
     val status = if (t.isMain || t.archived || t.paused) null else WorkerStatus.rowLine(t.worker, now / 1000.0)
@@ -274,6 +295,7 @@ private fun ThreadRow(t: ThreadInfo, now: Long, indent: Dp = 0.dp, onStop: (() -
     val spoken = buildString {
         append(title)
         if (!t.isMain && state != null) append(", ${WorkerWords.state(state)}")
+        run?.let { append(", run state ${RunStates.word(it.state)}"); if (it.reason.isNotEmpty()) append(": ${it.reason}") }
         if (t.sharedWith.isNotEmpty()) append(", shared with ${t.sharedWith.joinToString()}")
         if (t.pendingQuestions > 0) append(", ${t.pendingQuestions} question${if (t.pendingQuestions == 1) "" else "s"} waiting")
         if (time.isNotEmpty()) append(", $time")
@@ -298,6 +320,10 @@ private fun ThreadRow(t: ThreadInfo, now: Long, indent: Dp = 0.dp, onStop: (() -
                             Spacer(Modifier.width(8.dp))
                             StateChip(state)
                         }
+                        if (run != null) {
+                            Spacer(Modifier.width(6.dp))
+                            RunChip(run)
+                        }
                     }
                     if (time.isNotEmpty()) { Spacer(Modifier.width(8.dp)); Text(time, style = AeType.monoSmall, color = Ae.c.label) }
                 }
@@ -314,6 +340,11 @@ private fun ThreadRow(t: ThreadInfo, now: Long, indent: Dp = 0.dp, onStop: (() -
                             Text("${t.pendingQuestions}?", style = AeType.labelBold, color = Ae.c.ink)
                         }
                     }
+                }
+                // why it isn't running (compute, budget, paused, held, a violation): the run state's reason, under the preview
+                if (run != null && run.reason.isNotEmpty() && run.state != "running" && run.state != "archived") {
+                    Spacer(Modifier.height(2.dp))
+                    Text(run.reason, style = AeType.monoSmall, color = runColor(run.state), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

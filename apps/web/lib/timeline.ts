@@ -227,6 +227,8 @@ const INTERNAL_RX = /^\s*(?:\(system:|<other-lane>|[-•*\s]*background job fini
 export function isInternal(e: Pick<AeEvent, "kind" | "data">): boolean {
   const d = (e.data ?? {}) as Record<string, unknown>;
   if (e.kind.startsWith("internal:") || d.internal) return true;
+  // a project's run state (lib/run-state.ts) updates the thread list, never the chat
+  if (e.kind === "run_state") return true;
   if (e.kind === "message" && d.role === "system") return true;
   if (e.kind === "notice" && d.kind === "background_turn") return true;
   const text = typeof d.text === "string" ? d.text : "";

@@ -73,6 +73,16 @@ Counts of agents "working" (watch tile and complication, phone widget) include `
 (every project the brain has a state for), after the others; clients leave them out of the main list
 and show them in an Archived section, from which they can be opened and restored.
 
+**Run state.** Each project thread may also carry `"run": {"state", "reason", "at"}`: why the project is
+or isn't running. `state`: `running` (an agent is working) · `starting` (the loop sent it a next step or
+resumed it this tick) · `compute` (not running: the machines that run agents (desktop, home server, brain VM) lack headroom) ·
+`budget` (the weekly Claude budget is at or over pace) · `paused` (the owner paused it) · `held` (the
+owner's emergency hold) · `archived` (done and archived) · `violation` (none of the valid reasons apply;
+the loop is fixing it). `reason` is one plain sentence, `at` unix seconds. Clients show a small chip in the
+project's list row and thread header (running green, starting blue, compute/budget amber, paused/held grey,
+archived muted, violation red) with `reason` as its tooltip or secondary line; an absent `run` (older
+backends) or an unknown `state` shows nothing. The `run_state` event updates it live.
+
 ## Events
 
 Everything that happens in a thread is an event:
@@ -102,6 +112,7 @@ belong to no turn, including the `user`/`system` message that started it (it pre
 | `question_answered` | yes | `qid`, `answer`, `by` (`owner` · `aetheris`) |
 | `worker_state` | yes | `worker_id`, `project`, `state`, `activity`, `background`, `last_activity` (as on the worker object, "Threads") |
 | `notice` | yes | `text`, `level`: `info` · `warn` · `error`; `source`: `worker_note` (a worker's milestone note via `tell_owner`, then also `urgency`: `low` · `normal` · `urgent` · `critical`), absent on the backend's own notices |
+| `run_state` | — | `project`, `state`, `reason`, `at` (as the thread's `run`, "Threads"), on thread `project:<key>`: update that project's run state; never a chat item. A `threads_changed` follows. |
 | `threads_changed` | no | `{}`: refetch the thread list (sent with `thread: "main"`; it concerns all threads) |
 
 Message sources in practice: the owner's own words are `user` with `app` / `discord` / `voice`.

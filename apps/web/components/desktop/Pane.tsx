@@ -22,6 +22,7 @@ import { settleTurns } from "@/lib/stale-turns";
 import { backgroundFooter, isWorking, needsLiveRow, plainActivity } from "@/lib/worker-status";
 import { openQuestions } from "@/lib/workspace";
 import { optionAnswer } from "@/lib/answers";
+import { RunChip } from "@/components/chat/RunChip";
 
 export const titleOf = (t: ThreadInfo | null | undefined) => (!t ? "…" : t.kind === "main" ? "Aetheris" : t.title);
 
@@ -177,6 +178,7 @@ export const Pane = forwardRef<PaneHandle, PaneProps>(function Pane({ id, info, 
       <header className="dk-pane__bar">
         <span className="dk-pane__title">{titleOf(info)}</span>
         {(project || agentChat) && badge && badge !== "none" ? <span className="state" data-state={badge}>{stateWord(badge)}</span> : null}
+        {project ? <RunChip run={info?.run} /> : null}
         <span className="dk-pane__sub">
           {agentChat ? (info.history === "full" ? "agent · its whole conversation" : "agent · your conversation with it") : info?.kind === "main" ? "main conversation" : [info?.worker ? `${info.worker.kind} ${info.worker.id}` : null, info?.cwd].filter(Boolean).join(" · ")}
         </span>

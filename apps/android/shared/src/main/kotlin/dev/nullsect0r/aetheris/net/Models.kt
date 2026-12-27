@@ -80,6 +80,8 @@ data class ThreadInfo(
     val folder: dev.nullsect0r.aetheris.core.FolderRef? = null,
     /** The active guests this agent is shared with (`threads?shares=1`). */
     @SerialName("shared_with") val sharedWith: List<String> = emptyList(),
+    /** Project threads: why it is or isn't running (core/RunStates); absent on older servers. */
+    val run: RunInfo? = null,
 ) {
     val isMain get() = id == "main"
     val running get() = worker?.state == "running"
@@ -88,6 +90,11 @@ data class ThreadInfo(
     /** The chip's state: paused wins over the worker's own state; an unknown state reads as idle. */
     val chipState: String? get() = if (archived) "archived" else if (paused) "paused" else dev.nullsect0r.aetheris.core.WorkerStatus.normalize(worker?.state)
 }
+
+/** A project's run state (docs/protocol.md, "Run state"): `state` one of core/RunStates.STATES, `reason` one plain
+ *  sentence, `at` unix seconds. */
+@Serializable
+data class RunInfo(val state: String = "", val reason: String = "", val at: Double = 0.0)
 
 /** The thread list split for the screen: archived projects leave the main list (pure, unit-tested). */
 object ThreadLists {

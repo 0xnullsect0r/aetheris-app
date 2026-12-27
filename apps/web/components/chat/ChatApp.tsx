@@ -9,6 +9,7 @@ import { Composer } from "@/components/chat/Composer";
 import { ImageStrip } from "@/components/chat/Images";
 import { Markdown } from "@/components/chat/Markdown";
 import { QuestionCard } from "@/components/chat/QuestionCard";
+import { RunChip } from "@/components/chat/RunChip";
 import { clock, LiveWorkingRow, TurnBlock } from "@/components/chat/TurnBlock";
 import { useAetheris, type ThreadInfo } from "@/components/chat/useAetheris";
 import { usePresence } from "@/components/chat/usePresence";
@@ -89,9 +90,10 @@ function Rail({ threads, current, connected, usageAction, onStop }: { threads: T
                 ) : t.last?.preview ? (
                   <span className="tlink__preview">{plain(t.last.preview)}</span>
                 ) : archivedRow ? <span className="tlink__preview">archived</span> : null}
-                {(st && st !== "none") || t.pending_questions ? (
+                {(st && st !== "none") || t.pending_questions || t.run ? (
                   <span className="tlink__meta">
                     {st && st !== "none" ? <span className="state" data-state={st}>{stateWord(st)}</span> : null}
+                    {t.kind === "project" ? <RunChip run={t.run} /> : null}
                     {t.pending_questions ? <span className="badge" aria-label={`${t.pending_questions} open questions`}>{t.pending_questions}?</span> : null}
                   </span>
                 ) : null}
@@ -332,6 +334,7 @@ function ThreadView({ info, state: rawState, app }: { info: ThreadInfo | null; i
           <p className="bar__title">{info ? (info.kind === "main" ? "Aetheris" : info.title) : "…"}</p>
           <p className="bar__sub">
             {project && badge && badge !== "none" ? <span className="state" data-state={badge}>{stateWord(badge)}</span> : null}
+            {project ? <RunChip run={info?.run} withReason /> : null}
             <span>
               {info?.kind === "main" ? "Your main conversation" : info?.worker ? `${info.worker.kind} ${info.worker.id}${info.cwd ? ` · ${info.cwd}` : ""}` : info?.cwd ?? ""}
             </span>

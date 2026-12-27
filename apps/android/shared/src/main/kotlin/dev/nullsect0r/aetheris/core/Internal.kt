@@ -14,6 +14,8 @@ object Internal {
 
     fun isInternal(e: Event): Boolean {
         if (e.kind.startsWith("internal:")) return true
+        // a project's run state updates the thread list (core/RunStates), never the chat
+        if (e.kind == "run_state") return true
         if ((e.data["internal"] as? JsonPrimitive)?.booleanOrNull == true) return true
         val role = e.str("role")
         if (e.kind == "message" && role == "system") return true

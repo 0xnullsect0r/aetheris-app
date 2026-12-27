@@ -135,7 +135,10 @@ import dev.nullsect0r.aetheris.ui.theme.SecondaryButton
 import dev.nullsect0r.aetheris.ui.theme.Square
 import dev.nullsect0r.aetheris.ui.theme.TextAction
 import dev.nullsect0r.aetheris.ui.theme.TurnSpinner
+import dev.nullsect0r.aetheris.ui.threads.RunChip
 import dev.nullsect0r.aetheris.ui.threads.StateChip
+import dev.nullsect0r.aetheris.ui.threads.runColor
+import dev.nullsect0r.aetheris.core.RunStates
 import dev.nullsect0r.aetheris.voice.Dictation
 import dev.nullsect0r.aetheris.voice.VoicePlayer
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -422,14 +425,18 @@ private fun TopBar(
             Text(title, style = AeType.name, color = Ae.c.bone, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!isMain) {
                 val state = info?.chipState
+                val run = if (info?.kind == "project") RunStates.valid(info.run) else null
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (state != null) StateChip(state)
+                    if (run != null) { Spacer(Modifier.width(6.dp)); RunChip(run) }
                     val sub = info?.worker?.kind ?: info?.cwd
                     if (sub != null) {
                         Spacer(Modifier.width(8.dp))
                         Text(sub, style = AeType.monoSmall, color = Ae.c.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+                // the run state's reason as the header's secondary line
+                if (run != null && run.reason.isNotEmpty()) Text(run.reason, style = AeType.monoSmall, color = runColor(run.state), maxLines = 2, overflow = TextOverflow.Ellipsis)
             } else Text("Main conversation", style = AeType.monoSmall, color = Ae.c.label)
         }
         if (playing) IconAction(AeIcons.VolumeOff, "Stop reading aloud", { ReadAloud.stop() }, tint = Ae.c.accentBright)

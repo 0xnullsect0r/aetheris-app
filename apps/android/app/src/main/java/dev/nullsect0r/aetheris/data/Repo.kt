@@ -551,6 +551,10 @@ object Repo {
             // Not while the owner is active on another client (presence): checked just before showing.
             if (!PushRules.suppressed(p, foreground.value, visibleThread.value)) scope.launch { if (!heldElsewhere()) Notifier.show(app, p) }
         }
+        // a project's run state, live (the threads_changed that follows re-reads the list)
+        dev.nullsect0r.aetheris.core.RunStates.fromEvent(e)?.let { (project, run) ->
+            _threads.value = dev.nullsect0r.aetheris.core.RunStates.withRun(_threads.value, project, run)
+        }
         when (e.kind) {
             "threads_changed", "message", "turn_start", "turn_end", "question", "question_answered", "worker_state" -> requestThreads()
         }
