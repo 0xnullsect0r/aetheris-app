@@ -3,6 +3,8 @@
 > Ari asked for this plan as `docs/PLAN-ASSISTANT.md` (moved here from `PLAN.md` by the builder's first commit).
 > Status: **APPROVED, BUILDING** (Ari's go 2026-12-22 19:14). M0 done (results below); M1 shipped in v0.5.8-v0.5.11;
 > M2 hands-free "Aetheris" in v0.5.12-v0.5.13 (GitHub build); the wake model is being retrained on Ari's voice. Ari answered the questions (see "Ari's answers" at the end).
+> M3 phone actions shipped. M4 is partly done: see "M4 status (audited 2026-12-27)" under Milestones for what is
+> in the code and what is still open. Hands-free stays GitHub-build-only for now (decision there).
 > The build starts on Ari's go with **M0 (the spike on his real phone)**. M1 onward goes ahead as planned
 > unless the spike report changes a decision. Wake-word results can only change M2, never the others.
 
@@ -331,6 +333,63 @@ LiveService).
   video. Permission declarations if `READ_CONTACTS`/`CALL_PHONE` need them. Release through the existing closed test
   track (`alpha`).
 - `docs/assistant.md` user guide, protocol docs, README.
+
+### M4 status (audited 2026-12-27)
+
+Checked against the code. Paths are under `apps/android/app/src/` unless they start with `apps/` or `docs/`.
+
+| M4 item | State | Where |
+|---|---|---|
+| Earcons | **Partly.** Three system tones (listening, heard, closed); real earcon sounds still **open**. | `main/java/…/assistant/Earcons.kt` |
+| Haptics | **Open.** The assistant doesn't vibrate on listening/heard/closed (the only vibration in the app is in the chat screen). | — |
+| Orb animation | **Done.** Ring follows the mic level while listening, breathes while thinking, glows while speaking. | `main/java/…/assistant/AssistUi.kt` (`Orb`) |
+| Quick Settings tile | **Done** (2026-12-27). Phone tile "Aetheris": tap starts a voice turn (overlay or voice sheet, also over the lock screen); lit while hands-free is on (GitHub build); Play build: "Tap to talk", never lit; not paired / demo: opens the app (after unlock). State logic is a pure function with unit tests. | `main/java/…/assistant/VoiceTile.kt`, `main/AndroidManifest.xml` (`VoiceTileService`), `test/java/…/core/assistant/VoiceTileStateTest.kt` |
+| "Fallback voice" indicator | **Done.** The brain's `fallback` flag (or the phone speaking itself) sets the sheet's note "Fallback voice". | `main/java/…/assistant/SpeechOut.kt` (`fallbackVoice`), `Conversation.kt` |
+| Settings: assistant voice picker (ElevenLabs voices from the brain) | **Open.** No picker in the app and no voices endpoint used; the voice is the brain's config (George by default). Needs a brain endpoint listing voices + a profile setter first. | — |
+| Settings: follow-up window | **Open** as a setting. Fixed at 7 s (12 s after a question): `FOLLOW_UP_MS` / `ASKED_FOLLOW_UP_MS` in `Conversation.kt`. The related "Pause before it answers" (0.9/1.3/2 s) is a setting. | `main/java/…/ui/settings/AssistantSettings.kt` (`PauseChoice`) |
+| Settings: closing phrases | **Open** as a setting. Fixed list in the shared matcher. | `apps/android/shared/src/main/kotlin/…/core/assistant/Closing.kt` |
+| Play: data safety update | **Open, owner-only** (Play Console). | — |
+| Play: microphone FGS declaration + demo video | **Deferred** (decision below): the Play build has no wake word. | `play/AndroidManifest.xml`, `play/java/…/assistant/wake/WakeWord.kt` |
+| Play: `READ_CONTACTS` / `CALL_PHONE` declarations | **Open, owner-only** if Play asks for them in review. SMS sending is GitHub-only (Play opens Messages pre-filled). | `github/java/…/assistant/actions/Sms.kt`, `play/…/Sms.kt` |
+| Release through the closed test (`alpha`) | Ongoing: every `v*` tag goes to `alpha` (the Play build without hands-free). | CI |
+| `docs/assistant.md`, protocol docs, README | **Done.** | `docs/assistant.md`, `docs/wakeword.md`, `docs/protocol.md` ("Voice assistant", "Surfaces", "Device channel"), `README.md` |
+
+**Decision (2026-12-27): hands-free stays GitHub-build-only for now.** An always-on wake word needs a
+`microphone` foreground service, and Google Play requires a foreground-service declaration for it in the Play
+Console (with a demo video showing the feature and its notification), plus a data safety update. Until Ari wants
+hands-free on Play, the Play build keeps `WakeWord.available = false` and its manifest removes `FOREGROUND_SERVICE`;
+it gets push-to-talk, the power-button assistant and the Quick Settings tile ("Tap to talk"). Nothing about the
+tile adds a permission to either build.
+
+Draft Play declaration (for later; Play Console → App content → Foreground service permissions →
+`FOREGROUND_SERVICE_MICROPHONE`):
+
+> **Feature:** Hands-free "Aetheris". When the user switches on Settings → Voice → Hands-free, the app listens on
+> the device for its name ("Aetheris") so the user can start the voice assistant without touching the phone, also
+> with the screen off. Wake-word detection runs entirely on the device; no audio leaves the phone until the name is
+> heard. A persistent notification ("Listening for 'Aetheris'") with Pause and Stop is shown the whole time, and the
+> system microphone indicator is on.
+> **Why a foreground service:** detection has to keep running while the app is in the background and the screen is
+> off; the user starts it explicitly and can stop it at any time from the notification or Settings. It can't be
+> deferred or interrupted (WorkManager/JobScheduler can't hold the microphone continuously).
+> **Video:** turn on Hands-free in Settings → the notification appears → lock the phone → say "Aetheris" → the
+> assistant opens and answers → Pause/Stop from the notification.
+
+### On-phone acceptance (Ari)
+
+- [ ] **Wake word, quiet room:** 20 tries saying "Aetheris" at a normal voice from 1–3 m: at least 18 open the
+  assistant.
+- [ ] **Wake word, casual speech:** 20 tries saying it mid-sentence in casual speech ("hey, Aetheris, what's…"): at
+  least 18 open it.
+- [ ] **No false wakes:** one evening (TV, talk, music) with hands-free on and the phone nearby: no wake without
+  the name (check Settings → Voice → Share diagnostics log for "wake").
+- [ ] **Tile added:** pull down Quick Settings → edit → drag "Aetheris" in.
+- [ ] **Tile state:** with hands-free on it's lit ("Hands-free on"); switch hands-free off in Settings, reopen Quick
+  Settings: it's dim ("Tap to talk").
+- [ ] **Tile tap, unlocked and locked:** a tap closes the shade and opens the listening sheet; ask a status question
+  and get a spoken answer. Same from the lock screen.
+- [ ] **Tile on the Play build** (closed-test install): dim "Tap to talk", a tap talks; no hands-free switch in
+  Settings.
 
 **M5 (only if p50 > 4 s): streaming.** Streaming STT relay and streaming TTS endpoint.
 

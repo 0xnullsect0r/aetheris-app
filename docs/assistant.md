@@ -19,8 +19,8 @@ actions, switch on **Phone actions** for the phone on the website (**Settings â†
 
 ## How a conversation goes
 
-1. **Opening.** Holding power, the assist gesture, the launcher shortcut "Talk to Aetheris" or the wake word open
-   the overlay (`AssistSession`, a `VoiceInteractionSession`, shown over the lock screen too). If Android isn't
+1. **Opening.** Holding power, the assist gesture, the launcher shortcut "Talk to Aetheris", the Quick Settings
+   tile "Aetheris" (`VoiceTile.kt`; lit while hands-free is on) or the wake word open the overlay (`AssistSession`, a `VoiceInteractionSession`, shown over the lock screen too). If Android isn't
    running the assistant service, the same sheet opens in `AssistActivity` instead.
 2. **Listening** (`Mic`, `Endpointer`). 16 kHz from the `VOICE_RECOGNITION` microphone; an energy endpointer
    measures the room, starts when speech is 9 dB above it, keeps going while it's 6 dB above (so soft word endings
