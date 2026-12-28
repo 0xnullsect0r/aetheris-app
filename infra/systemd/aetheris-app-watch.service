@@ -1,0 +1,7 @@
+[Unit]
+Description=Aetheris app release watcher (latest GitHub release live on the site, APK feed, CI)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/Projects/aetheris-app/scripts/release-watch.sh
