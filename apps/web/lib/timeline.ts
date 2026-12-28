@@ -148,6 +148,20 @@ export interface Notice {
   level: "info" | "warn" | "error";
 }
 
+/** A system notice for the activity feed (`notice` with `source: "activity"`, docs/protocol.md): never a chat item. */
+export interface ActivityEntry {
+  key: string;
+  id?: number;
+  ts: number;
+  text: string;
+  level: "info" | "warn" | "error";
+  urgency: string;
+  kind?: string;
+}
+
+/** How many activity entries a thread keeps (newest first). */
+export const ACTIVITY_CAP = 200;
+
 export type Item =
   | { type: "message"; key: string; message: Message }
   | { type: "turn"; key: string; turn: Turn; messages: Message[] }
@@ -166,9 +180,40 @@ export interface ThreadState {
   more: boolean;
   /** An older page is on its way (scroll-up paging). */
   loadingOlder?: boolean;
+  /** Activity notices (main), newest first, at most ACTIVITY_CAP. */
+  activity?: ActivityEntry[];
 }
 
-export const emptyThread = (): ThreadState => ({ items: [], turns: {}, questions: {}, seen: new Set(), oldestId: null, newestId: null, more: true });
+export const emptyThread = (): ThreadState => ({ items: [], turns: {}, questions: {}, seen: new Set(), oldestId: null, newestId: null, more: true, activity: [] });
+
+/** A `notice` for the activity feed rather than the chat. */
+export const isActivity = (e: Pick<AeEvent, "kind" | "data">) => e.kind === "notice" && (e.data ?? {}).source === "activity";
+
+const levelOf = (v: unknown): Notice["level"] => (v === "warn" || v === "error" ? v : "info");
+
+/** Adds one activity notice to the feed: newest first (by time, then id), capped. */
+function addActivity(s: ThreadState, e: AeEvent) {
+  const d = e.data ?? {};
+  const a: ActivityEntry = {
+    key: e.id != null ? `a:${e.id}` : `a:${e.ts}:${str(d.text).slice(0, 40)}`,
+    id: e.id,
+    ts: e.ts,
+    text: str(d.text),
+    level: levelOf(d.level),
+    urgency: str(d.urgency, "normal"),
+    kind: str(d.kind) || undefined,
+  };
+  const list = (s.activity ??= []);
+  if (list.some((x) => x.key === a.key)) return;
+  let i = 0;
+  while (i < list.length && (list[i].ts > a.ts || (list[i].ts === a.ts && (list[i].id ?? 0) > (a.id ?? 0)))) i++;
+  if (i >= ACTIVITY_CAP) return;
+  list.splice(i, 0, a);
+  if (list.length > ACTIVITY_CAP) list.length = ACTIVITY_CAP;
+}
+
+/** Activity entries newer than `since` (unix seconds), for an unread count. */
+export const unreadActivity = (s: Pick<ThreadState, "activity"> | undefined, since: number) => (s?.activity ?? []).filter((a) => a.ts > since).length;
 
 const str = (v: unknown, d = "") => (typeof v === "string" ? v : d);
 const num = (v: unknown, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : d);
@@ -248,6 +293,10 @@ function applyOne(s: ThreadState, e: AeEvent): ThreadState {
     if (s.newestId == null || e.id > s.newestId) s.newestId = e.id;
   }
   if (isInternal(e)) return s;
+  if (isActivity(e)) {
+    addActivity(s, e);
+    return s;
+  }
   const d = e.data ?? {};
   const turnId = e.turn ?? undefined;
   switch (e.kind) {
@@ -481,7 +530,7 @@ export function nestSteps(steps: Step[]): { step: Step; children: Step[] }[] {
 
 /** A clone deep enough for React: new top-level object and arrays, same leaf objects mutated in place. */
 export function cloneThread(s: ThreadState): ThreadState {
-  return { ...s, items: [...s.items], turns: { ...s.turns }, questions: { ...s.questions } };
+  return { ...s, items: [...s.items], turns: { ...s.turns }, questions: { ...s.questions }, activity: [...(s.activity ?? [])] };
 }
 
 const ACTOR_TYPES = new Set(["owner", "guest", "guest_agent", "agent", "aetheris"]);

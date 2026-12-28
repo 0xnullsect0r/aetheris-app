@@ -465,3 +465,19 @@ html[data-quiet] *, html[data-quiet] *::before, html[data-quiet] *::after { anim
 .status-tag__detail { color: var(--paper); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 48ch; }
 .status-tag__pop { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; width: max-content; max-width: 32ch; padding: 6px 8px; background: var(--ink); color: var(--paper); border: var(--border) solid var(--line-strong); font-size: 0.75rem; line-height: 1.35; white-space: normal; text-transform: none; letter-spacing: 0; }
 @media (prefers-reduced-motion: reduce) { .status-tag::before { animation: none !important; } }
+
+/* ---------------------------------------------------------------- activity feed (system notices, out of the chat) */
+
+.feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.feed__row { display: flex; gap: var(--space-2); align-items: baseline; padding: 6px 0; border-bottom: var(--border) solid var(--line); font-size: 0.8125rem; color: var(--paper); }
+.feed__row:last-child { border-bottom: none; }
+.feed__time { flex: none; font-family: var(--mono); font-size: 0.6875rem; color: var(--label); }
+.feed__text { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.feed__row[data-level="warn"] .feed__text { color: var(--bone); }
+.feed__row[data-level="error"] .feed__text,
+.feed__row[data-urgency="urgent"] .feed__text,
+.feed__row[data-urgency="critical"] .feed__text { color: var(--danger); }
+.feed__empty { font-family: var(--mono); font-size: 0.75rem; color: var(--label); margin: 0; }
+.feed__count { margin-left: 4px; }
+.feed-sheet { flex: none; max-height: 45vh; overflow-y: auto; padding: var(--space-2) var(--space-3); border-bottom: var(--border) solid var(--line-strong); background: var(--ink-2); }
+.feed-sheet__head { display: flex; align-items: center; justify-content: space-between; }

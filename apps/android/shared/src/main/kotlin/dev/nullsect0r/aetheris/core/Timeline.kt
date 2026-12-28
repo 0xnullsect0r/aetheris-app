@@ -288,6 +288,9 @@ class ThreadStore(val threadId: String) {
 
     var timeline: List<Item> = emptyList()
         private set
+    /** The activity feed of this thread (core/Activity.kt), newest first; never part of [timeline]. */
+    var activity: List<ActivityEntry> = emptyList()
+        private set
     /** More history before [oldestId] on the server. */
     var more: Boolean = true
     val oldestId: Long? get() = events.firstEntry()?.key
@@ -400,6 +403,7 @@ class ThreadStore(val threadId: String) {
         val known = items.filterIsInstance<TurnItem>().map { it.turn }.toSet()
         val extra = liveOnlyTurns.filterKeys { it !in known }.map { (t, ts) -> TurnItem("t$t", t, null, null, ts, emptyList(), null) }
         timeline = items + extra + pending
+        activity = Activity.feed(events.values)
     }
 }
 
@@ -465,6 +469,7 @@ object Timeline {
 
         for (e in events) {
             if (Internal.isInternal(e)) continue   // injected/system turns never render (core/Internal.kt)
+            if (Activity.isActivity(e)) continue   // system notices go to the activity feed (core/Activity.kt)
             e.turn?.let { t -> turns[t]?.let { if (e.ts > it.lastTs) it.lastTs = e.ts } }
             when (e.kind) {
                 "message" -> out += message(e)

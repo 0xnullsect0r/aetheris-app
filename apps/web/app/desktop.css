@@ -503,3 +503,4 @@ button.dp-target:hover b { text-decoration: underline; text-underline-offset: 3p
 .dk-split:focus-visible { outline: none; }
 body[data-resizing] { cursor: col-resize; user-select: none; }
 .dk-insp__reason { display: block; margin-top: 2px; color: var(--paper); }
+.dk-feed { max-height: 16rem; overflow-y: auto; }
