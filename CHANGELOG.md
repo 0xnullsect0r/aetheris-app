@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.58 (2026-12-27)
+
+- Self-hosted updater: after recreating a service it waits for the new container to be healthy (the web image's health check; a service without one must run 30 s without a restart), and if it isn't within UPDATE_HEALTH_TIMEOUT (180 s) it rolls back to the previous image, says so in its log, and doesn't redeploy that image until a newer one is published; the old image is removed only once the new one is healthy. Existing installs: download the new docker-compose.yml once (docs/troubleshooting.md)
+
 ## v0.5.57 (2026-12-27)
 
 - Watch: the tile, complication and home header count running projects ("2 running", "2 agents running"), matching the one project status (working, between turns and restarting all count as running)
