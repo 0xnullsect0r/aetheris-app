@@ -4,6 +4,13 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.53 (2026-12-27)
+
+- Guest pages reconnect by themselves too: a dropped or silently stalled guest stream (a 502 during a restart, a dead link) reopens with backoff from the newest event, and resumes from the later of its URL and Last-Event-ID instead of replaying from where it first opened; the guest stream sends `event: ping` keep-alives every 15 s with `?ping=1`
+- Guests see only what they were granted, even when the orchestrator mislabels an event: events, history pages and read_message are checked against the thread's own agent; an open guest stream ends when the session expires; 10 failed password sign-ins against one name lock that name for 15 minutes from any address
+- Stop is sturdier: a second Stop for the same target joins the pending one (one request, one retry loop), retries end when the page closes or the hold shows up on the stream, signed-out/forbidden/5xx answers say what happened instead of "That didn't work.", and a malformed stop request is refused with 400
+- Self-hosted updater: updates no longer give the orchestrator empty ./config and ./projects folders (compose now runs against the install folder on the host); the whole install folder is mounted so an edited .env is seen; a bad UPDATE_INTERVAL falls back to 300 s instead of pulling non-stop; logs say what changed or failed; replaced images are removed. Existing installs: download the new docker-compose.yml once and run `docker compose up -d` (docs/troubleshooting.md)
+
 ## v0.5.52 (2026-12-27)
 
 - The run-state chip everywhere a project is listed: the desktop web's inspector (its state with the reason below), its Workers list and the stop-all agent list, the command palette's project rows, and the Android quick switcher; the home-screen widget adds a one-line count ("2 running · 1 no compute"). Nothing on older backends
