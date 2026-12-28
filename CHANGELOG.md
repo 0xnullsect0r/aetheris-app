@@ -4,6 +4,12 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.66 (2026-12-28)
+
+- Voice assistant (Android): haptics (a tick when it listens, a click when it heard you, a double click when it closes; follows the phone's touch-feedback setting) and real chimes instead of system tones (rising, soft, falling; synthesized, no assets), each with its own setting; "Keep listening after it answers" (4 / 7 / 12 s, 5 s more after a question); your own closing phrases, and built-in ones can be turned off; a voice picker that appears once the server lists voices (GET voices; the choice is sent with each spoken reply)
+- Web: the live badge says offline as soon as the device goes offline, instead of reading live until the stall check
+- A release watcher checks every 15 minutes that the newest release is live, its APKs download and CI is green (scripts/release-watch.sh, HANDOFF.md)
+
 ## v0.5.65 (2026-12-27)
 
 - Web: scrolled lists stay exactly where you left them while rows update: the browser no longer chases a row that moved in the live order (the rail, the phone list and the inspector)
