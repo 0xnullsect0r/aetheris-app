@@ -46,8 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.nullsect0r.aetheris.core.QuickSwitch
-import dev.nullsect0r.aetheris.core.RunStates
-import dev.nullsect0r.aetheris.core.WorkerWords
+import dev.nullsect0r.aetheris.core.ProjectStatus
 import dev.nullsect0r.aetheris.net.ThreadInfo
 import dev.nullsect0r.aetheris.ui.theme.Ae
 import dev.nullsect0r.aetheris.ui.theme.AeIcons
@@ -99,20 +98,15 @@ fun QuickSwitcher(threads: List<ThreadInfo>, onPick: (String) -> Unit, onDismiss
 @Composable
 private fun SwitchRow(t: ThreadInfo, onClick: () -> Unit) {
     val title = QuickSwitch.title(t)
-    val state = t.chipState?.takeIf { !t.isMain }
-    val run = if (t.kind == "project") RunStates.valid(t.run) else null
-    val spoken = listOfNotNull(title, state?.let { WorkerWords.state(it) }, run?.let { "run state ${RunStates.word(it.state)}" + if (it.reason.isNotEmpty()) ": ${it.reason}" else "" }, if (t.pendingQuestions > 0) "${t.pendingQuestions} waiting" else null).joinToString(", ")
+    val status = if (t.isMain) null else ProjectStatus.of(t)
+    val spoken = listOfNotNull(title, status?.let { "${it.label}: ${it.detail}" }).joinToString(", ")
     Row(
         Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button, onClickLabel = "Open") { onClick() }
             .clearAndSetSemantics { contentDescription = spoken }.padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = AeType.name.copy(fontSize = AeType.body.fontSize), color = if (t.archived) Ae.c.paper else Ae.c.bone, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        if (state != null) { Spacer(Modifier.width(8.dp)); StateChip(state, pulse = false) }
-        if (run != null) { Spacer(Modifier.width(6.dp)); RunChip(run) }
+        if (status != null) { Spacer(Modifier.width(8.dp)); StatusTag(status) }
         Spacer(Modifier.weight(1f))
-        if (t.pendingQuestions > 0) Box(Modifier.background(Ae.c.accent).padding(horizontal = 7.dp, vertical = 2.dp)) {
-            Text("${t.pendingQuestions}?", style = AeType.labelBold, color = Ae.c.ink)
-        }
     }
 }

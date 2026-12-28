@@ -24,3 +24,10 @@ dependencies {
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     api("com.squareup.okhttp3:okhttp:4.12.0")
 }
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}
+
+// the shared project-status cases live outside the module: re-run the tests when they change
+tasks.test { inputs.file(rootProject.file("../../spec/project-status-cases.json")).withPropertyName("projectStatusCases").optional() }

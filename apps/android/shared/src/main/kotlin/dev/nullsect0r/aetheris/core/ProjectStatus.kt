@@ -1,0 +1,76 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
+
+package dev.nullsect0r.aetheris.core
+
+import dev.nullsect0r.aetheris.net.RunInfo
+import dev.nullsect0r.aetheris.net.ThreadInfo
+import dev.nullsect0r.aetheris.net.WorkerInfo
+
+/**
+ * A project's ONE status tag (docs/protocol.md, "Project status"): every phone and watch screen shows only this, so
+ * no two indicators can disagree. A port of the web app's lib/project-status.ts; both run the shared cases in
+ * spec/project-status-cases.json.
+ *
+ * Precedence: archived (the flag only) › blocked (paused, held, compute, budget) › working (a turn in flight) › alert
+ * (run state archived without the flag, violation, a suspended worker) › restarting (starting, a worker that exited) › between turns (the brain says running, the worker
+ * idles or waits on background work) › needs answer (open questions while nothing is in flight) › alert.
+ */
+data class ProjectStatus(val kind: Kind, val label: String, val detail: String, val tone: Tone) {
+    enum class Kind { WORKING, BETWEEN, RESTARTING, BLOCKED, ARCHIVED, ALERT }
+    enum class Tone { OK, INFO, WARN, MUTED, DANGER }
+
+    /** Counts as running in summaries (a turn in flight, between turns, or restarting). */
+    val running get() = kind == Kind.WORKING || kind == Kind.BETWEEN || kind == Kind.RESTARTING
+
+    companion object {
+        private val BLOCKERS = mapOf("paused" to "paused", "held" to "on hold", "compute" to "no compute", "budget" to "budget")
+
+        private fun tone(kind: Kind) = when (kind) {
+            Kind.WORKING -> Tone.OK
+            Kind.BETWEEN, Kind.RESTARTING -> Tone.INFO
+            Kind.BLOCKED -> Tone.WARN
+            Kind.ARCHIVED -> Tone.MUTED
+            Kind.ALERT -> Tone.DANGER
+        }
+
+        private fun make(kind: Kind, label: String, detail: String) = ProjectStatus(kind, label, detail, tone(kind))
+
+        private fun q(n: Int) = if (n > 0) " $n open ${if (n == 1) "question" else "questions"} for you." else ""
+
+        fun of(t: ThreadInfo): ProjectStatus = of(t.archived, t.paused, t.pendingQuestions, t.worker, t.run)
+
+        fun of(archived: Boolean, paused: Boolean, pendingQuestions: Int, worker: WorkerInfo?, runIn: RunInfo?): ProjectStatus {
+            val run = RunStates.valid(runIn)
+            val reason = run?.reason ?: ""
+            val ws = worker?.state?.takeIf { it.isNotEmpty() }
+            val questions = if (pendingQuestions > 0) pendingQuestions else 0
+            fun say(s: String) = (s + q(questions)).trim()
+            val answer = { make(Kind.BLOCKED, "blocked · your answer", "Waiting for your answer:" + q(questions)) }
+
+            if (archived) return make(Kind.ARCHIVED, "archived", "Done, and archived with your approval.")
+            val blocker = if (paused) "paused" else run?.state?.takeIf { it in BLOCKERS }
+            if (blocker != null) {
+                val word = BLOCKERS.getValue(blocker)
+                return make(Kind.BLOCKED, "blocked · $word", say(reason.ifEmpty { if (blocker == "paused") "You paused this project." else "Blocked: $word." }))
+            }
+            if (ws == "running") return make(Kind.WORKING, "working", say(WorkerStatus.plain(worker?.activity).ifEmpty { "A turn is in flight." }))
+            // the loop counts it done, but it isn't archived (approved): neither resting nor running
+            if (run?.state == "archived") return make(Kind.ALERT, "alert · not archived", say("The brain counts it done and archived, but it isn't archived (approved) here: approve the archive or give it a next step."))
+            if (run?.state == "violation") return make(Kind.ALERT, "alert · not running", say(reason.ifEmpty { "Not running and no valid reason applies; the loop is fixing it." }))
+            if (ws == "suspended") return make(Kind.ALERT, "alert · suspended", say(if (reason.isNotEmpty()) "The worker is suspended. $reason" else "The worker is suspended; it should be running or archived."))
+            if (run?.state == "starting" || ((ws == "exited" || ws == "stopped" || ws == "new") && run?.state == "running")) {
+                return make(Kind.RESTARTING, "restarting", say(reason.ifEmpty { "The loop is starting the next step." }))
+            }
+            if (run?.state == "running" && (ws == "idle" || ws == "background" || ws == null)) {
+                if (questions > 0) return answer()
+                val waiting = WorkerStatus.waitingOn(worker)
+                return make(Kind.BETWEEN, "between turns", reason.ifEmpty { if (waiting.isNotEmpty()) "Between turns, waiting on ${waiting.joinToString(", ")}." else "Between turns; the next one starts soon." })
+            }
+            if (questions > 0) return answer()
+            // nothing says it runs: the data claims a resting state, which no longer exists
+            val what = if (ws == "background") "waiting" else ws ?: "no worker"
+            return make(Kind.ALERT, "alert · $what", "The brain reports ${if (what == "no worker") "no worker" else "the worker $what"} and no run state; a project should be running or archived.")
+        }
+    }
+}

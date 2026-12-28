@@ -80,7 +80,7 @@ class WearModelTest {
         )
         assertEquals(listOf("project:b", "project:a"), WearModel.projects(all).map { it.id })
         assertEquals(1 to 2, WearModel.counts(all))
-        assertEquals("Running", WearModel.state(all[1]))
+        assertEquals("working", WearModel.status(all[1])!!.label)
     }
 
     @Test fun pairingMessage() {
@@ -172,7 +172,9 @@ class WearWorkerStateTest {
     @Test fun backgroundCountsAsWorking() {
         val all = listOf(
             ThreadInfo("project:a", worker = WorkerInfo("w1", state = "running")),
-            ThreadInfo("project:b", worker = bg),
+            // between turns (the brain says running): counts; background work without a run state is an alert
+            ThreadInfo("project:b", worker = bg, run = dev.nullsect0r.aetheris.net.RunInfo("running", "", 1.0)),
+            ThreadInfo("project:e", worker = bg),
             ThreadInfo("project:c", worker = WorkerInfo("w3", state = "idle")),
             ThreadInfo("project:d", worker = WorkerInfo("w4", state = "unheard-of")),
         )
@@ -182,11 +184,10 @@ class WearWorkerStateTest {
     }
 
     @Test fun statesAndHomeLines() {
-        assertEquals("Waiting", WearModel.state(ThreadInfo("project:b", worker = bg)))
-        assertEquals("Idle", WearModel.state(ThreadInfo("project:d", worker = WorkerInfo(state = "unheard-of"))))
-        assertEquals("In background · cargo test, gh run watch", WearModel.projectStep(ThreadInfo("project:b", worker = bg)))
+        assertEquals("alert · waiting", WearModel.status(ThreadInfo("project:b", worker = bg))!!.label)
+        assertEquals("Waiting on cargo test, gh run watch", WearModel.projectStep(ThreadInfo("project:b", worker = bg)))
         val recent = WorkerInfo(state = "background", activity = "Active 1 min ago")
-        assertEquals("In background · active 1 min ago", WearModel.projectStep(ThreadInfo("project:r", worker = recent)))
+        assertEquals("Active 1 min ago", WearModel.projectStep(ThreadInfo("project:r", worker = recent)))
     }
 
     @Test fun runningWithoutAnOpenTurnStillShowsWorking() {
