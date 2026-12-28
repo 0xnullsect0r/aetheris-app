@@ -105,7 +105,8 @@ fun OwnerControls(threads: List<ThreadInfo>, modifier: Modifier = Modifier, onRe
     }
 }
 
-/** "3 messages waiting · Read now" (the main conversation), and the newest live acknowledgement. */
+/** "3 messages waiting · Read now" (the main conversation), the newest live acknowledgement, and the brain's
+ * "Still working on: …" line (control.status; background lanes quieter). */
 @Composable
 fun InboxBar(modifier: Modifier = Modifier, onResult: (String) -> Unit = {}) {
     val available by Repo.controlAvailable.collectAsState()
@@ -114,12 +115,16 @@ fun InboxBar(modifier: Modifier = Modifier, onResult: (String) -> Unit = {}) {
     val scope = rememberCoroutineScope()
     if (!available) return
     val waiting = Control.waitingText(state)
-    if (waiting == null && ack == null) return
+    val working = Control.statusText(state)
+    val background = Control.backgroundStatus(state)
+    if (waiting == null && ack == null && working == null && background.isEmpty()) return
     Column(modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
         if (waiting != null) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(waiting + if (state?.busy == true) " · Aetheris is busy" else "", style = AeType.labelBold, color = Ae.c.bone, modifier = Modifier.weight(1f))
             TextAction("Read now", { scope.launch { Repo.readNow().onSuccess(onResult).onFailure { onResult(Repo.describe(it)) } } })
         }
         ack?.let { Text(it, style = AeType.label, color = Ae.c.label) }
+        working?.let { Text(it, style = AeType.label, color = Ae.c.bone) }
+        background.forEach { Text(it, style = AeType.label, color = Ae.c.label) }
     }
 }

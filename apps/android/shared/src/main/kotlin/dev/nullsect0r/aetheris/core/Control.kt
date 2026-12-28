@@ -29,7 +29,12 @@ data class ControlState(
     val activity: String = "",
     val live: Int = 0,
     val cap: Int = 0,
+    /** The brain's live "still working" lines by lane key (event-only, never in GET control). */
+    val status: Map<String, StatusLine> = emptyMap(),
 )
+
+/** One lane's `control.status`; [at] is when it last updated (ms, for the stale guard). */
+data class StatusLine(val text: String, val elapsed: Int = 0, val activity: String = "", val background: Boolean = false, val at: Long = 0)
 
 /** POST control/hold: the new hold and, for "stop" (a hard kill of Aetheris's running turn), the short result. */
 data class HoldReply(val hold: HoldState, val text: String = "")
@@ -65,8 +70,8 @@ object Control {
         return ControlState(hold(o["hold"]), bool(m, "busy"), count(m, "pending"), str(m, "activity"), count(a, "live"), count(a, "cap"))
     }
 
-    /** A `control` event's data folded into [s]. */
-    fun apply(s: ControlState?, data: JsonObject): ControlState {
+    /** A `control` event's data ({hold}, {inbox}, {status: {key, text, …}} / {status: {key, clear: true}}) folded into [s]. */
+    fun apply(s: ControlState?, data: JsonObject, now: Long = System.currentTimeMillis()): ControlState {
         var out = s ?: ControlState()
         if ("hold" in data) out = out.copy(hold = hold(data["hold"]))
         if ("inbox" in data) {
@@ -74,8 +79,32 @@ object Control {
             if ("pending" in i) out = out.copy(pending = count(i, "pending"))
             if ("busy" in i) out = out.copy(busy = bool(i, "busy"))
         }
+        val st = obj(data["status"])
+        val key = str(st, "key")
+        if (key.isNotEmpty()) out = out.copy(status = if (bool(st, "clear") || str(st, "text").isBlank()) out.status - key
+            else out.status + (key to StatusLine(str(st, "text").trim(), count(st, "elapsed"), str(st, "activity"), bool(st, "background"), now)))
         return out
     }
+
+    /** A status line with no update for this long is dropped (a lost clear). */
+    const val STATUS_STALE_MS = 120_000L
+
+    /** [s] without its status lines: all of them (a turn_end on main), or only the stale ones when [now] is given. */
+    fun dropStatus(s: ControlState?, now: Long? = null): ControlState? {
+        if (s == null || s.status.isEmpty()) return s
+        val keep = if (now == null) emptyMap() else s.status.filterValues { now - it.at < STATUS_STALE_MS }
+        return if (keep.size == s.status.size) s else s.copy(status = keep)
+    }
+
+    /** The newest owner-lane "Still working on: …" text, or null. */
+    fun statusText(s: ControlState?, now: Long = System.currentTimeMillis()): String? =
+        live(s, now).firstOrNull { !it.background }?.text
+
+    /** The background lanes' texts, newest first (shown quieter). */
+    fun backgroundStatus(s: ControlState?, now: Long = System.currentTimeMillis()): List<String> =
+        live(s, now).filter { it.background }.map { it.text }
+
+    private fun live(s: ControlState?, now: Long) = (s?.status?.values ?: emptyList()).filter { now - it.at < STATUS_STALE_MS }.sortedByDescending { it.at }
 
     /** "Aetheris is on hold — <reason>". */
     fun holdText(h: HoldState) = "Aetheris is on hold" + (h.reason.trim().takeIf { it.isNotEmpty() }?.let { " — $it" } ?: "")

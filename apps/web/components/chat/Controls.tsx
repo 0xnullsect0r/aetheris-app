@@ -8,7 +8,7 @@ import type { ThreadInfo } from "@/components/chat/useAetheris";
 import { useControls, type Controls } from "@/components/chat/useControl";
 import { StatusTag } from "@/components/chat/StatusTag";
 import { PlayIcon, StopIcon } from "@/components/icons";
-import { holdText, runningAgents, stopAllText, stoppable, waitingText } from "@/lib/control";
+import { holdText, runningAgents, statusText, stopAllText, stoppable, waitingText } from "@/lib/control";
 
 /**
  * The owner's controls over Aetheris (lib/control.ts): the hold banner with Resume, "Stop Aetheris", "Stop all agents"
@@ -237,7 +237,10 @@ function KV({ k, children }: { k: string; children: React.ReactNode }) {
   );
 }
 
-/** "3 messages waiting · Read now" in the main conversation, and the newest live acknowledgement. */
+/**
+ * "3 messages waiting · Read now" in the main conversation, the newest live acknowledgement, and the brain's
+ * "Still working on: …" line (control.status; background lanes quieter, below).
+ */
 export function InboxBar({ c, variant }: { c: Controls | null; variant: Variant }) {
   const [note, setNote] = useState<string | null>(null);
   useEffect(() => {
@@ -248,7 +251,8 @@ export function InboxBar({ c, variant }: { c: Controls | null; variant: Variant 
   if (!c?.available) return null;
   const waiting = waitingText(c.state);
   const text = c.ack ?? note;
-  if (!waiting && !text) return null;
+  const working = statusText(c.state);
+  if (!waiting && !text && !working.main && !working.background.length) return null;
   return (
     <div className="ctl-inbox" data-variant={variant} role="status">
       {waiting ? (
@@ -261,6 +265,8 @@ export function InboxBar({ c, variant }: { c: Controls | null; variant: Variant 
         </>
       ) : null}
       {text ? <span className="ctl-inbox__ack">{text}</span> : null}
+      {working.main ? <span className="ctl-inbox__working">{working.main}</span> : null}
+      {working.background.map((t, i) => <span key={i} className="ctl-inbox__working" data-quiet>{t}</span>)}
     </div>
   );
 }

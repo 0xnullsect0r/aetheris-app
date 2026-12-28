@@ -302,6 +302,14 @@ try it says nothing was stopped and points at the out-of-band stop (the backend'
 The stream carries `control` events on thread `main` (`{"hold": {…}}` and/or `{"inbox": {"pending", "busy"}}`), which
 update the same state sooner, and live-only `notice` events on `main` that acknowledge a control ("Got it — …").
 
+A brain turn running longer than `brain.status_after_s` (10 s) adds a live-only `control` event on `main` with
+`{"status": {"key", "text": "Still working on: <activity> (N s)", "elapsed", "activity", "background"}}`, repeated as
+it goes (every `brain.watchdog_s`), and `{"status": {"key", "clear": true}}` when the turn ends. Several keys may be
+live at once (the owner lane, the background lane, whose text ends " (background)", and the voice lane). It is never in
+GET control and never a chat message. Clients keep key → line, drop a key on clear, drop all of them on a `turn_end`
+on `main`, and drop a line with no update for 120 s (a lost clear); the main conversation's status line (above the
+prompt, with "N messages waiting") shows the newest non-background text, and background lines quieter below it.
+
 What clients show: **Stop Aetheris** (a confirmation, with an optional reason on the web) and **Stop all agents (N)**
 (a confirmation that lists the agents from `would_stop`) at the top of the thread list (the web's sidebar; the phone
 list); Stop Aetheris in the main conversation's header too; while on hold, a banner "Aetheris is on hold — <reason>"

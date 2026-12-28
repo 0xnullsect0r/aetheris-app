@@ -401,12 +401,14 @@ object Repo {
     /** The newest live acknowledgement on main ("Got it — …"), for a few seconds. */
     val controlAck = MutableStateFlow<String?>(null)
     private var ackJob: Job? = null
+    private var statusJob: Job? = null
 
     /** Plain requests, independent of the stream: they must work while Aetheris's own turn is hung. */
     suspend fun refreshControl() {
         if (!prefs.paired) return
         try {
-            control.value = withContext(Dispatchers.IO) { api().controlState() }
+            val got = withContext(Dispatchers.IO) { api().controlState() }
+            control.value = got.copy(status = control.value?.status ?: emptyMap())   // status lines are event-only
             controlAvailable.value = true
         } catch (e: ApiError) {
             if (e.code == 404) controlAvailable.value = false
@@ -434,6 +436,16 @@ object Repo {
         if (e.kind == "control") {
             control.value = dev.nullsect0r.aetheris.core.Control.apply(control.value, e.data)
             controlAvailable.value = true
+            // stale guard: a still-working line with no update for 120 s (a lost clear) goes
+            if ("status" in e.data) {
+                statusJob?.cancel()
+                statusJob = scope.launch {
+                    kotlinx.coroutines.delay(dev.nullsect0r.aetheris.core.Control.STATUS_STALE_MS + 1_000)
+                    control.value = dev.nullsect0r.aetheris.core.Control.dropStatus(control.value, System.currentTimeMillis())
+                }
+            }
+        } else if (e.kind == "turn_end") {
+            control.value = dev.nullsect0r.aetheris.core.Control.dropStatus(control.value)
         } else if (e.kind == "notice" && e.id == null) {
             controlAck.value = e.str("text") ?: return
             ackJob?.cancel()

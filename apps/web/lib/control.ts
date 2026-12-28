@@ -18,6 +18,16 @@ export interface ControlState {
   hold: HoldState;
   main: { busy: boolean; pending: number; activity: string };
   agents: { live: number; cap: number };
+  /** The brain's live "still working" lines, by lane key (event-only, never in GET control; see applyControlEvent). */
+  status: Record<string, StatusLine>;
+}
+/** One lane's `control.status`: `at` is when it last updated (ms, for the stale guard). */
+export interface StatusLine {
+  text: string;
+  elapsed: number;
+  activity: string;
+  background: boolean;
+  at: number;
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -47,21 +57,48 @@ export function parseControl(v: unknown): ControlState {
     hold: parseHold(d.hold),
     main: { busy: m.busy === true, pending: Math.max(0, Math.floor(num(m.pending))), activity: str(m.activity) },
     agents: { live: Math.max(0, Math.floor(num(a.live))), cap: Math.max(0, Math.floor(num(a.cap))) },
+    status: {},
   };
 }
 
-/** A `control` event on thread `main` (`{hold}` and/or `{inbox: {pending, busy}}`) folded into the state. */
-export function applyControlEvent(s: ControlState | null, data: unknown): ControlState {
+/**
+ * A `control` event on thread `main` (`{hold}`, `{inbox: {pending, busy}}` and/or `{status: {key, text, elapsed,
+ * activity, background}}` / `{status: {key, clear: true}}`) folded into the state.
+ */
+export function applyControlEvent(s: ControlState | null, data: unknown, now = Date.now()): ControlState {
   const base = s ?? parseControl({});
   const d = obj(data);
-  const out: ControlState = { hold: base.hold, main: { ...base.main }, agents: base.agents };
+  const out: ControlState = { hold: base.hold, main: { ...base.main }, agents: base.agents, status: base.status ?? {} };
   if ("hold" in d) out.hold = parseHold(d.hold);
   if ("inbox" in d) {
     const i = obj(d.inbox);
     if ("pending" in i) out.main.pending = Math.max(0, Math.floor(num(i.pending)));
     if ("busy" in i) out.main.busy = i.busy === true;
   }
+  const st = obj(d.status);
+  const key = str(st.key);
+  if (key) {
+    const { [key]: _old, ...rest } = out.status;
+    out.status = st.clear === true || !str(st.text).trim() ? rest
+      : { ...rest, [key]: { text: str(st.text).trim(), elapsed: Math.max(0, Math.floor(num(st.elapsed))), activity: str(st.activity), background: st.background === true, at: now } };
+  }
   return out;
+}
+
+/** A status line with no update for this long is dropped (a lost clear). */
+export const STATUS_STALE_MS = 120_000;
+
+/** The state without the given status lines: all of them (a `turn_end` on main), or only stale ones (`now` given). */
+export function dropStatus(s: ControlState | null, now?: number): ControlState | null {
+  if (!s || !Object.keys(s.status ?? {}).length) return s;
+  const keep = now == null ? {} : Object.fromEntries(Object.entries(s.status).filter(([, v]) => now - v.at < STATUS_STALE_MS));
+  return Object.keys(keep).length === Object.keys(s.status).length ? s : { ...s, status: keep };
+}
+
+/** What the status line shows: the newest owner-lane text, and the background lanes' texts (quieter). */
+export function statusText(s: ControlState | null, now = Date.now()): { main: string | null; background: string[] } {
+  const live = Object.values(s?.status ?? {}).filter((v) => now - v.at < STATUS_STALE_MS).sort((a, b) => b.at - a.at);
+  return { main: live.find((v) => !v.background)?.text ?? null, background: live.filter((v) => v.background).map((v) => v.text) };
 }
 
 /** "Aetheris is on hold — <reason>" (no reason: just the first part). */
