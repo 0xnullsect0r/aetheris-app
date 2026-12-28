@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTROL_HEALTH_TIMEOUT_MS, CONTROL_SERVICE_PATHS, CONTROL_STATE_TIMEOUT_MS, CONTROL_TIMEOUT_MS, controlUrl, forwardControl, forwardRoute } from "@/lib/backend";
-import { agentTitle, applyControlEvent, holdText, parseControl, retryableStop, runningAgents, STOP_RETRIES, stopAllText, stopGaveUpText, stoppable, stopResult, stopRetryText, waitingText } from "@/lib/control";
+import { agentTitle, applyControlEvent, dropStatus, holdText, parseControl, retryableStop, runningAgents, STOP_RETRIES, stopAllText, stopGaveUpText, stoppable, stopResult, stopRetryText, statusText, waitingText } from "@/lib/control";
 
 describe("the owner's controls are forwarded (docs/protocol.md, \"Owner controls\")", () => {
   it("allows exactly the control routes, with the owner's scopes", () => {
@@ -52,6 +52,31 @@ describe("control state", () => {
     expect(c.hold.active).toBe(false);
     expect(c.agents.live).toBe(2);
     expect(applyControlEvent(null, { inbox: { pending: 2 } }).main.pending).toBe(2);
+  });
+
+  it("keeps the brain's still-working lines by key, removes them on clear, and ignores events without one", () => {
+    const st = (key: string, text: string, background = false) => ({ status: { key, text, elapsed: 12, activity: "x", background } });
+    let c = applyControlEvent(parseControl(full), st("main", "Still working on: reading mail (12 s)"), 1_000);
+    c = applyControlEvent(c, st("main#bg", "Still working on: digest (background) (30 s)", true), 2_000);
+    expect(c.status.main).toEqual({ text: "Still working on: reading mail (12 s)", elapsed: 12, activity: "x", background: false, at: 1_000 });
+    expect(statusText(c, 3_000)).toEqual({ main: "Still working on: reading mail (12 s)", background: ["Still working on: digest (background) (30 s)"] });
+    c = applyControlEvent(c, st("main", "Still working on: reading mail (17 s)"), 6_000);
+    expect(statusText(c, 6_000).main).toBe("Still working on: reading mail (17 s)");
+    expect(applyControlEvent(c, { inbox: { pending: 1 } }).status).toBe(c.status);   // absent: untouched
+    expect(applyControlEvent(c, { status: { text: "no key" } }).status).toBe(c.status);
+    c = applyControlEvent(c, { status: { key: "main", clear: true } });
+    expect(statusText(c, 6_000)).toEqual({ main: null, background: ["Still working on: digest (background) (30 s)"] });
+    expect(parseControl(full).status).toEqual({});
+  });
+
+  it("drops the status lines on a turn_end, and stale ones after 120 s without an update", () => {
+    let c = applyControlEvent(null, { status: { key: "a", text: "Still working on: a (11 s)" } }, 0);
+    c = applyControlEvent(c, { status: { key: "b", text: "Still working on: b (11 s)" } }, 100_000);
+    expect(statusText(c, 125_000).main).toBe("Still working on: b (11 s)");   // a is stale, not shown
+    expect(Object.keys(dropStatus(c, 125_000)!.status)).toEqual(["b"]);
+    expect(dropStatus(c, 50_000)).toBe(c);   // nothing stale: same object
+    expect(dropStatus(c)!.status).toEqual({});
+    expect(dropStatus(null)).toBeNull();
   });
 
   it("says it plainly", () => {

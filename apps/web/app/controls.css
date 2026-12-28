@@ -42,6 +42,8 @@
 .ctl-inbox__text { color: var(--bone); font-weight: 600; }
 .ctl-inbox__btn { border-color: var(--accent); color: var(--accent-bright); }
 .ctl-inbox__ack { color: var(--label); margin-left: auto; }
+.ctl-inbox__working { color: var(--paper); min-width: 0; overflow-wrap: anywhere; }
+.ctl-inbox__working[data-quiet] { color: var(--label); }
 
 /* the confirmation */
 .ctl-dialog__reason { display: flex; flex-direction: column; gap: 4px; }

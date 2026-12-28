@@ -4,7 +4,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { sendJson } from "@/components/api";
-import { applyControlEvent, joinStop, parseControl, stopErrorText, stopGaveUpText, stopResult, stopWithRetry, type ControlState, type StopOutcome } from "@/lib/control";
+import { applyControlEvent, dropStatus, joinStop, parseControl, stopErrorText, stopGaveUpText, stopResult, stopWithRetry, STATUS_STALE_MS, type ControlState, type StopOutcome } from "@/lib/control";
 import type { AeEvent } from "@/lib/timeline";
 
 /**
@@ -40,6 +40,7 @@ export function useControl(subscribe: ((fn: (e: AeEvent) => void) => () => void)
   const [ack, setAck] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const ackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -49,8 +50,12 @@ export function useControl(subscribe: ((fn: (e: AeEvent) => void) => () => void)
       // (Ari, 2026-12-26: a page loaded while the orchestrator was wedged never showed them).
       if (!r.ok) return setAvailable(true);   // keep the last known state through a blip
       // Same state as last poll: keep the old object, so the 10 s poll doesn't re-render the whole app (Ari, 2026-12-25).
-      const next = parseControl(await r.json());
-      setState((cur) => (cur && JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
+      const got = parseControl(await r.json());
+      // the still-working lines are event-only: GET control never has them, keep the ones we have
+      setState((cur) => {
+        const next = { ...got, status: cur?.status ?? {} };
+        return cur && JSON.stringify(cur) === JSON.stringify(next) ? cur : next;
+      });
       setAvailable(true);
     } catch {
       /* offline: keep the last state */
@@ -72,6 +77,13 @@ export function useControl(subscribe: ((fn: (e: AeEvent) => void) => () => void)
       if (e.kind === "control" && e.thread === "main") {
         setState((s) => applyControlEvent(s, e.data));
         setAvailable(true);
+        // stale guard: a still-working line with no update for 120 s (a lost clear) goes
+        if (e.data && typeof e.data === "object" && "status" in e.data) {
+          if (statusTimer.current) clearTimeout(statusTimer.current);
+          statusTimer.current = setTimeout(() => setState((s) => dropStatus(s, Date.now())), STATUS_STALE_MS + 1_000);
+        }
+      } else if (e.kind === "turn_end" && e.thread === "main") {
+        setState((s) => dropStatus(s));
       } else if (e.kind === "notice" && e.id == null && e.thread === "main" && typeof e.data?.text === "string") {
         setAck(e.data.text);
         if (ackTimer.current) clearTimeout(ackTimer.current);
@@ -79,7 +91,10 @@ export function useControl(subscribe: ((fn: (e: AeEvent) => void) => () => void)
       }
     });
   }, [enabled, subscribe]);
-  useEffect(() => () => void (ackTimer.current && clearTimeout(ackTimer.current)), []);
+  useEffect(() => () => {
+    if (ackTimer.current) clearTimeout(ackTimer.current);
+    if (statusTimer.current) clearTimeout(statusTimer.current);
+  }, []);
 
   // The latest state for a pending stop's "did it already take effect?" check (a hold event while a retry waits).
   const stateRef = useRef<ControlState | null>(null);

@@ -46,6 +46,28 @@ class ControlTest {
         assertEquals(2, Control.apply(null, j("""{"inbox": {"pending": 2}}""")).pending)
     }
 
+    @Test fun keepsTheStillWorkingLinesByKey() {
+        var c = Control.apply(Control.parse(full), j("""{"status": {"key": "main", "text": "Still working on: mail (12 s)", "elapsed": 12, "activity": "mail", "background": false}}"""), 1_000)
+        c = Control.apply(c, j("""{"status": {"key": "main#bg", "text": "Still working on: digest (background) (30 s)", "elapsed": 30, "background": true}}"""), 2_000)
+        assertEquals(StatusLine("Still working on: mail (12 s)", 12, "mail", false, 1_000), c.status["main"])
+        assertEquals("Still working on: mail (12 s)", Control.statusText(c, 3_000))
+        assertEquals(listOf("Still working on: digest (background) (30 s)"), Control.backgroundStatus(c, 3_000))
+        assertEquals(c.status, Control.apply(c, j("""{"inbox": {"pending": 1}}""")).status)   // absent: untouched
+        c = Control.apply(c, j("""{"status": {"key": "main", "clear": true}}"""))
+        assertNull(Control.statusText(c, 3_000))
+        assertEquals(1, c.status.size)
+        assertTrue(Control.parse(full).status.isEmpty())
+    }
+
+    @Test fun dropsStatusOnTurnEndAndWhenStale() {
+        var c = Control.apply(null, j("""{"status": {"key": "a", "text": "Still working on: a (11 s)"}}"""), 0)
+        c = Control.apply(c, j("""{"status": {"key": "b", "text": "Still working on: b (11 s)"}}"""), 100_000)
+        assertEquals("Still working on: b (11 s)", Control.statusText(c, 125_000))
+        assertEquals(setOf("b"), Control.dropStatus(c, 125_000)!!.status.keys)
+        assertTrue(Control.dropStatus(c, 50_000) === c)
+        assertTrue(Control.dropStatus(c)!!.status.isEmpty())
+    }
+
     @Test fun words() {
         val c = Control.parse(full)
         assertEquals("Aetheris is on hold — looping", Control.holdText(c.hold))
