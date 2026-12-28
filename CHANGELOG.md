@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.62 (2026-12-27)
+
+- Android: the thread list holds still while you scroll it: a status tick no longer re-sorts rows under your thumb (the order on screen is kept while you're scrolled down; rows still update in place; the live order applies again at the top)
+
 ## v0.5.61 (2026-12-27)
 
 - The project list no longer jumps while you scroll it: a status tick re-sorted the rows and moved the row you had clicked, and the browser scrolled back to it. Rows now keep a stable place in the page and only their shown order follows activity, in the desktop rail, the phone list, sidebar folders and the inspector's Workers list
