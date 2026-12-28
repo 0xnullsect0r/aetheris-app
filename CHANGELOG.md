@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.60 (2026-12-27)
+
+- Android: Stop Aetheris and Stop all agents retry like the web app: every 5 s when the server can't be reached or times out (up to 12 tries, each allowed 40 s), saying so as they go, then plainly "did NOT get through … nothing was stopped"; a second tap joins the pending stop, and Stop Aetheris ends early once the hold shows up
+
 ## v0.5.59 (2026-12-27)
 
 - The brain's "Still working on: …" status shows in the main conversation's status line above the prompt, on the web (phone and desktop) and Android: one line per lane (main, background, voice; background quieter), cleared when the turn ends or after 120 s without an update (the `status` field of the `control` event, docs/protocol.md)
