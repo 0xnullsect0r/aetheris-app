@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.54 (2026-12-27)
+
+- Web app: old database copies made before each upgrade are pruned (the newest 5 stay, and the newest from before the groups→grants change, which sidebar folder seeding reads); CI now also tests the self-hosted updater loop
+
 ## v0.5.53 (2026-12-27)
 
 - Guest pages reconnect by themselves too: a dropped or silently stalled guest stream (a 502 during a restart, a dead link) reopens with backoff from the newest event, and resumes from the later of its URL and Last-Event-ID instead of replaying from where it first opened; the guest stream sends `event: ping` keep-alives every 15 s with `?ping=1`
