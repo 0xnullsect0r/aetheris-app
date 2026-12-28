@@ -308,12 +308,21 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
         "Stop Aetheris", { scope.launch { Repo.hold("stop").onSuccess(say).onFailure { say(Repo.describe(it)) } } }, { confirmHold = false },
     )
     val canHold = isMain && controlAvailable && controlState?.hold?.active != true
+    // the activity feed (core/Activity.kt): system notices, out of the chat
+    var showActivity by rememberSaveable(threadId) { mutableStateOf(false) }
+    var activitySeen by remember { mutableStateOf(ActivitySeen.at) }
+    val activityUnread = if (showActivity) 0 else dev.nullsect0r.aetheris.core.Activity.unread(rawUi.activity, activitySeen)
+    if (showActivity) {
+        LaunchedEffect(rawUi.activity.size) { ActivitySeen.at = System.currentTimeMillis() / 1000.0; activitySeen = ActivitySeen.at }
+        ActivitySheet(rawUi.activity) { showActivity = false }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
             if (searching) SearchBar(query, { query = it }, onClose = { searching = false; query = ""; highlight = null })
             else TopBar(title, isMain, info, playing || reading, onBack, ::control, { confirmStop = true }, { confirmArchive = true }, onSearch = { searching = true; highlight = null },
-                askHold = if (canHold) ({ confirmHold = true }) else null)
+                askHold = if (canHold) ({ confirmHold = true }) else null,
+                onActivity = if (isMain) ({ showActivity = true }) else null, activityUnread = activityUnread)
             Hairline(color = Ae.c.lineStrong)
             if (isMain) dev.nullsect0r.aetheris.ui.HoldBanner(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), onResult = say)
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -415,6 +424,9 @@ private fun TopBar(
     onSearch: () -> Unit,
     /** Stop Aetheris (the main conversation, when the instance has the control routes). */
     askHold: (() -> Unit)? = null,
+    /** Opens the activity feed (the main conversation). */
+    onActivity: (() -> Unit)? = null,
+    activityUnread: Int = 0,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -435,6 +447,13 @@ private fun TopBar(
             } else Text("Main conversation", style = AeType.monoSmall, color = Ae.c.label)
         }
         if (playing) IconAction(AeIcons.VolumeOff, "Stop reading aloud", { ReadAloud.stop() }, tint = Ae.c.accentBright)
+        if (onActivity != null) Box {
+            IconAction(AeIcons.Activity, if (activityUnread > 0) "Activity, $activityUnread new" else "Activity", onActivity, tint = Ae.c.paper)
+            if (activityUnread > 0) Text(
+                if (activityUnread > 99) "99+" else "$activityUnread", style = AeType.monoSmall, color = Ae.c.ink,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 4.dp).background(Ae.c.accent).padding(horizontal = 4.dp),
+            )
+        }
         IconAction(AeIcons.Search, "Search this conversation", onSearch, tint = Ae.c.paper)
         if (askHold != null) IconAction(AeIcons.StopOutline, "Stop Aetheris", askHold, tint = Ae.c.danger)
         if (!isMain && info?.archived != true && dev.nullsect0r.aetheris.core.Control.stoppable(info?.worker?.state)) IconAction(AeIcons.StopOutline, "Stop $title", askStop, tint = Ae.c.danger)

@@ -48,6 +48,8 @@ data class ThreadUi(
     val loading: Boolean = false,
     val loadingOlder: Boolean = false,
     val error: String? = null,
+    /** The thread's activity feed (core/Activity.kt), newest first; never in [items]. */
+    val activity: List<dev.nullsect0r.aetheris.core.ActivityEntry> = emptyList(),
 )
 
 enum class Conn { OFF, CONNECTING, LIVE, RETRYING }
@@ -261,7 +263,7 @@ object Repo {
     private fun publish(id: String, f: (ThreadUi) -> ThreadUi = { it }) {
         val s = stores[id] ?: return
         val flow = ui(id)
-        flow.value = f(flow.value).copy(items = s.timeline, live = s.liveTurns(), more = s.more)
+        flow.value = f(flow.value).copy(items = s.timeline, live = s.liveTurns(), more = s.more, activity = s.activity)
     }
 
     private suspend fun loadNewest(id: String) {
