@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.63 (2026-12-27)
+
+- A separate activity feed: system notices (archived, resumed, stuck or exited agents, relays; `notice` with source "activity") no longer land in the chat. They collect, newest first, in an Activity list: a button with an unread count in the main thread's header on the phone layout, a section in the inspector on desktop, and a sheet from the main conversation's top bar on Android; the watch keeps them out of the chat
+
 ## v0.5.62 (2026-12-27)
 
 - Android: the thread list holds still while you scroll it: a status tick no longer re-sorts rows under your thumb (the order on screen is kept while you're scrolled down; rows still update in place; the live order applies again at the top)
