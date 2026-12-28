@@ -19,6 +19,7 @@ import { useControls } from "@/components/chat/useControl";
 import type { AeEvent } from "@/lib/timeline";
 import { shownUsage } from "@/lib/usage";
 import { clampPanel, itemKeyForEvent, PANEL, searchMessages, snippetAround, workerCounts } from "@/lib/workspace";
+import { statusCounts } from "@/lib/project-status";
 
 interface Prefs {
   rail: boolean;
@@ -460,10 +461,8 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
           {controls?.available && controls.state?.hold.active ? <span className="dk-status__hold" role="alert">on hold</span> : null}
           {controls?.available && controls.state?.main.pending ? <span className="dk-status__flag">{controls.state.main.pending} waiting</span> : null}
           <span className="dk-status__sep" aria-hidden>│</span>
-          <span><span className="dk-dot" data-state="running" aria-hidden /> {counts.running} running</span>
-          <span><span className="dk-dot" data-state="background" aria-hidden /> {counts.background} background</span>
-          <span><span className="dk-dot" data-state="idle" aria-hidden /> {counts.idle} idle</span>
-          {counts.other ? <span className="dk-dim">{counts.other} other</span> : null}
+          {/* projects by their one status (lib/project-status.ts), the same the rows show */}
+          {statusCounts((threads ?? []).filter((t) => t.kind === "project")).map((c) => <span key={c.kind}><span className="dk-dot" data-state={c.kind} aria-hidden /> {c.n} {c.word}</span>)}
           <span className="dk-status__sep" aria-hidden>│</span>
           <span data-hot={counts.questions > 0 || undefined}>{counts.questions} {counts.questions === 1 ? "question" : "questions"}</span>
           <span className="dk-status__sep" aria-hidden>│</span>

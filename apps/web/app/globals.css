@@ -462,5 +462,5 @@ html[data-quiet] *, html[data-quiet] *::before, html[data-quiet] *::after { anim
 .status-tag[data-tone="muted"] { color: var(--muted); border-color: var(--line); }
 .status-tag[data-tone="danger"] { color: var(--danger); border-color: var(--danger); }
 .status-tag__detail { color: var(--paper); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 48ch; }
-.status-tag__pop { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; width: max-content; max-width: 32ch; padding: 6px 8px; background: var(--ink); color: var(--paper); border: var(--border) solid var(--line-strong); font-size: 0.75rem; line-height: 1.35; white-space: normal; text-transform: none; letter-spacing: 0; }
+.status-tag__pop { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; width: max-content; max-width: 32ch; padding: 6px 8px; background: var(--ink); color: var(--paper); border: var(--border) solid var(--line-strong); font-size: 0.75rem; line-height: 1.35; white-space: normal; text-transform: none; letter-spacing: 0; }
 @media (prefers-reduced-motion: reduce) { .status-tag::before { animation: none !important; } }

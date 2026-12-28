@@ -138,6 +138,7 @@
 .dk-row__time { font-family: var(--mono); font-size: 0.6875rem; color: var(--label); }
 .dk-row__badge { font-family: var(--mono); font-size: 0.625rem; font-weight: 700; background: var(--accent); color: var(--ink); padding: 0 5px; line-height: 16px; }
 .dk-row__unread { width: 6px; height: 6px; background: var(--accent-bright); }
+.dk-row__status { grid-column: 2 / -1; display: flex; min-width: 0; }
 .dk-row__line { grid-column: 2 / -1; font-size: 0.75rem; color: var(--label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 1.1em; }
 .dk-row__line[data-state="running"] { color: var(--accent-bright); }
 .dk-row__line[data-state="background"] { color: var(--paper); }

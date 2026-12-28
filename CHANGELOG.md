@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.56 (2026-12-27)
+
+- Desktop: the project's status tag sits on its own line under the name (the name was squeezed to one letter), the Workers list shows just the tag, and the status bar counts projects by the same status (working, between turns, restarting, blocked, alert) instead of running/background/idle; the tag's detail opens on screen on the phone
+
 ## v0.5.55 (2026-12-27)
 
 - One status tag per project, everywhere: the worker-state badge, the run-state chip, the open-question badge and the state dots and words beside a project are replaced by a single tag computed from the brain's data by the same rules on the web, the phone, the widget and the watch (lib/project-status.ts, core/ProjectStatus.kt; both pass spec/project-status-cases.json, so they can't disagree). It reads working (a turn in flight), between turns, restarting, blocked · paused / on hold / no compute / budget / your answer, or archived (approved); tap it for the detail. A project is either archived or running, so idle, suspended, waiting, a violation, or a run state of "archived" without the approved archive show as an alert

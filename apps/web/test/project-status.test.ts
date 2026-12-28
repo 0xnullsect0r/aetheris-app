@@ -27,3 +27,22 @@ describe("projectStatus (spec/project-status-cases.json)", () => {
     }
   });
 });
+
+describe("statusCounts", () => {
+  it("counts active projects by their one status, never idle or background", async () => {
+    const { statusCounts } = await import("@/lib/project-status");
+    const run = { state: "running", reason: "", at: 1 };
+    const c = statusCounts([
+      { worker: { state: "running" }, run },
+      { worker: { state: "running" }, run },
+      { worker: { state: "idle" }, run },
+      { worker: { state: "idle" } },
+      { archived: true },
+    ]);
+    expect(c).toEqual([
+      { kind: "working", n: 2, word: "working" },
+      { kind: "between", n: 1, word: "between turns" },
+      { kind: "alert", n: 1, word: "alert" },
+    ]);
+  });
+});

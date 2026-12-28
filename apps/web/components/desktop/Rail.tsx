@@ -39,15 +39,16 @@ function Row({ t, current, split, unread, compact }: { t: ThreadInfo; current: s
   }
   const row = (
     <Link className="dk-row" href={href(t.id)} aria-current={here} data-split={split === t.id || undefined} data-unread={unread || undefined} data-archived={t.archived || undefined}>
-      {project ? null : <span className="dk-dot" data-state={t.kind === "main" ? "main" : st} aria-hidden title={st && st !== "none" ? stateWord(st) : undefined} />}
+      {project ? <span aria-hidden /> : <span className="dk-dot" data-state={t.kind === "main" ? "main" : st} aria-hidden title={st && st !== "none" ? stateWord(st) : undefined} />}
       <span className="dk-row__name">{name}</span>
       <span className="dk-row__right">
-        {project ? <StatusTag t={t} /> : null}
         {t.pending_questions && !project ? <span className="dk-row__badge" aria-label={`${t.pending_questions} open questions`}>{t.pending_questions}?</span> : null}
         {unread ? <span className="dk-row__unread" aria-label="Unread" /> : null}
         <span className="dk-row__time">{t.last ? ago(t.last.ts) : ""}</span>
       </span>
       {t.shared_with?.length ? <span className="dk-row__shared" title={`Shared with ${t.shared_with.join(", ")}: they talk to this agent in this thread`}>shared with {t.shared_with.join(", ")}</span> : null}
+      {/* the project's one status, on its own line so the name keeps the width */}
+      {project ? <span className="dk-row__status"><StatusTag t={t} /></span> : null}
       <span className="dk-row__line" data-state={line ? st : undefined}>
         {line ?? (st && st !== "none" && t.kind !== "main" && !project && !t.archived ? `${stateWord(st)}${t.last?.preview ? ` · ${plain(t.last.preview)}` : ""}` : t.last?.preview ? plain(t.last.preview) : "")}
       </span>

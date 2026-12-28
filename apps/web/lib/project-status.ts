@@ -67,3 +67,16 @@ export function projectStatus(t: StatusInput): ProjectStatus {
   const what = ws === "background" ? "waiting" : ws && ws !== "running" ? ws : "no worker";
   return make("alert", `alert · ${what}`, `The brain reports ${what === "no worker" ? "no worker" : `the worker ${what}`} and no run state; a project should be running or archived.`);
 }
+
+const ORDER: StatusKind[] = ["working", "between", "restarting", "blocked", "alert"];
+const COUNT_WORD: Record<StatusKind, string> = { working: "working", between: "between turns", restarting: "restarting", blocked: "blocked", archived: "archived", alert: "alert" };
+
+/** The status bar's counts: active (not archived) projects by their one status, non-zero kinds only, in a fixed order. */
+export function statusCounts(projects: StatusInput[]): { kind: StatusKind; n: number; word: string }[] {
+  const n = new Map<StatusKind, number>();
+  for (const p of projects) {
+    const k = projectStatus(p).kind;
+    if (k !== "archived") n.set(k, (n.get(k) ?? 0) + 1);
+  }
+  return ORDER.filter((k) => n.get(k)).map((k) => ({ kind: k, n: n.get(k)!, word: COUNT_WORD[k] }));
+}
