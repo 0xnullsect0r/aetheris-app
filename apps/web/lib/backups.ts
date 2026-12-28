@@ -8,7 +8,7 @@ const NAME = /^aetheris-v(\d+)-(\d+)\.db$/;
 /**
  * Drops old pre-migration copies (`aetheris-v<schema>-<ms>.db`, lib/db.ts migrate): keeps the newest `keep`, and the
  * newest copy from before schema 8 (it still holds the old groups lib/folder-seed.ts seeds the sidebar folders from).
- * Other files in the folder are never touched. Returns the removed files.
+ * A copy's SQLite side files (-wal, -shm) go with it; other files in the folder are never touched. Returns the removed files.
  */
 export function pruneBackups(dir: string, keep = 5): string[] {
   let files: { f: string; v: number; t: number }[];
@@ -28,7 +28,7 @@ export function pruneBackups(dir: string, keep = 5): string[] {
   for (const x of files) {
     if (kept.has(x.f)) continue;
     try {
-      rmSync(path.join(dir, x.f), { force: true });
+      for (const ext of ["", "-wal", "-shm"]) rmSync(path.join(dir, x.f + ext), { force: true });
       gone.push(x.f);
     } catch {
       /* in use or read-only: try again next migration */

@@ -15,11 +15,11 @@ const dirWith = (names: string[]) => {
 describe("pruneBackups", () => {
   it("keeps the newest copies and the newest one from before schema 8", () => {
     const d = dirWith([
-      "aetheris-v6-100.db", "aetheris-v7-200.db", "aetheris-v8-300.db", "aetheris-v9-400.db",
+      "aetheris-v6-100.db", "aetheris-v6-100.db-wal", "aetheris-v6-100.db-shm", "aetheris-v7-200.db", "aetheris-v7-200.db-wal", "aetheris-v8-300.db", "aetheris-v9-400.db",
       "aetheris-v10-500.db", "aetheris-v11-600.db", "aetheris-v12-700.db", "notes.txt",
     ]);
     expect(pruneBackups(d, 3).sort()).toEqual(["aetheris-v6-100.db", "aetheris-v8-300.db", "aetheris-v9-400.db"]);
-    expect(readdirSync(d).sort()).toEqual(["aetheris-v10-500.db", "aetheris-v11-600.db", "aetheris-v12-700.db", "aetheris-v7-200.db", "notes.txt"]);
+    expect(readdirSync(d).sort()).toEqual(["aetheris-v10-500.db", "aetheris-v11-600.db", "aetheris-v12-700.db", "aetheris-v7-200.db", "aetheris-v7-200.db-wal", "notes.txt"]);
   });
 
   it("does nothing with few copies or no folder", () => {
