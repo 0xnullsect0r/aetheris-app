@@ -97,6 +97,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
     private val mic = Mic(ctx)
     private val out = SpeechOut(ctx, scope) { api() }
     private val earcons = Earcons()
+    private val haptics = Haptics(ctx)
     private val micLock = Mutex()
     private var job: Job? = null
     @Volatile private var endAfterReply = false
@@ -135,7 +136,7 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
         job = null
         j.cancel()
         out.shutdown()
-        earcons.release()
+        earcons.release(); haptics.release()
         releaseFocus()
         Repo.presenceInFront(Repo.foreground.value)
         state.update { it.copy(phase = Phase.CLOSED) }
@@ -180,20 +181,20 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
             kotlinx.coroutines.delay(6_000)   // long enough to read it
         } finally {
             AssistLog.i("session end (${state.value.phase}${state.value.note?.let { ", $it" } ?: ""})")
-            if (job != null) { earcons.closed(); if (detached) stop() else host.close() }
+            if (job != null) { earcons.closed(); haptics.closed(); if (detached) stop() else host.close() }
         }
     }
 
     private suspend fun loop() {
         var misses = 0
         var first = true
-        earcons.listening()
+        earcons.listening(); haptics.listening()
         while (true) {
             if (!first) {
                 kotlinx.coroutines.delay(250)            // let the reply's echo die before listening
-                if (replyAsked) earcons.listening()      // your turn: it asked something
+                if (replyAsked) { earcons.listening(); haptics.listening() }   // your turn: it asked something
             }
-            val clip = listen(followUp = !first, noSpeechMs = if (!first && replyAsked) ASKED_FOLLOW_UP_MS else FOLLOW_UP_MS)
+            val clip = listen(followUp = !first, noSpeechMs = if (first) FOLLOW_UP_MS else followUpMs(asked = replyAsked))   // the opening listen isn't the setting
                 ?: run { AssistLog.i("nobody spoke${if (replyAsked) " after its question" else ""}: closing"); return }
             replyAsked = false
             first = false
@@ -220,10 +221,10 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
                 say("Sorry, I didn't catch that."); out.drain(); continue
             }
             misses = 0
-            earcons.heard()
+            earcons.heard(); haptics.heard()
             out.newReply()
             state.update { it.copy(heard = text, reply = "", phase = Phase.THINKING, doing = "Sending it to Aetheris") }
-            if (Closing.isClosing(text)) return
+            if (Closing.isClosing(text, Closing.effective(Repo.prefs.closingCustom, Repo.prefs.closingOff))) return
             val turn = brainTurn(text)
             state.update { it.copy(doing = null) }
             AssistLog.i("turn $turn handoff=$handoffTo end=$endAfterReply")
@@ -535,9 +536,16 @@ class Conversation(private val ctx: Context, private val scope: CoroutineScope, 
     companion object {
         /** Listen while the reply plays and stop it when Ari talks. Off until the M0 spike shows echo cancellation works. */
         @Volatile var BARGE_IN = false
+        /** How long it keeps listening after it answers (the default of Settings → Voice → Keep listening). */
         const val FOLLOW_UP_MS = 7_000
-        /** After a reply that asked something ("What do you want it to say?"): a longer wait for the answer. */
-        const val ASKED_FOLLOW_UP_MS = 12_000
+        /** After a reply that asked something ("What do you want it to say?"): this much longer for the answer. */
+        const val ASKED_EXTRA_MS = 5_000
+        /** The follow-up window choices: ms to label. */
+        val FOLLOW_UPS = listOf(4_000 to "Short", FOLLOW_UP_MS to "Normal", 12_000 to "Long")
+
+        /** The no-speech window for the next turn: the setting, plus [ASKED_EXTRA_MS] after a question. */
+        fun followUpMs(asked: Boolean, setting: Int = Repo.prefs.assistantFollowUpMs): Int =
+            setting.coerceIn(2_000, 30_000) + if (asked) ASKED_EXTRA_MS else 0
         private const val TAG = "AetherisAssist"
         const val CONNECT_MS = 3_000L
         const val FILLER_MS = 4_000L

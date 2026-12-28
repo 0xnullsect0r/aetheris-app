@@ -116,7 +116,7 @@ class SpeechOut(private val ctx: Context, private val scope: CoroutineScope, pri
         if (local) return Clip(null, text, show)
         val a = api() ?: return Clip(null, text, show).also { local = true }
         return try {
-            val audio = a.ttsProfile(text)
+            val audio = a.ttsProfile(text, voice = dev.nullsect0r.aetheris.data.Repo.prefs.assistantVoice.ifBlank { null })
             fallbackVoice.value = audio.fallback
             val f = File(ctx.cacheDir, "assist-${seq.incrementAndGet() % 4}." + if (audio.type.contains("ogg")) "ogg" else "mp3")
             f.writeBytes(audio.bytes)
