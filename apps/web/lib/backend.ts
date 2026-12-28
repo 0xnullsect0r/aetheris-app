@@ -233,6 +233,9 @@ export async function forwardControl(req: Request, path: string, device?: Device
   if (!token) return Response.json({ error: "AETHERIS_APP_TOKEN is not set on the web server" }, { status: 503 });
   const body = req.method === "POST" ? await req.text() : undefined;
   if (body && body.length > 256_000) return Response.json({ error: "too large" }, { status: 413 });
+  // A stop's body is a JSON object ({action}, {confirm: true}); anything else is refused here, before it can reach
+  // the control service or (as a fallback) the orchestrator.
+  if (body?.trim() && !isJsonObject(body)) return Response.json({ error: "the body must be a JSON object" }, { status: 400 });
   const timeout = AbortSignal.timeout(req.method !== "GET" ? CONTROL_TIMEOUT_MS : path === "control" ? CONTROL_STATE_TIMEOUT_MS : CONTROL_HEALTH_TIMEOUT_MS);
   try {
     const res = await fetch(`${controlUrl()}/app/v1/${path}`, {
@@ -264,6 +267,15 @@ export async function forwardControl(req: Request, path: string, device?: Device
   const h = new Headers(res.headers);
   h.set("x-aetheris-control", "brain");
   return new Response(res.body, { status: res.status, headers: h });
+}
+
+function isJsonObject(text: string): boolean {
+  try {
+    const v: unknown = JSON.parse(text);
+    return !!v && typeof v === "object" && !Array.isArray(v);
+  } catch {
+    return false;
+  }
 }
 
 function decodeURIComponentSafe(s: string): string {

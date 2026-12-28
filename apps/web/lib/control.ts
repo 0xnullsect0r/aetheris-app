@@ -131,3 +131,80 @@ export function stopGaveUpText(what: "stop" | "stop-agents", max = STOP_RETRIES)
   const name = what === "stop" ? "Stop Aetheris" : "Stop all agents";
   return `${name} did NOT get through after ${max} tries: nothing was stopped. Use the out-of-band stop: scripts/stop-aetheris on the workstation (or ssh to the VM and run .venv/bin/python -m aetheris.control_service stop).`;
 }
+
+/**
+ * What a stop that got a real "no" says. The body may be anything (a proxy's HTML 500, an empty 401): `data.error`
+ * only when the server sent one, else plain words for the status, never a bare "That didn't work."
+ */
+export function stopErrorText(status: number, data: Record<string, unknown>): string {
+  if (status === 401) return "You're signed out, so nothing was stopped. Sign in again, then Stop.";
+  if (status === 403) return typeof data.error === "string" && data.error.trim() ? `Not allowed: ${data.error.trim()}. Nothing was stopped.` : "Not allowed to stop from here. Nothing was stopped.";
+  if (typeof data.text === "string" && data.text.trim()) return data.text.trim();
+  if (typeof data.error === "string" && data.error.trim()) return data.error.trim();
+  if (status === 0) return "Couldn't reach the server. Nothing was stopped.";
+  if (status >= 500) return `The server answered ${status}. Nothing was confirmed stopped.`;
+  return "That didn't work.";
+}
+
+export type StopSend = (signal: AbortSignal) => Promise<{ ok: boolean; status: number; data: Record<string, unknown> }>;
+export type StopOutcome =
+  | { kind: "answer"; ok: boolean; status: number; data: Record<string, unknown> }
+  | { kind: "gave-up"; status: number }
+  | { kind: "confirmed" }   // the event stream showed the stop took effect while a retry was pending
+  | { kind: "cancelled" };  // the page went away (or the caller aborted): no more attempts
+
+/**
+ * POST a stop; when it can't get through (unreachable, timed out, 502/504) say so via onRetry and try again every
+ * STOP_RETRY_MS, up to STOP_RETRIES attempts. Stops are safe to repeat. The loop ends early, with no further request,
+ * when `signal` aborts (the page unmounted: the in-flight request is aborted too) or when `done()` says the stop
+ * already took effect (a hold event arrived on the stream while the retry was waiting). Pure: tests pass a fake send
+ * and sleep.
+ */
+export async function stopWithRetry(what: "stop" | "stop-agents", send: StopSend, opts: {
+  signal?: AbortSignal; onRetry?: (text: string) => void; done?: () => boolean; sleep?: (ms: number, signal: AbortSignal) => Promise<void>; retries?: number; retryMs?: number;
+} = {}): Promise<StopOutcome> {
+  const signal = opts.signal ?? new AbortController().signal;
+  const max = opts.retries ?? STOP_RETRIES;
+  const sleep = opts.sleep ?? abortableSleep;
+  for (let attempt = 1; ; attempt++) {
+    if (signal.aborted) return { kind: "cancelled" };
+    const r = await send(signal);
+    if (signal.aborted) return { kind: "cancelled" };
+    if (!retryableStop(r.status)) return { kind: "answer", ...r };
+    if (opts.done?.()) return { kind: "confirmed" };
+    if (attempt >= max) return { kind: "gave-up", status: r.status };
+    opts.onRetry?.(stopRetryText(what, r.status, attempt, max));
+    await sleep(opts.retryMs ?? STOP_RETRY_MS, signal);
+    if (signal.aborted) return { kind: "cancelled" };
+    if (opts.done?.()) return { kind: "confirmed" };
+  }
+}
+
+/** setTimeout that resolves early (and clears its timer) when `signal` aborts. */
+export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const t = setTimeout(() => (signal.removeEventListener("abort", stop), resolve()), ms);
+    const stop = () => (clearTimeout(t), resolve());
+    signal.addEventListener("abort", stop, { once: true });
+  });
+}
+
+/**
+ * One stop per target at a time: a second Stop for a target whose stop is still pending (a double click, the header's
+ * button and the inspector's both) joins it, gets its result and its retry notes, instead of sending a second stop and
+ * starting a second retry loop. The entry is removed when the stop settles.
+ */
+export function joinStop<T>(pending: Map<string, { result: Promise<T>; listeners: Set<(t: string) => void> }>, key: string, onRetry: ((t: string) => void) | undefined, start: (notify: (t: string) => void) => Promise<T>): Promise<T> {
+  const cur = pending.get(key);
+  if (cur) {
+    if (onRetry) cur.listeners.add(onRetry);
+    return cur.result;
+  }
+  const listeners = new Set<(t: string) => void>(onRetry ? [onRetry] : []);
+  const result = start((t) => listeners.forEach((f) => f(t))).finally(() => {
+    if (pending.get(key)?.result === result) pending.delete(key);
+  });
+  pending.set(key, { result, listeners });
+  return result;
+}
