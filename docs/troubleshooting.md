@@ -83,3 +83,10 @@ The updater in older compose files recreated the orchestrator with `./config` an
 `/srv/aetheris/...` on the host instead of your install folder. Your files are untouched. In the install folder,
 download the current `docker-compose.yml` from the latest release and run `docker compose up -d`: that puts the
 mounts back and starts the fixed updater. `docker compose logs updater` says what each check did.
+
+### An update was rolled back
+`docker compose logs updater` shows `rolled back web to <old>; the new image <new> was unhealthy`: the new container
+didn't report healthy within `UPDATE_HEALTH_TIMEOUT` seconds (default 180; for a service without a health check, it
+stopped or restarted within 30 s). You are back on the previous image, and the updater won't try that release again
+until a newer one is published (or the updater restarts). To see why, `docker compose logs web` (or `aetheris`)
+around the update time. On a slow machine, raise `UPDATE_HEALTH_TIMEOUT` in `.env` and `docker compose up -d updater`.
