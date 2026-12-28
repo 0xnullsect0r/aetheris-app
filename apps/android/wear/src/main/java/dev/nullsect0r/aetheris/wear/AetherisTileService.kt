@@ -24,7 +24,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** The "Aetheris" tile: how many agents are working and how many questions wait for you. */
+/** The "Aetheris" tile: how many projects are running and how many questions wait for you. */
 class AetherisTileService : TileService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -90,7 +90,7 @@ class AetherisTileService : TileService() {
             counts == null -> col.addContent(text("No connection", 15f, PAPER))
             else -> col.addContent(
                 LayoutElementBuilders.Row.Builder()
-                    .addContent(stat(counts.first, "working", BRIGHT))
+                    .addContent(stat(counts.first, "running", BRIGHT))
                     .addContent(LayoutElementBuilders.Spacer.Builder().setWidth(dp(22f)).build())
                     .addContent(stat(counts.second, if (counts.second == 1) "question" else "questions", if (counts.second > 0) ACCENT else BONE))
                     .build(),

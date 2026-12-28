@@ -39,7 +39,7 @@ object Surfaces {
 
 /**
  * Complication: waiting questions (SHORT_TEXT: the number, with the mark as a monochrome icon) or
- * the summary (LONG_TEXT: "1 question · 2 working"). Tap opens the app. Refreshed every 15
+ * the summary (LONG_TEXT: "1 question · 2 running"). Tap opens the app. Refreshed every 15
  * minutes and whenever the app sees the numbers change; offline it shows the cached numbers.
  */
 class QuestionsComplicationService : SuspendingComplicationDataSourceService() {

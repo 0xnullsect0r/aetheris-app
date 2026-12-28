@@ -193,10 +193,10 @@ object WearModel {
         return (if (what.length > 36) what.take(35).trimEnd() else what) + "…"
     }
 
-    /** The complication's long text: "1 question · 2 working", or "All quiet". */
+    /** The complication's long text: "1 question · 2 running", or "All quiet". */
     fun longText(counts: Pair<Int, Int>): String = listOfNotNull(
         counts.second.takeIf { it > 0 }?.let { "$it ${if (it == 1) "question" else "questions"}" },
-        counts.first.takeIf { it > 0 }?.let { "$it working" },
+        counts.first.takeIf { it > 0 }?.let { "$it running" },
     ).joinToString(" · ").ifEmpty { "All quiet" }
 
     /** The control actions a project offers from the home list (long-press). */
@@ -243,11 +243,11 @@ object WearModel {
     fun counts(all: List<ThreadInfo>): Pair<Int, Int> =
         all.count { !it.archived && if (it.isMain) it.working else ProjectStatus.of(it).running } to all.filter { !it.archived }.sumOf { it.pendingQuestions }
 
-    /** The home header: "2 agents working · 1 question", or "All quiet"; then "· 58% week" when the budget is known. */
+    /** The home header: "2 agents running · 1 question", or "All quiet"; then "· 58% week" when the budget is known. */
     fun summary(all: List<ThreadInfo>): String {
         val (running, questions) = counts(all)
         val head = listOfNotNull(
-            if (running > 0) "$running ${if (running == 1) "agent" else "agents"} working" else null,
+            if (running > 0) "$running ${if (running == 1) "agent" else "agents"} running" else null,
             if (questions > 0) "$questions ${if (questions == 1) "question" else "questions"}" else null,
         ).joinToString(" · ").ifEmpty { "All quiet" }
         val week = dev.nullsect0r.aetheris.core.Usage.of(all)?.takeIf { it.known && it.used != null }

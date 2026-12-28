@@ -161,9 +161,9 @@ class WatchRound3ModelTest {
     }
 
     @Test fun complicationLongText() {
-        assertEquals("1 question · 2 working", WearModel.longText(2 to 1))
+        assertEquals("1 question · 2 running", WearModel.longText(2 to 1))
         assertEquals("3 questions", WearModel.longText(0 to 3))
-        assertEquals("1 working", WearModel.longText(1 to 0))
+        assertEquals("1 running", WearModel.longText(1 to 0))
         assertEquals("All quiet", WearModel.longText(0 to 0))
     }
 

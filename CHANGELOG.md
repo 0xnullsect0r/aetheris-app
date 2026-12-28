@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.57 (2026-12-27)
+
+- Watch: the tile, complication and home header count running projects ("2 running", "2 agents running"), matching the one project status (working, between turns and restarting all count as running)
+
 ## v0.5.56 (2026-12-27)
 
 - Desktop: the project's status tag sits on its own line under the name (the name was squeezed to one letter), the Workers list shows just the tag, and the status bar counts projects by the same status (working, between turns, restarting, blocked, alert) instead of running/background/idle; the tag's detail opens on screen on the phone

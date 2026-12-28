@@ -118,8 +118,8 @@ class WearModelTest {
             ThreadInfo("project:a", worker = WorkerInfo("w1", state = "running")),
             ThreadInfo("project:b", worker = WorkerInfo("w2", state = "running"), pendingQuestions = 1),
         )
-        assertEquals("2 agents working · 1 question", WearModel.summary(all))
-        assertEquals("1 agent working", WearModel.summary(all.take(1)))
+        assertEquals("2 agents running · 1 question", WearModel.summary(all))
+        assertEquals("1 agent running", WearModel.summary(all.take(1)))
         val u = dev.nullsect0r.aetheris.net.UsageInfo(enabled = true, known = true, used = 58.2)
         assertEquals("All quiet · 58% week", WearModel.summary(listOf(ThreadInfo("main", "main", "Aetheris", usage = u))))
         assertEquals("All quiet", WearModel.summary(listOf(ThreadInfo("main", "main", "Aetheris", usage = u.copy(known = false)))))
@@ -179,8 +179,8 @@ class WearWorkerStateTest {
             ThreadInfo("project:d", worker = WorkerInfo("w4", state = "unheard-of")),
         )
         assertEquals(2, WearModel.counts(all).first)
-        assertEquals("2 agents working", WearModel.summary(all))
-        assertEquals("2 working", WearModel.longText(WearModel.counts(all)))
+        assertEquals("2 agents running", WearModel.summary(all))
+        assertEquals("2 running", WearModel.longText(WearModel.counts(all)))
     }
 
     @Test fun statesAndHomeLines() {
