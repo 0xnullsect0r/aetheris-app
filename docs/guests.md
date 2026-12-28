@@ -132,7 +132,10 @@ web (on every change)          ──▶ orchestrator PUT /app/v1/guests/<id>  (
 - **The guest's view** is built by the orchestrator: messages and notices only, a fixed set of fields, secrets
   redacted; with full history everything in the thread, else the guest's own messages, the replies to them and
   messages that ping them. The guest's stream is the orchestrator's guest stream, filtered again in the web server to
-  the agents the caller may use now; status and grants are re-checked on every batch and every 2 seconds.
+  the agents the caller may use now; status and grants are re-checked on every batch and every 2 seconds. It resumes
+  from the later of `?after=` and `Last-Event-ID`; with `?ping=1` the web server sends an `event: ping` at least every
+  15 s, and the guest page keeps it open the way the owner's app does (`lib/live-stream.ts`: reopened with backoff
+  from the newest event after an error or a 40 s stall, then a backfill).
 - **The orchestrator** wraps guest text in the guest envelope (who it's from, that it's untrusted, the global, guest
   and agent rules, the permissions for this request), relays it to the agent as a turn of its own (one guest turn at a
   time per agent; a guest message never answers an agent's pending question and never wakes a paused agent without
