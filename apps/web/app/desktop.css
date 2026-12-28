@@ -106,7 +106,7 @@
   font-size: 0.75rem;
 }
 .dk-jump:hover { border-color: var(--line-strong); color: var(--paper); }
-.dk-rail__list { flex: 1; overflow-y: auto; padding: var(--space-1) 0 var(--space-2); }
+.dk-rail__list { flex: 1; overflow-y: auto; padding: var(--space-1) 0 var(--space-2); overflow-anchor: none; }
 .dk-rail__group { display: flex; flex-direction: column; }
 .dk-rail__label { font-family: var(--mono); font-size: 0.6875rem; letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--label); padding: var(--space-3) var(--space-3) var(--space-1); }
 .dk-rail__archived summary { cursor: pointer; list-style: none; }
@@ -360,7 +360,7 @@ button.dp-target:hover b { text-decoration: underline; text-underline-offset: 3p
 .dk-insp__tabs [role="tab"][aria-selected="true"] { color: var(--bone); border-bottom-color: var(--accent); }
 .dk-insp__tabs [role="tab"]:disabled { opacity: 0.4; }
 .dk-insp__tabs .dk-iconbtn { align-self: center; }
-.dk-insp__body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-3); font-size: 0.8125rem; }
+.dk-insp__body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-3); font-size: 0.8125rem; overflow-anchor: none; }
 .dk-insp__title { display: flex; align-items: center; gap: var(--space-2); font-family: var(--mono); font-size: 0.9375rem; color: var(--bone); }
 .dk-insp__empty, .dk-insp__foot { font-size: 0.75rem; }
 .dk-kv { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 6px var(--space-2); font-family: var(--mono); font-size: 0.75rem; }
