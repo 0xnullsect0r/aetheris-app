@@ -452,12 +452,15 @@ html[data-quiet] *, html[data-quiet] *::before, html[data-quiet] *::after { anim
 
 /* A project's run state (components/chat/RunChip.tsx): running green, starting blue, compute/budget amber,
    paused/held grey, archived muted, violation red; the reason is the tooltip. */
-.run-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-family: var(--mono); font-size: 0.6875rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--label); border: var(--border) solid var(--line-strong); padding: 0 6px; white-space: nowrap; }
-.run-chip::before { content: ""; flex: none; width: 6px; height: 6px; background: currentColor; }
-.run-chip[data-tone="ok"] { color: var(--ok); border-color: var(--ok); }
-.run-chip[data-tone="info"] { color: var(--accent-aetheris-bright); border-color: var(--accent-aetheris); }
-.run-chip[data-tone="warn"] { color: var(--data-slow); border-color: var(--data-slow); }
-.run-chip[data-tone="idle"] { color: var(--paper); }
-.run-chip[data-tone="muted"] { color: var(--muted); border-color: var(--line); }
-.run-chip[data-tone="danger"] { color: var(--danger); border-color: var(--danger); }
-.run-chip__reason { text-transform: none; letter-spacing: 0; color: var(--paper); overflow: hidden; text-overflow: ellipsis; max-width: 48ch; }
+.status-tag-wrap { position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.status-tag { display: inline-flex; align-items: center; gap: 6px; flex: none; font-family: var(--mono); font-size: 0.6875rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--label); border: var(--border) solid var(--line-strong); padding: 0 6px; white-space: nowrap; cursor: pointer; }
+.status-tag::before { content: ""; flex: none; width: 6px; height: 6px; background: currentColor; }
+.status-tag[data-status="working"]::before { animation: blink 1.2s steps(2, jump-none) infinite; }
+.status-tag[data-tone="ok"] { color: var(--ok); border-color: var(--ok); }
+.status-tag[data-tone="info"] { color: var(--accent-aetheris-bright); border-color: var(--accent-aetheris); }
+.status-tag[data-tone="warn"] { color: var(--data-slow); border-color: var(--data-slow); }
+.status-tag[data-tone="muted"] { color: var(--muted); border-color: var(--line); }
+.status-tag[data-tone="danger"] { color: var(--danger); border-color: var(--danger); }
+.status-tag__detail { color: var(--paper); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 48ch; }
+.status-tag__pop { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; width: max-content; max-width: 32ch; padding: 6px 8px; background: var(--ink); color: var(--paper); border: var(--border) solid var(--line-strong); font-size: 0.75rem; line-height: 1.35; white-space: normal; text-transform: none; letter-spacing: 0; }
+@media (prefers-reduced-motion: reduce) { .status-tag::before { animation: none !important; } }

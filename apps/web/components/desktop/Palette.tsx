@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import { modKey } from "@/components/desktop/context";
 import { rank } from "@/lib/fuzzy";
 import { SLASH_COMMANDS } from "@/lib/slash";
-import { RunChip } from "@/components/chat/RunChip";
+import { StatusTag } from "@/components/chat/StatusTag";
+import type { StatusInput } from "@/lib/project-status";
 
 export interface PaletteItem {
   id: string;
@@ -17,8 +18,8 @@ export interface PaletteItem {
   keys?: string;
   /** State dot for thread rows. */
   dot?: string;
-  /** A project row's run state (lib/run-state.ts): a chip after the label; nothing when absent. */
-  runState?: unknown;
+  /** A project row: its one status tag (lib/project-status.ts) after the label. */
+  status?: StatusInput;
   run: () => void;
 }
 
@@ -133,7 +134,7 @@ export function Palette({ items, placeholder, onClose, search, searchAll }: {
                 <button type="button" onMouseMove={() => setSel(i)} onClick={() => run(i)}>
                   {h.item.dot != null ? <span className="dk-dot" data-state={h.item.dot} aria-hidden /> : <span className="dk-palette__glyph" aria-hidden>›</span>}
                   <span className="dk-palette__label"><Highlight text={h.item.label} indices={h.hit.indices} /></span>
-                  {h.item.runState ? <RunChip run={h.item.runState} /> : null}
+                  {h.item.status ? <StatusTag t={h.item.status} /> : null}
                   {h.item.hint ? <span className="dk-palette__hint">{h.item.hint}</span> : null}
                   {h.item.keys ? <span className="dk-key">{h.item.keys}</span> : null}
                 </button>

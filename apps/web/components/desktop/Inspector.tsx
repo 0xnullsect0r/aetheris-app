@@ -13,8 +13,8 @@ import { useWorkspace, type App } from "@/components/desktop/context";
 import { interruptible, titleOf } from "@/components/desktop/Pane";
 import { OutputLines } from "@/components/desktop/Transcript";
 import { AgentStop, OwnerPanel } from "@/components/chat/Controls";
-import { RunChip } from "@/components/chat/RunChip";
-import { parseRun } from "@/lib/run-state";
+import { StatusTag } from "@/components/chat/StatusTag";
+import { projectStatus } from "@/lib/project-status";
 import { ArchiveIcon, CopyIcon, InterruptIcon, PauseIcon, PlayIcon, XIcon } from "@/components/icons";
 import { bashCommand } from "@/lib/timeline";
 import { backgroundLine, plainActivity, waitingOn } from "@/lib/worker-status";
@@ -166,7 +166,6 @@ export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: {
   const images = threadImages(items);
   const qs = openQuestions(items);
   const sel = ws.selected;
-  const run = info?.kind === "project" ? parseRun(info.run) : null;
   return (
     <aside className="dk-insp" aria-label="Inspector">
       <div className="dk-insp__tabs" role="tablist">
@@ -182,14 +181,14 @@ export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: {
         ) : (
           <>
             <div className="dk-insp__title">
-              <span className="dk-dot" data-state={info?.kind === "main" ? "main" : st} aria-hidden />
+              {info?.kind === "project" ? null : <span className="dk-dot" data-state={info?.kind === "main" ? "main" : st} aria-hidden />}
               <b>{titleOf(info)}</b>
-              {st && st !== "none" ? <span className="state" data-state={st}>{stateWord(st)}</span> : null}
+              {info?.kind === "project" ? null : st && st !== "none" ? <span className="state" data-state={st}>{stateWord(st)}</span> : null}
             </div>
             {info?.kind === "project" ? (
               <>
                 <dl className="dk-kv">
-                  {run ? <KV k="Run"><RunChip run={run} />{run.reason ? <span className="dk-insp__reason">{run.reason}</span> : null}</KV> : null}
+                  <KV k="Status"><StatusTag t={info} withDetail /></KV>
                   {w ? <KV k="Worker">{w.kind} {w.id}</KV> : <KV k="Worker"><span className="dk-dim">none (a message starts one)</span></KV>}
                   {w?.state === "running" ? <KV k="Doing">{plainActivity(w.activity) || "Working"}</KV> : null}
                   {w?.state === "background" ? <KV k="Doing">{backgroundLine(w, now)}</KV> : null}
@@ -199,7 +198,6 @@ export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: {
                   {w?.task ? <KV k="Task">{w.task}</KV> : null}
                   {w ? <KV k="Totals">{w.turns} turns · {w.steps} steps</KV> : null}
                   {w?.last_activity ? <KV k="Active">{ago(w.last_activity) === "now" ? "just now" : `${ago(w.last_activity)} ago`}</KV> : null}
-                  {info.paused ? <KV k="Project">paused</KV> : null}
                 </dl>
                 <Controls info={info} app={app} />
                 {!info.archived && !mode.guest ? <AgentStop info={info} onStop={() => ws.control(info.id, "stop")} /> : null}
@@ -211,14 +209,13 @@ export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: {
                 <div className="dk-sec__head"><span>Workers</span></div>
                 <ul className="dk-workers">
                   {(app.threads ?? []).filter((t) => t.kind === "project" && !t.archived).map((t) => {
-                    const s = threadState(t);
+                    const s = projectStatus(t);
                     return (
                       <li key={t.id}>
                         <Link href={href(t.id)}>
-                          <span className="dk-dot" data-state={s} aria-hidden />
                           <span className="dk-workers__name">{t.title}</span>
-                          <RunChip run={t.run} />
-                          <span className="dk-dim">{s && s !== "none" ? stateWord(s) : "no worker"}</span>
+                          <StatusTag t={t} />
+                          <span className="dk-dim">{s.detail}</span>
                         </Link>
                       </li>
                     );

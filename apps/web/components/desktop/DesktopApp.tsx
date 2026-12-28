@@ -358,9 +358,9 @@ export function DesktopApp({ app, current }: { app: App; current: string }) {
         id: `t:${t.id}`,
         group: "Threads",
         label: t.kind === "main" ? "Aetheris" : t.title,
-        hint: [t.kind === "main" ? "main conversation" : st && st !== "none" ? stateWord(st) : "", t.archived ? "archived" : "", t.cwd ?? ""].filter(Boolean).join(" · "),
-        dot: t.kind === "main" ? "main" : st,
-        runState: t.kind === "project" ? t.run : undefined,
+        hint: [t.kind === "main" ? "main conversation" : t.kind !== "project" && st && st !== "none" ? stateWord(st) : "", t.kind !== "project" && t.archived ? "archived" : "", t.cwd ?? ""].filter(Boolean).join(" · "),
+        dot: t.kind === "main" ? "main" : t.kind === "project" ? undefined : st,
+        status: t.kind === "project" ? t : undefined,
         run: () => (palette === "split" ? (setSplit(t.id), setFocus(1)) : go(t.id)),
       };
     });

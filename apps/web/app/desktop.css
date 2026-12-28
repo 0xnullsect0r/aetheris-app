@@ -21,6 +21,10 @@
 .dk-dot[data-state="paused"] { background: var(--paper); }
 .dk-dot[data-state="exited"], .dk-dot[data-state="stopped"] { background: var(--danger); }
 .dk-dot[data-state="archived"], .dk-dot[data-state="none"] { background: transparent; border: var(--border) solid var(--line-strong); }
+.dk-dot[data-state="working"] { background: var(--ok); animation: blink 1.2s steps(2, jump-none) infinite; }
+.dk-dot[data-state="between"], .dk-dot[data-state="restarting"] { background: var(--accent-aetheris); }
+.dk-dot[data-state="blocked"] { background: var(--data-slow); }
+.dk-dot[data-state="alert"] { background: var(--danger); }
 .dk-dot[data-state="main"] { background: transparent; border: var(--border) solid var(--accent-bright); }
 
 .dk-key {

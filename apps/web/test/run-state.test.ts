@@ -6,7 +6,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { parseRun, RUN_STATES, runFromEvent, runTone, withRun, type RunState } from "@/lib/run-state";
 import { apply, emptyThread, isInternal, type AeEvent } from "@/lib/timeline";
-import { RunChip } from "@/components/chat/RunChip";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { StatusTag } from "@/components/chat/StatusTag";
 import { Palette, type PaletteItem } from "@/components/desktop/Palette";
 
 describe("parseRun", () => {
@@ -57,28 +59,50 @@ describe("run_state events", () => {
   });
 });
 
-describe("RunChip", () => {
-  it("renders the state with the reason as tooltip", () => {
-    const html = renderToStaticMarkup(createElement(RunChip, { run: { state: "budget", reason: "Weekly Claude budget is at pace.", at: 1 } }));
-    expect(html).toContain('data-tone="warn"');
-    expect(html).toContain('title="Weekly Claude budget is at pace."');
-    expect(html).toContain("budget");
+describe("StatusTag (a project's one status)", () => {
+  const html = (t: Record<string, unknown>, withDetail = false) => renderToStaticMarkup(createElement(StatusTag, { t, withDetail }));
+  it("renders one tag: label, tone, and the detail as tooltip", () => {
+    const h = html({ worker: { state: "idle" }, run: { state: "budget", reason: "Weekly Claude budget is at pace.", at: 1 } });
+    expect(h.match(/class="status-tag"/g)).toHaveLength(1);
+    expect(h).toContain('data-tone="warn"');
+    expect(h).toContain('title="Weekly Claude budget is at pace."');
+    expect(h).toContain("blocked · budget");
+    expect(h).not.toMatch(/>idle</);
   });
-  it("renders nothing without a run field", () => {
-    expect(renderToStaticMarkup(createElement(RunChip, { run: undefined }))).toBe("");
+  it("a running worker and a running run state make one 'working' tag, not two", () => {
+    const h = html({ worker: { state: "running", activity: "`Bash` pnpm test" }, run: { state: "running", reason: "", at: 1 } });
+    expect(h.match(/class="status-tag"/g)).toHaveLength(1);
+    expect(h).toContain(">working<");
+    expect(h).not.toContain(">running<");
+  });
+  it("shows the detail beside it in headers", () => {
+    expect(html({ worker: { state: "suspended" } }, true)).toContain('class="status-tag__detail"');
+  });
+  it("turns a resting idle into an alert", () => {
+    const h = html({ worker: { state: "idle" } });
+    expect(h).toContain('data-tone="danger"');
+    expect(h).toContain("alert · idle");
   });
 });
 
 describe("the desktop palette's project rows", () => {
-  const item = (runState?: unknown): PaletteItem => ({ id: "t:project:lapboard", group: "Threads", label: "lapboard", dot: "idle", runState, run: () => {} });
-  it("carry the run-state chip", () => {
-    const html = renderToStaticMarkup(createElement(Palette, { items: [item({ state: "compute", reason: "No headroom.", at: 1 })], placeholder: "Jump", onClose: () => {} }));
-    expect(html).toContain('data-run="compute"');
-    expect(html).toContain("no compute");
+  const item = (status?: Record<string, unknown>): PaletteItem => ({ id: "t:project:lapboard", group: "Threads", label: "lapboard", status, run: () => {} });
+  it("carry the one status tag", () => {
+    const h = renderToStaticMarkup(createElement(Palette, { items: [item({ run: { state: "compute", reason: "No headroom.", at: 1 } })], placeholder: "Jump", onClose: () => {} }));
+    expect(h).toContain('data-status="blocked"');
+    expect(h).toContain("blocked · no compute");
+    expect(h).not.toContain("dk-dot");
   });
-  it("show no chip without a run field", () => {
-    const html = renderToStaticMarkup(createElement(Palette, { items: [item()], placeholder: "Jump", onClose: () => {} }));
-    expect(html).toContain("lapboard");
-    expect(html).not.toContain("run-chip");
+});
+
+describe("no second status indicator", () => {
+  it("no component renders the old run chip or a worker-state badge beside a project's tag", () => {
+    const dir = path.join(__dirname, "../components");
+    const files = readdirSync(dir, { recursive: true }).map(String).filter((f) => f.endsWith(".tsx"));
+    for (const f of files) {
+      const src = readFileSync(path.join(dir, f), "utf8");
+      expect(src, f).not.toMatch(/RunChip|run-chip/);
+      for (const line of src.split("\n").filter((l) => l.includes("<StatusTag"))) expect(line, f).not.toMatch(/className="state"|stateWord\(|dk-dot/);
+    }
   });
 });

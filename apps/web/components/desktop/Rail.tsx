@@ -13,7 +13,8 @@ import { rowLine } from "@/lib/worker-status";
 import { useMode } from "@/components/desktop/mode";
 import { FolderTree } from "@/components/chat/FolderTree";
 import { groupByFolder, refChain } from "@/lib/folder-tree";
-import { RunChip } from "@/components/chat/RunChip";
+import { StatusTag } from "@/components/chat/StatusTag";
+import { projectStatus } from "@/lib/project-status";
 
 const threadKey = (t: ThreadInfo) => t.id;
 
@@ -21,13 +22,16 @@ function Row({ t, current, split, unread, compact }: { t: ThreadInfo; current: s
   const mode = useMode();
   const href = mode.href;
   const st = threadState(t);
-  const line = st === "running" || st === "background" ? rowLine(t.worker, Date.now() / 1000) : null;
+  const project = t.kind === "project";
+  // a project shows one status (lib/project-status.ts): the tag, or in the compact rail its dot
+  const status = project ? projectStatus(t) : null;
+  const line = st === "running" || (st === "background" && !project) ? rowLine(t.worker, Date.now() / 1000) : null;
   const name = t.kind === "main" ? "Aetheris" : t.title;
   const here = current === t.id ? "page" : undefined;
   if (compact) {
     return (
-      <Link className="dk-row dk-row--compact" href={href(t.id)} aria-current={here} title={`${name}${st && st !== "none" ? ` · ${stateWord(st)}` : ""}`} aria-label={name}>
-        <span className="dk-dot" data-state={t.kind === "main" ? "main" : st} aria-hidden />
+      <Link className="dk-row dk-row--compact" href={href(t.id)} aria-current={here} title={`${name}${status ? ` · ${status.label}` : st && st !== "none" ? ` · ${stateWord(st)}` : ""}`} aria-label={name}>
+        <span className="dk-dot" data-state={t.kind === "main" ? "main" : status ? status.kind : st} aria-hidden />
         <span className="dk-row__mono">{name.slice(0, 2)}</span>
         {t.pending_questions ? <span className="dk-row__q" aria-label={`${t.pending_questions} open questions`}>?</span> : unread ? <span className="dk-row__unread" aria-label="Unread" /> : null}
       </Link>
@@ -35,17 +39,17 @@ function Row({ t, current, split, unread, compact }: { t: ThreadInfo; current: s
   }
   const row = (
     <Link className="dk-row" href={href(t.id)} aria-current={here} data-split={split === t.id || undefined} data-unread={unread || undefined} data-archived={t.archived || undefined}>
-      <span className="dk-dot" data-state={t.kind === "main" ? "main" : st} aria-hidden title={st && st !== "none" ? stateWord(st) : undefined} />
+      {project ? null : <span className="dk-dot" data-state={t.kind === "main" ? "main" : st} aria-hidden title={st && st !== "none" ? stateWord(st) : undefined} />}
       <span className="dk-row__name">{name}</span>
       <span className="dk-row__right">
-        {t.kind === "project" ? <RunChip run={t.run} /> : null}
-        {t.pending_questions ? <span className="dk-row__badge" aria-label={`${t.pending_questions} open questions`}>{t.pending_questions}?</span> : null}
+        {project ? <StatusTag t={t} /> : null}
+        {t.pending_questions && !project ? <span className="dk-row__badge" aria-label={`${t.pending_questions} open questions`}>{t.pending_questions}?</span> : null}
         {unread ? <span className="dk-row__unread" aria-label="Unread" /> : null}
         <span className="dk-row__time">{t.last ? ago(t.last.ts) : ""}</span>
       </span>
       {t.shared_with?.length ? <span className="dk-row__shared" title={`Shared with ${t.shared_with.join(", ")}: they talk to this agent in this thread`}>shared with {t.shared_with.join(", ")}</span> : null}
       <span className="dk-row__line" data-state={line ? st : undefined}>
-        {line ?? (st && st !== "none" && t.kind !== "main" && !t.archived ? `${stateWord(st)}${t.last?.preview ? ` · ${plain(t.last.preview)}` : ""}` : t.last?.preview ? plain(t.last.preview) : "")}
+        {line ?? (st && st !== "none" && t.kind !== "main" && !project && !t.archived ? `${stateWord(st)}${t.last?.preview ? ` · ${plain(t.last.preview)}` : ""}` : t.last?.preview ? plain(t.last.preview) : "")}
       </span>
     </Link>
   );

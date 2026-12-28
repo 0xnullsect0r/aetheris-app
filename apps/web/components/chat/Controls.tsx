@@ -6,8 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ThreadInfo } from "@/components/chat/useAetheris";
 import { useControls, type Controls } from "@/components/chat/useControl";
-import { stateWord, threadState } from "@/components/chat/ChatApp";
-import { RunChip } from "@/components/chat/RunChip";
+import { StatusTag } from "@/components/chat/StatusTag";
 import { PlayIcon, StopIcon } from "@/components/icons";
 import { holdText, runningAgents, stopAllText, stoppable, waitingText } from "@/lib/control";
 
@@ -126,7 +125,7 @@ function useOwnerActions(c: Controls | null, threads: ThreadInfo[] | null) {
       title={agents.length ? `Stop ${agents.length === 1 ? "1 agent" : `${agents.length} agents`}?` : "Stop all agents?"}
       body={<>
         <p>{agents.length ? stopAllText(agents.map((t) => t.id), (id) => agents.find((t) => t.id === id)?.title) : "No agent shows as running here; the server stops any it still has."}</p>
-        {agents.length ? <ul className="ctl-dialog__list">{agents.map((t) => <li key={t.id}>{t.title}{t.worker ? ` · ${stateWord(threadState(t))}` : ""} <RunChip run={t.run} /></li>)}</ul> : null}
+        {agents.length ? <ul className="ctl-dialog__list">{agents.map((t) => <li key={t.id}>{t.title} <StatusTag t={t} /></li>)}</ul> : null}
       </>}
       confirm="Stop them" busy={c.busy != null} error={err} onClose={close}
       onConfirm={async () => {
@@ -208,11 +207,10 @@ export function OwnerPanel({ threads }: { threads: ThreadInfo[] | null }) {
 export function AgentStop({ info, onStop }: { info: ThreadInfo; onStop: () => Promise<{ ok: boolean; text?: string; error?: string } | void> }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useNote();
-  const st = threadState(info);
   const live = stoppable(info.worker);
   return (
     <div className="dk-sec ctl-panel" role="group" aria-label={`Stop ${info.title}`}>
-      <div className="dk-sec__head"><span>Agent</span><span className="ctl-panel__state" data-state={live ? st : "idle"}>{live ? stateWord(st) : info.worker ? stateWord(info.worker.state) : "not running"}</span></div>
+      <div className="dk-sec__head"><span>Agent</span></div>
       <div className="ctl-panel__act">
         <button type="button" className="dk-btn ctl-danger ctl-panel__btn" data-tone="danger" disabled={busy || !live} title={`Kill ${info.title}'s process now`} onClick={async () => {
           setBusy(true);
