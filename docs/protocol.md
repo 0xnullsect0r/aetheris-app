@@ -88,7 +88,7 @@ tag computed from `archived`, `paused`, `pending_questions`, `worker` and `run` 
 spec/project-status-cases.json). Kinds: `working` (a turn in flight), `between` (the brain says running, the worker
 idles or waits on background work), `restarting` (starting, or the worker exited while running), `blocked`
 (paused, held, no compute, budget, or open questions while nothing is in flight: "blocked · your answer"),
-`archived` (approved), `alert` (anything else: a violation, a suspended worker, idle/waiting/no worker with no run
+`archived` (the `archived` flag: approved; a `run` of `archived` without it is an alert), `alert` (anything else: a violation, a suspended worker, idle/waiting/no worker with no run
 state). A project is either archived or actively running, so idle, suspended and waiting are never resting states.
 The tag is a short label; a tap shows its detail.
 
