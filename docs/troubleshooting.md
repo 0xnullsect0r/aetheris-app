@@ -75,3 +75,11 @@ threshold gave 0.35 false wakes per hour on 11 hours of test audio (TV, podcasts
 ### Battery
 Hands-free costs a few percent of one efficiency core while it listens. **Pause 1 h** or **Turn off** in its
 notification, or switch it off in Settings.
+
+## The server
+
+### After an automatic update the assistant lost its config or projects
+The updater in older compose files recreated the orchestrator with `./config` and `./projects` pointing at
+`/srv/aetheris/...` on the host instead of your install folder. Your files are untouched. In the install folder,
+download the current `docker-compose.yml` from the latest release and run `docker compose up -d`: that puts the
+mounts back and starts the fixed updater. `docker compose logs updater` says what each check did.

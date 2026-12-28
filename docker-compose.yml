@@ -91,27 +91,50 @@ services:
     working_dir: /srv/aetheris
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ./docker-compose.yml:/srv/aetheris/docker-compose.yml:ro
-      - ./.env:/srv/aetheris/.env:ro
+      # The folder, not the two files: an editor that replaces .env (vim, sed -i) would leave a
+      # file mount on the old copy, and a changed AETHERIS_TAG would go unseen until a restart.
+      - .:/srv/aetheris:ro
     environment:
       UPDATE_INTERVAL: ${UPDATE_INTERVAL:-300}
+    # Inline on purpose: installs download only this file. Tested by scripts/test-updater.sh.
+    # No `set -e`: a failed docker call skips this round, it never ends the loop.
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        echo "updater: checking GHCR every $${UPDATE_INTERVAL}s"
+        case "$${UPDATE_INTERVAL}" in
+          ''|[!0-9]*|*[!0-9smhd]*) echo "updater: UPDATE_INTERVAL '$${UPDATE_INTERVAL}' is not a number of seconds, using 300"; UPDATE_INTERVAL=300 ;;
+        esac
+        echo "updater: checking GHCR every $${UPDATE_INTERVAL}s for aetheris and web"
         while :; do
-          sleep "$${UPDATE_INTERVAL}"
-          if ! docker compose pull --quiet aetheris web >/dev/null 2>&1; then
-            echo "updater: pull failed (GHCR unreachable?)"
+          sleep "$${UPDATE_INTERVAL}" || sleep 300
+          # Paths in this file (./config, ./projects) must resolve to the folder on the host that
+          # compose was run from, not to /srv/aetheris in here: the daemon mounts host paths.
+          self="$$(docker compose ps -q updater 2>/dev/null | head -n 1)"
+          [ -n "$$self" ] || self="$$(hostname)"
+          dir="$$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$$self" 2>/dev/null)"
+          if [ -z "$$dir" ]; then
+            echo "updater: cannot find the install folder on the host (compose label on $$self), skipping this check"
+            continue
+          fi
+          dc() { docker compose --project-directory "$$dir" -f /srv/aetheris/docker-compose.yml --env-file /srv/aetheris/.env "$$@"; }
+          if ! out="$$(dc pull --quiet aetheris web 2>&1)"; then
+            echo "updater: pull failed, retrying in $${UPDATE_INTERVAL}s: $$(printf '%s' "$$out" | tail -n 3 | tr '\n' ' ')"
             continue
           fi
           for svc in aetheris web; do
-            cid="$$(docker compose ps -q "$$svc")"
+            cid="$$(dc ps -q "$$svc" 2>/dev/null)"
             [ -n "$$cid" ] || continue
-            ref="$$(docker inspect -f '{{.Config.Image}}' "$$cid")"
-            if [ "$$(docker inspect -f '{{.Image}}' "$$cid")" != "$$(docker image inspect -f '{{.Id}}' "$$ref")" ]; then
-              echo "updater: new image for $$svc ($$ref), recreating"
-              docker compose up -d --no-deps "$$svc"
+            ref="$$(docker inspect -f '{{.Config.Image}}' "$$cid")" || continue
+            old="$$(docker inspect -f '{{.Image}}' "$$cid")" || continue
+            new="$$(docker image inspect -f '{{.Id}}' "$$ref" 2>/dev/null)" || continue
+            [ -n "$$new" ] && [ "$$old" != "$$new" ] || continue
+            echo "updater: new image for $$svc ($$ref $$(echo "$$old" | cut -c8-19) -> $$(echo "$$new" | cut -c8-19)), recreating"
+            if dc up -d --no-deps "$$svc"; then
+              echo "updater: $$svc is on the new image"
+              # The old image is untagged now; drop it unless something still uses it.
+              docker image rm "$$old" >/dev/null 2>&1 || true
+            else
+              echo "updater: recreating $$svc failed, will retry next check"
             fi
           done
         done
