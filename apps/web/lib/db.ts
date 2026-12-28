@@ -4,6 +4,7 @@ import "server-only";
 import { copyFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { pruneBackups } from "@/lib/backups";
 import { seedFolders } from "@/lib/folder-seed";
 
 /**
@@ -333,8 +334,13 @@ function open(): DatabaseSync {
   mkdirSync(dir, { recursive: true });
   const d = new DatabaseSync(path.join(dir, "aetheris-web.db"));
   d.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
-  const m = migrate(d, path.join(dir, "backups"));
-  if (m.backup) console.log(`aetheris: database copied to ${m.backup} before migrating from version ${m.from}`);
+  const backups = path.join(dir, "backups");
+  const m = migrate(d, backups);
+  if (m.backup) {
+    console.log(`aetheris: database copied to ${m.backup} before migrating from version ${m.from}`);
+    const gone = pruneBackups(backups);
+    if (gone.length) console.log(`aetheris: removed ${gone.length} older database copies (${gone.join(", ")})`);
+  }
   return d;
 }
 
