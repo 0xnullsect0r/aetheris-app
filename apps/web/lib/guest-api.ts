@@ -56,6 +56,15 @@ async function call(path: string, init: RequestInit & { signal?: AbortSignal }, 
   }
 }
 
+/**
+ * Where a stream resumes: the newer of ?after and Last-Event-ID (digits only). A browser's EventSource reconnects by
+ * itself to the same URL, so its ?after is stale by then while Last-Event-ID is current.
+ */
+export function resumeId(after: string | null, lastEventId: string | null): string | null {
+  const ok = [after, lastEventId].filter((v): v is string => !!v && /^\d{1,15}$/.test(v)).map(Number);
+  return ok.length ? String(Math.max(...ok)) : null;
+}
+
 const json = (r: Response) => new Response(r.body, { status: r.status, headers: { "content-type": "application/json" } });
 const agentPath = (agent: string) => `guest/threads/${encodeURIComponent(agent)}`;
 
@@ -93,7 +102,9 @@ export async function agentEvents(c: GuestCaller, agent: string, q: URLSearchPar
   const r = await call(`${agentPath(agent)}/events${out.size ? `?${out}` : ""}`, { method: "GET", signal }, c);
   if (!r.ok) return json(r);
   const body = (await r.json()) as { events?: GuestApiEvent[]; more?: boolean };
-  return NextResponse.json({ events: (body.events ?? []).map(scrub).filter(Boolean), more: !!body.more }, { headers: { "cache-control": "no-store" } });
+  // only this agent's thread, whatever the orchestrator sent
+  const events = (body.events ?? []).map(scrub).filter((e) => e?.agent === agent);
+  return NextResponse.json({ events, more: !!body.more }, { headers: { "cache-control": "no-store" } });
 }
 
 /**
@@ -130,7 +141,7 @@ export async function messageById(c: GuestCaller, id: number): Promise<{ agent: 
   if (!r.ok) return null;
   const b = (await r.json().catch(() => null)) as { agent?: string; event?: GuestApiEvent } | null;
   const e = b?.event ? scrub(b.event) : null;
-  return b?.agent && e && c.agents.includes(b.agent) ? { agent: b.agent, event: e } : null;
+  return b?.agent && e && e.agent === b.agent && c.agents.includes(b.agent) ? { agent: b.agent, event: e } : null;
 }
 
 export async function guestFile(c: GuestCaller, att: string): Promise<Response> {
@@ -153,8 +164,12 @@ const KEEP = ["role", "text", "actor", "sender_tag", "to", "addresses", "reply_t
 /** Only what a guest may see of an event: a message, notice or working indicator of an agent thread, known fields only. */
 export function scrub(e: GuestApiEvent): GuestApiEvent | null {
   if (!e || !e.kind || !GUEST_KINDS.has(e.kind) || !e.thread?.startsWith("project:")) return null;
+  // the agent is the thread's: an event whose `agent` names another thread (or a nested one) is dropped, so a filter
+  // on `agent` can never pass another thread's event
+  const key = e.thread.slice(8);
+  if (!key || key.includes("/") || (e.agent && e.agent !== key)) return null;
   const d = e.data ?? {};
   const data: Record<string, unknown> = {};
   for (const k of KEEP) if (k in d) data[k] = d[k];
-  return { id: e.id, ts: e.ts, thread: e.thread, agent: e.agent || e.thread.slice(8), kind: e.kind, data };
+  return { id: e.id, ts: e.ts, thread: e.thread, agent: key, kind: e.kind, data };
 }

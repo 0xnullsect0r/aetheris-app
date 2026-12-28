@@ -40,7 +40,6 @@ export function filterEvent(e: GuestApiEvent, agents: Set<string>): string | nul
   if (e.kind === "reset") return `event: reset\ndata: {}\n\n`;
   const s = scrub(e);
   if (!s?.agent || !agents.has(s.agent)) return null;
-  if (!s) return null;
   return `${s.id != null ? `id: ${s.id}\n` : ""}event: ${s.kind}\ndata: ${JSON.stringify(s)}\n\n`;
 }
 
@@ -51,7 +50,13 @@ export function guestStream(c: GuestCaller, since: string | null, signal: AbortS
   let timer: ReturnType<typeof setInterval> | null = null;
   const body = new ReadableStream<Uint8Array>({
     async start(out) {
+      let done = false;
+      // nothing is written once closed (the recheck may close it while the backend call or a read is pending)
+      const send = (s: string) => {
+        if (!done) out.enqueue(enc.encode(s));
+      };
       const close = () => {
+        done = true;
         if (timer) clearInterval(timer);
         ctrl.abort();
         try {
@@ -60,7 +65,7 @@ export function guestStream(c: GuestCaller, since: string | null, signal: AbortS
           /* closed already */
         }
       };
-      out.enqueue(enc.encode(": connected\n\n"));
+      send(": connected\n\n");
       let agents = allowed();
       if (!agents) return close();
       timer = setInterval(() => {
@@ -68,8 +73,9 @@ export function guestStream(c: GuestCaller, since: string | null, signal: AbortS
         if (!agents) close();
       }, RECHECK_MS);
       const res = await guestBackendStream(c, since && /^\d+$/.test(since) ? since : null, ctrl.signal).catch(() => null);
+      if (done) return;
       if (!res?.ok || !res.body) {
-        out.enqueue(enc.encode(`event: error\ndata: {"error":"backend unreachable"}\n\n`));
+        send(`event: error\ndata: {"error":"backend unreachable"}\n\n`);
         return close();
       }
       const reader = res.body.getReader();
@@ -77,8 +83,9 @@ export function guestStream(c: GuestCaller, since: string | null, signal: AbortS
       let buf = "";
       try {
         for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
+          const r = await reader.read();
+          if (r.done || done) break;
+          const value = r.value;
           agents = allowed();
           if (!agents) break;
           const set = new Set(agents);
@@ -93,7 +100,7 @@ export function guestStream(c: GuestCaller, since: string | null, signal: AbortS
               /* not an event */
             }
           }
-          out.enqueue(enc.encode(chunk || ": ping\n\n"));
+          send(chunk || ": ping\n\n");
         }
       } catch {
         /* aborted or the backend went away */
