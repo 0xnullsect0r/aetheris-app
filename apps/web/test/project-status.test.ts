@@ -1,0 +1,29 @@
+// Aetheris — Copyright (C) 2026 Ari Cummings
+// SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { projectStatus, type StatusInput } from "@/lib/project-status";
+
+// The same file Android's ProjectStatusTest reads: web and phone can't disagree.
+const spec = JSON.parse(readFileSync(path.join(__dirname, "../../../spec/project-status-cases.json"), "utf8")) as {
+  cases: { name: string; in: StatusInput; kind: string; label: string; detail?: string }[];
+};
+
+describe("projectStatus (spec/project-status-cases.json)", () => {
+  for (const c of spec.cases) {
+    it(c.name, () => {
+      const s = projectStatus(c.in);
+      expect(s.kind).toBe(c.kind);
+      expect(s.label).toBe(c.label);
+      if (c.detail !== undefined) expect(s.detail).toBe(c.detail);
+    });
+  }
+  it("never shows a resting idle, suspended or waiting state", () => {
+    for (const ws of ["idle", "suspended", "background", "stopped", "exited", "new", undefined]) {
+      const s = projectStatus({ worker: ws ? { state: ws } : null });
+      expect(["alert", "working", "restarting", "between", "blocked", "archived"]).toContain(s.kind);
+      expect(s.label).not.toMatch(/^(idle|suspended|waiting)$/);
+    }
+  });
+});
