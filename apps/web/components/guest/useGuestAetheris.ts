@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ThreadInfo, useAetheris } from "@/components/chat/useAetheris";
+import { openLiveStream, type LiveStream } from "@/lib/live-stream";
 import { byTime, eventsUrl, guestThreads, targetNamer, threadKey, type GuestAgent } from "@/lib/guest-threads";
 import { addPending, apply, emptyThread, labelTargets, markFailed, type AeEvent, type Attachment, type ThreadState } from "@/lib/timeline";
 
@@ -138,37 +139,51 @@ export function useGuestAetheris(agents: GuestAgent[]): App {
     }
   }, [loadOlder]);
 
-  // The live stream; reopened with a backfill when the page shows again (iOS ends it in the background).
+  // The live stream, kept open by openLiveStream (a bare EventSource gave up for good on a 502 while the web server
+  // restarted, and the page stayed offline until a refresh): reopened from the newest event with backoff, or when it
+  // stalls; each reopen and each return to the page backfills what may have been missed (iOS ends it in the background).
   useEffect(() => {
-    let es: EventSource | null = null;
+    let stream: LiveStream | null = null;
     let closed = false;
-    const open = async () => {
-      es?.close();
+    const on = (m: MessageEvent) => {
+      if (m.type === "reset") return void backfill();
+      try {
+        add([JSON.parse(m.data) as Ev]);
+      } catch {
+        /* not an event */
+      }
+    };
+    const vis = () => {
+      if (document.visibilityState !== "visible") return;
+      void backfill();
+      stream?.check();
+    };
+    const online = () => stream?.reconnect();
+    void (async () => {
       await backfill();
       if (closed) return;
-      es = new EventSource(`/api/g/stream${last.current ? `?after=${last.current}` : ""}`);
-      es.onopen = () => setConnected(true);
-      es.onerror = () => {
-        setConnected(false);
-        void fetch("/api/g/me", { cache: "no-store" }).then((r) => r.status === 401 && location.assign("/g/login"));
-      };
-      const on = (m: MessageEvent) => {
-        try {
-          add([JSON.parse(m.data) as Ev]);
-        } catch {
-          /* not an event */
-        }
-      };
-      for (const k of ["message", "notice", "working"]) es.addEventListener(k, on as EventListener);
-      es.addEventListener("reset", () => void backfill());
-    };
-    void open();
-    const vis = () => document.visibilityState === "visible" && void open();
+      stream = openLiveStream({
+        url: (from) => {
+          const after = Math.max(from, last.current);
+          return `/api/g/stream?ping=1${after ? `&after=${after}` : ""}`;
+        },
+        kinds: ["message", "notice", "working", "reset"],
+        since: last.current,
+        onEvent: on,
+        onState: (live) => {
+          setConnected(live);
+          if (!live) void fetch("/api/g/me", { cache: "no-store" }).then((r) => r.status === 401 && location.assign("/g/login")).catch(() => {});
+        },
+        onReopen: () => void backfill(),
+      });
+    })();
     document.addEventListener("visibilitychange", vis);
+    window.addEventListener("online", online);
     return () => {
       closed = true;
-      es?.close();
+      stream?.close();
       document.removeEventListener("visibilitychange", vis);
+      window.removeEventListener("online", online);
     };
   }, [add, backfill]);
 

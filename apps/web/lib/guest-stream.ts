@@ -12,6 +12,11 @@ import type { GuestCaller } from "@/lib/guest-auth";
  * agent) within seconds.
  */
 export const RECHECK_MS = Number(process.env.GUEST_RECHECK_MS || 2000);
+/**
+ * A keep-alive to the browser at least this often, whatever the backend sends: the browser's stall check
+ * (lib/live-stream.ts, 40 s) watches the browser-to-web link and must not depend on the backend's own ping cadence.
+ */
+export const PING_MS = 15_000;
 
 /** Parses SSE text into frames; returns the frames and the unfinished rest. */
 export function parseFrames(buf: string): { frames: { event?: string; data: string; id?: string }[]; rest: string } {
@@ -44,7 +49,20 @@ export function filterEvent(e: GuestApiEvent, agents: Set<string>): string | nul
   return `${s.id != null ? `id: ${s.id}\n` : ""}event: ${s.kind}\ndata: ${JSON.stringify(s)}\n\n`;
 }
 
-export function guestStream(c: GuestCaller, since: string | null, signal: AbortSignal, allowed: () => string[] | null): Response {
+/**
+ * Where a (re)connect resumes: the later of `?after=` and Last-Event-ID. A browser's own reconnect keeps the URL it
+ * first opened (with the old `after`) and sends Last-Event-ID with the newest id it saw; `after` alone would replay
+ * everything in between again. Null = live only.
+ */
+export function resumePoint(after: string | null, lastEventId: string | null): string | null {
+  const ids = [after, lastEventId].filter((v): v is string => !!v && /^\d+$/.test(v)).map(Number);
+  return ids.length ? String(Math.max(...ids)) : null;
+}
+
+/** The keep-alive frame: with `ping` (`?ping=1`) an `event: ping` an EventSource sees (lib/live-stream.ts stall check). */
+export const keepAlive = (ping: boolean) => (ping ? "event: ping\ndata: {}\n\n" : ": ping\n\n");
+
+export function guestStream(c: GuestCaller, since: string | null, signal: AbortSignal, allowed: () => string[] | null, ping = false): Response {
   const enc = new TextEncoder();
   const ctrl = new AbortController();
   signal.addEventListener("abort", () => ctrl.abort());
@@ -60,16 +78,26 @@ export function guestStream(c: GuestCaller, since: string | null, signal: AbortS
           /* closed already */
         }
       };
-      out.enqueue(enc.encode(": connected\n\n"));
+      let wrote = Date.now();
+      const send = (text: string) => {
+        wrote = Date.now();
+        try {
+          out.enqueue(enc.encode(text));
+        } catch {
+          /* closed already */
+        }
+      };
+      send(": connected\n\n");
       let agents = allowed();
       if (!agents) return close();
       timer = setInterval(() => {
         agents = allowed();
-        if (!agents) close();
+        if (!agents) return close();
+        if (Date.now() - wrote >= PING_MS) send(keepAlive(ping));
       }, RECHECK_MS);
       const res = await guestBackendStream(c, since && /^\d+$/.test(since) ? since : null, ctrl.signal).catch(() => null);
       if (!res?.ok || !res.body) {
-        out.enqueue(enc.encode(`event: error\ndata: {"error":"backend unreachable"}\n\n`));
+        send(`event: error\ndata: {"error":"backend unreachable"}\n\n`);
         return close();
       }
       const reader = res.body.getReader();
@@ -93,7 +121,7 @@ export function guestStream(c: GuestCaller, since: string | null, signal: AbortS
               /* not an event */
             }
           }
-          out.enqueue(enc.encode(chunk || ": ping\n\n"));
+          send(chunk || keepAlive(ping));
         }
       } catch {
         /* aborted or the backend went away */
