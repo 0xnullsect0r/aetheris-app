@@ -4,7 +4,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { sendJson } from "@/components/api";
-import { applyControlEvent, parseControl, retryableStop, STOP_RETRIES, STOP_RETRY_MS, stopGaveUpText, stopResult, stopRetryText, type ControlState } from "@/lib/control";
+import { applyControlEvent, joinStop, parseControl, stopErrorText, stopGaveUpText, stopResult, stopWithRetry, type ControlState, type StopOutcome } from "@/lib/control";
 import type { AeEvent } from "@/lib/timeline";
 
 /**
@@ -28,6 +28,8 @@ export interface Controls {
   readNow: () => Promise<{ ok: boolean; text?: string; error?: string }>;
   refresh: () => Promise<void>;
 }
+
+type StopResult = { ok: boolean; text?: string; error?: string };
 
 const POLL_MS = 10_000;
 const ACK_MS = 8_000;
@@ -79,35 +81,76 @@ export function useControl(subscribe: ((fn: (e: AeEvent) => void) => () => void)
   }, [enabled, subscribe]);
   useEffect(() => () => void (ackTimer.current && clearTimeout(ackTimer.current)), []);
 
+  // The latest state for a pending stop's "did it already take effect?" check (a hold event while a retry waits).
+  const stateRef = useRef<ControlState | null>(null);
+  useEffect(() => void (stateRef.current = state), [state]);
+  // Aborted on unmount: a pending stop's retry loop ends and its in-flight request is cancelled (no requests from a
+  // page that is gone, no setState after unmount).
+  const life = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const ac = new AbortController();
+    life.current = ac;
+    return () => ac.abort();
+  }, []);
+  // One stop per target at a time: a second Stop (a double click, the header and the panel both) joins the pending
+  // one instead of starting a second retry loop.
+  const pending = useRef(new Map<string, { result: Promise<StopResult>; listeners: Set<(t: string) => void> }>());
+
   const run = useCallback(async <T,>(name: string, f: () => Promise<T>): Promise<T> => {
     setBusy(name);
     try {
       return await f();
     } finally {
-      setBusy(null);
+      if (!life.current?.signal.aborted) setBusy(null);
     }
   }, []);
   const err = (d: Record<string, unknown>) => String(d.error ?? "That didn't work.");
 
-  const hold = useCallback((action: "stop" | "resume", reason?: string, onRetry?: (text: string) => void) => run(`hold:${action}`, async () => {
-    const body = { action, ...(reason?.trim() ? { reason: reason.trim() } : {}) };
-    const r = action === "stop" ? await stopWithRetry("stop", body, onRetry) : { ...(await sendJson("/api/a/control/hold", body, "POST", POST_TIMEOUT_MS)), gaveUp: false };
-    if (r.gaveUp) return { ok: false, error: stopGaveUpText("stop") };
-    if (r.ok && r.data.hold) setState((s) => applyControlEvent(s, { hold: r.data.hold }));
-    void refresh();
-    // the control service answers 200 with ok: false when it could do nothing (its text says why)
-    if (!r.ok || r.data.ok === false) return { ok: false, error: typeof r.data.text === "string" && r.data.text ? r.data.text : err(r.data) };
-    return { ok: true, text: action === "stop" ? stopResult(r.data) : String(r.data.text ?? "") || "Resumed." };
-  }), [run, refresh]);
+  /** Runs a stop with retries, or joins the one already pending for the same target. */
+  const stopOnce = useCallback((what: "stop" | "stop-agents", body: unknown, onRetry: ((t: string) => void) | undefined, finish: (o: StopOutcome) => StopResult) => {
+    const url = what === "stop" ? "/api/a/control/hold" : "/api/a/control/stop-agents";
+    const h0 = stateRef.current?.hold;
+    // "stop" took effect when the hold went on after we started (or was re-set: a newer `since`).
+    const done = what === "stop" ? () => {
+      const h = stateRef.current?.hold;
+      return !!h?.active && (!h0?.active || (h.since ?? 0) > (h0.since ?? 0));
+    } : undefined;
+    return joinStop(pending.current, what, onRetry, (notify) => run(what === "stop" ? "hold:stop" : "stop-agents", async () => {
+      const signal = life.current?.signal;
+      return finish(await stopWithRetry(what, (s) => sendJson(url, body, "POST", POST_TIMEOUT_MS, s), { signal, done, onRetry: notify }));
+    }));
+  }, [run]);
 
-  const stopAll = useCallback((onRetry?: (text: string) => void) => run("stop-agents", async () => {
-    const r = await stopWithRetry("stop-agents", { confirm: true }, onRetry);
-    if (r.gaveUp) return { ok: false, error: stopGaveUpText("stop-agents") };
+  const hold = useCallback((action: "stop" | "resume", reason?: string, onRetry?: (text: string) => void): Promise<StopResult> => {
+    const body = { action, ...(reason?.trim() ? { reason: reason.trim() } : {}) };
+    if (action === "resume") return run("hold:resume", async () => {
+      const r = await sendJson("/api/a/control/hold", body, "POST", POST_TIMEOUT_MS, life.current?.signal);
+      if (r.ok && r.data.hold) setState((s) => applyControlEvent(s, { hold: r.data.hold }));
+      void refresh();
+      if (!r.ok || r.data.ok === false) return { ok: false, error: typeof r.data.text === "string" && r.data.text ? r.data.text : err(r.data) };
+      return { ok: true, text: String(r.data.text ?? "") || "Resumed." };
+    });
+    return stopOnce("stop", body, onRetry, (o) => {
+      if (o.kind === "cancelled") return { ok: false, error: "Cancelled." };
+      if (o.kind === "gave-up") return { ok: false, error: stopGaveUpText("stop") };
+      void refresh();
+      if (o.kind === "confirmed") return { ok: true, text: "Stopped: Aetheris is on hold (an earlier try got through)." };
+      if (o.ok && o.data.hold) setState((s) => applyControlEvent(s, { hold: o.data.hold }));
+      // the control service answers 200 with ok: false when it could do nothing (its text says why)
+      if (!o.ok || o.data.ok === false) return { ok: false, error: stopErrorText(o.status, o.data) };
+      return { ok: true, text: stopResult(o.data) };
+    });
+  }, [run, refresh, stopOnce]);
+
+  const stopAll = useCallback((onRetry?: (text: string) => void) => stopOnce("stop-agents", { confirm: true }, onRetry, (o) => {
+    if (o.kind === "cancelled") return { ok: false, error: "Cancelled." };
+    if (o.kind === "gave-up") return { ok: false, error: stopGaveUpText("stop-agents") };
     void refresh();
-    // ok: false with a text = the control service killed what it could but some processes are left: say so
-    if (r.ok && r.data.ok === false && typeof r.data.text === "string") return { ok: false, error: r.data.text };
-    return r.ok ? { ok: true, text: String(r.data.text ?? "") } : { ok: false, error: err(r.data) };
-  }), [run, refresh]);
+    if (o.kind === "confirmed") return { ok: true, text: "Stopped." };
+    // ok: false = the control service killed what it could but some processes are left (its text says so)
+    if (!o.ok || o.data.ok === false) return { ok: false, error: stopErrorText(o.status, o.data) };
+    return { ok: true, text: String(o.data.text ?? "") };
+  }), [refresh, stopOnce]);
 
   const readNow = useCallback(() => run("read-now", async () => {
     const r = await sendJson("/api/a/control/read-now", {}, "POST", POST_TIMEOUT_MS);
@@ -120,19 +163,6 @@ export function useControl(subscribe: ((fn: (e: AeEvent) => void) => () => void)
 
 /** The web server waits up to 25 s on the control service (lib/backend.ts CONTROL_TIMEOUT_MS); a little more here. */
 const POST_TIMEOUT_MS = 32_000;
-
-/** POST a stop; when it can't get through (unreachable, timed out, 502/504) say so via onRetry and try again every
- * 5 s, up to STOP_RETRIES times. Stops are safe to repeat. */
-async function stopWithRetry(what: "stop" | "stop-agents", body: unknown, onRetry?: (text: string) => void) {
-  const url = what === "stop" ? "/api/a/control/hold" : "/api/a/control/stop-agents";
-  for (let attempt = 1; ; attempt++) {
-    const r = await sendJson(url, body, "POST", POST_TIMEOUT_MS);
-    if (!retryableStop(r.status)) return { ...r, gaveUp: false };
-    if (attempt >= STOP_RETRIES) return { ...r, gaveUp: true };
-    onRetry?.(stopRetryText(what, r.status, attempt));
-    await new Promise((ok) => setTimeout(ok, STOP_RETRY_MS));
-  }
-}
 
 export const ControlContext = createContext<Controls | null>(null);
 export const useControls = () => useContext(ControlContext);
