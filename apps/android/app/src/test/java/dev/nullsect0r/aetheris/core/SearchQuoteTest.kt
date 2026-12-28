@@ -127,17 +127,19 @@ class TableAndWidgetTest {
         assertEquals(2, d.questions)
         assertEquals(listOf("a", "b"), d.running)
         assertEquals("2 questions", WidgetModel.questions(d))
-        assertEquals("2 working · a, b", WidgetModel.running(d))
-        assertEquals("2 working", WidgetModel.running(d, names = false))
+        assertEquals("2 running · a, b", WidgetModel.running(d))
+        assertEquals("2 running", WidgetModel.running(d, names = false))
         assertEquals(d, WidgetModel.decode(WidgetModel.encode(d)))
         assertFalse(WidgetModel.decode("garbage").paired)
         val quiet = WidgetModel.from(listOf(th("main")), WidgetQuestion("x", "x", "stale"), null, 1L)
         assertNull("no question waiting: none shown", quiet.newest)
         assertEquals("No questions", WidgetModel.questions(quiet))
         assertEquals("Nothing running", WidgetModel.running(quiet))
-        // Background work counts as working; an unknown state does not.
+        // Running is the one project status (core/ProjectStatus): between turns counts; background work without a
+        // run state, or an unknown worker state, is an alert and does not.
         val bg = listOf(
-            ThreadInfo("project:ci", title = "ci", worker = WorkerInfo(state = "background")),
+            ThreadInfo("project:ci", title = "ci", worker = WorkerInfo(state = "background"), run = dev.nullsect0r.aetheris.net.RunInfo("running", "", 1.0)),
+            ThreadInfo("project:bg", title = "bg", worker = WorkerInfo(state = "background")),
             ThreadInfo("project:new", title = "new", worker = WorkerInfo(state = "from-the-future")),
         )
         assertEquals(listOf("ci"), WidgetModel.from(bg, null, null, 1L).running)

@@ -66,19 +66,21 @@ class RunStateTest {
         assertSame(list, RunStates.withRun(list, "nobody", run))
     }
 
-    @Test fun widgetCountsProjectsByRunState() {
+    @Test fun widgetCountsProjectsByStatus() {
         val threads = listOf(
             ThreadInfo("main", "main", "Aetheris", run = RunInfo("running", "", 1.0)),   // main never counts
             ThreadInfo("project:a", run = RunInfo("running", "", 1.0)),
             ThreadInfo("project:b", run = RunInfo("running", "", 1.0)),
             ThreadInfo("project:c", run = RunInfo("compute", "No headroom.", 1.0)),
-            ThreadInfo("project:d", run = RunInfo("dreaming", "", 1.0)),                  // unknown: ignored
-            ThreadInfo("project:e"),                                                    // absent: ignored
+            ThreadInfo("project:d", run = RunInfo("dreaming", "", 1.0)),                  // unknown: ignored, so an alert
+            ThreadInfo("project:e"),                                                    // absent: an alert
         )
         val d = WidgetModel.from(threads, null, null, 0)
-        assertEquals("2 running · 1 no compute", WidgetModel.runSummary(d))
+        // a and b run (between turns); c is blocked; d (unknown run state) and e (nothing) are alerts
+        assertEquals(listOf("project:a", "project:b"), d.running.map { "project:$it" })
+        assertEquals("1 blocked · 2 alert", WidgetModel.runSummary(d))
         assertEquals(d, WidgetModel.decode(WidgetModel.encode(d)))
-        assertNull(WidgetModel.runSummary(WidgetModel.from(listOf(ThreadInfo("project:e")), null, null, 0)))   // older backend: no line
+        assertNull(WidgetModel.runSummary(WidgetModel.from(listOf(ThreadInfo("project:a", run = RunInfo("running", "", 1.0))), null, null, 0)))   // all running: no line
         assertNull(WidgetModel.runSummary(WidgetModel.decode("""{"paired":true}""")))                          // a saved widget from before
     }
 }

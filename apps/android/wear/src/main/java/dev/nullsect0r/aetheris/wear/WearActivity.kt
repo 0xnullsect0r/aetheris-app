@@ -112,6 +112,7 @@ import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import androidx.wear.input.RemoteInputIntentHelper
 import androidx.wear.remote.interactions.RemoteActivityHelper
+import dev.nullsect0r.aetheris.core.ProjectStatus
 import dev.nullsect0r.aetheris.core.Answers
 import dev.nullsect0r.aetheris.core.Attachment
 import dev.nullsect0r.aetheris.core.Freshness
@@ -425,34 +426,25 @@ private fun Dot(color: Color) {
     Canvas(Modifier.size(8.dp)) { drawCircle(color) }
 }
 
-private fun stateColor(s: String?): Color = when (s) {
-    "running" -> C.bright
-    "background" -> C.accent
-    "idle" -> C.ok
-    "exited", "stopped" -> C.danger
-    else -> C.paper
+private fun statusColor(tone: ProjectStatus.Tone): Color = when (tone) {
+    ProjectStatus.Tone.OK -> C.ok
+    ProjectStatus.Tone.INFO -> C.accent
+    ProjectStatus.Tone.WARN -> C.warn
+    ProjectStatus.Tone.MUTED -> C.label
+    ProjectStatus.Tone.DANGER -> C.danger
 }
 
-private fun runColor(tone: dev.nullsect0r.aetheris.core.RunStates.Tone): Color = when (tone) {
-    dev.nullsect0r.aetheris.core.RunStates.Tone.OK -> C.ok
-    dev.nullsect0r.aetheris.core.RunStates.Tone.INFO -> C.accent
-    dev.nullsect0r.aetheris.core.RunStates.Tone.WARN -> C.warn
-    dev.nullsect0r.aetheris.core.RunStates.Tone.IDLE -> C.paper
-    dev.nullsect0r.aetheris.core.RunStates.Tone.MUTED -> C.label
-    dev.nullsect0r.aetheris.core.RunStates.Tone.DANGER -> C.danger
-}
-
-/** A project's run state (WearModel.runChip): a dot and a short label, centred; the reason under it when [reason]. */
+/** A project's ONE status tag (core/ProjectStatus): a dot and the short label, centred; the detail under it. */
 @Composable
-private fun RunChip(c: WearModel.RunChip, reason: Boolean = true) {
-    val color = runColor(c.tone)
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = WearModel.runWords(c) }) {
+private fun StatusTag(s: ProjectStatus, detail: Boolean = true) {
+    val color = statusColor(s.tone)
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = WearModel.statusWords(s) }) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.background(C.ink3, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 2.dp)) {
             Dot(color)
             Spacer(Modifier.width(5.dp))
-            Text(c.label, color = color, fontSize = 12.sp, maxLines = 1)
+            Text(s.label, color = color, fontSize = 12.sp, maxLines = 1)
         }
-        if (reason && c.reason.isNotEmpty()) Text(c.reason, color = C.label, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp))
+        if (detail && s.detail.isNotEmpty()) Text(s.detail, color = C.label, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp))
     }
 }
 
@@ -514,29 +506,20 @@ private fun HomeScreen(onThread: (String) -> Unit, onQuestion: (String, String) 
 
 @Composable
 private fun ProjectButton(t: ThreadInfo, onLong: () -> Unit, onClick: () -> Unit) {
-    val state = WearModel.state(t)
+    // The one status tag (core/ProjectStatus) leads the secondary line, then what the worker is doing now.
+    val status = ProjectStatus.of(t)
     val step = WearModel.projectStep(t)
-    val questions = if (t.pendingQuestions > 0) "${t.pendingQuestions} question${if (t.pendingQuestions == 1) "" else "s"}" else null
-    // Running: what it's doing now ("pnpm test…") rather than the bare state.
-    val extra = listOfNotNull(step ?: state, questions).joinToString(" · ")
-    val run = WearModel.runChip(t)
     FilledTonalButton(
         onClick = onClick, onLongClick = onLong, onLongClickLabel = "Pause, resume or interrupt",
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = listOfNotNull(t.title.ifBlank { t.project ?: t.id }, state, step?.let { "now: $it" }, questions, run?.let { WearModel.runWords(it) }).joinToString(", ") },
-        icon = { Dot(stateColor(t.chipState)) },
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = listOfNotNull(t.title.ifBlank { t.project ?: t.id }, WearModel.statusWords(status), step?.let { "now: $it" }).joinToString(", ") },
         label = { Text(t.title.ifBlank { t.project ?: t.id }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        secondaryLabel = if (extra.isEmpty() && run == null) null else ({
-            // The run-state chip leads (a coloured dot and its short label), then what the worker is doing.
-            val base = when (t.chipState) { "running" -> C.bright; "background" -> C.label; else -> C.paper }
+        secondaryLabel = {
             val text = buildAnnotatedString {
-                if (run != null) {
-                    withStyle(SpanStyle(color = runColor(run.tone))) { append("\u25CF "); append(run.label) }
-                    if (extra.isNotEmpty()) append(" · ")
-                }
-                withStyle(SpanStyle(color = base)) { append(extra) }
+                withStyle(SpanStyle(color = statusColor(status.tone))) { append("\u25CF "); append(status.label) }
+                if (step != null) withStyle(SpanStyle(color = C.label)) { append(" · "); append(step) }
             }
             Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }),
+        },
     )
 }
 
@@ -632,7 +615,7 @@ private fun ThreadScreen(id: String, onQuestion: (String) -> Unit, onDictated: (
                 item(key = "header") {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                         Header(title)
-                        WearModel.runChip(info)?.let { RunChip(it) }
+                        WearModel.status(info)?.let { StatusTag(it) }
                         if (note != null) Text(note, color = C.label, fontSize = 12.sp, textAlign = TextAlign.Center)
                     }
                 }
@@ -1084,10 +1067,8 @@ private fun ProjectScreen(id: String, onOpen: () -> Unit, onDone: () -> Unit) {
         ScalingLazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item { Header(title) }
             if (t != null) {
-                WearModel.runChip(t)?.let { c -> item(key = "run") { RunChip(c) } }
-                item {
-                    Note(listOfNotNull(WearModel.state(t), WearModel.projectStep(t)).joinToString(" · ").ifEmpty { "No worker" }, if (t.running) C.bright else C.paper, 13)
-                }
+                WearModel.status(t)?.let { s -> item(key = "status") { StatusTag(s) } }
+                WearModel.projectStep(t)?.let { step -> item { Note(step, if (t.running) C.bright else C.paper, 13) } }
                 items(WearModel.controls(t), key = { it }) { action ->
                     FilledTonalButton(
                         onClick = { asking = action }, enabled = !busy, modifier = Modifier.fillMaxWidth(),

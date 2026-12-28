@@ -21,6 +21,7 @@ import dev.nullsect0r.aetheris.core.PairCode
 import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.TurnItem
 import dev.nullsect0r.aetheris.core.Receipts
+import dev.nullsect0r.aetheris.core.ProjectStatus
 import dev.nullsect0r.aetheris.core.RunStates
 import dev.nullsect0r.aetheris.core.Sender
 import dev.nullsect0r.aetheris.core.StaleTurns
@@ -175,11 +176,8 @@ object WearModel {
      */
     fun projectStep(t: ThreadInfo, nowS: Double = System.currentTimeMillis() / 1000.0): String? {
         val w = t.worker
-        // Background: "In background · cargo test, gh run watch" (calm, not a step in flight).
-        if (WorkerStatus.normalize(w?.state) == "background") {
-            val waiting = WorkerStatus.waitingOn(w)
-            return "In background · " + (if (waiting.isNotEmpty()) waiting.joinToString(", ") else WorkerStatus.backgroundLine(w, nowS).replaceFirstChar { it.lowercase() })
-        }
+        // Background: "Waiting on cargo test, gh run watch" (calm, not a step in flight; the status tag says the state).
+        if (WorkerStatus.normalize(w?.state) == "background") return WorkerStatus.backgroundLine(w, nowS)
         if (w?.state != "running") return null
         return activityStep(w.activity)
     }
@@ -240,9 +238,10 @@ object WearModel {
     fun projects(all: List<ThreadInfo>): List<ThreadInfo> =
         all.filter { !it.isMain && !it.archived }.sortedByDescending { it.pendingQuestions > 0 }
 
-    /** Agents working and questions waiting. */
+    /** Agents running (a project whose one status is working, between turns or restarting, core/ProjectStatus; the
+     *  main thread while its worker is busy) and questions waiting. */
     fun counts(all: List<ThreadInfo>): Pair<Int, Int> =
-        all.count { it.working && !it.archived } to all.filter { !it.archived }.sumOf { it.pendingQuestions }
+        all.count { !it.archived && if (it.isMain) it.working else ProjectStatus.of(it).running } to all.filter { !it.archived }.sumOf { it.pendingQuestions }
 
     /** The home header: "2 agents working · 1 question", or "All quiet"; then "· 58% week" when the budget is known. */
     fun summary(all: List<ThreadInfo>): String {
@@ -256,31 +255,11 @@ object WearModel {
         return head + week
     }
 
-    /** Words for a state. */
-    fun state(t: ThreadInfo): String? = when (val s = t.chipState) {
-        null -> null
-        "running" -> "Running"
-        "background" -> "Waiting"
-        "idle" -> "Idle"
-        "paused" -> "Paused"
-        "suspended" -> "Asleep"
-        "exited", "stopped" -> "Stopped"
-        else -> s.replaceFirstChar { it.uppercase() }
-    }
+    /** A project's one status tag (core/ProjectStatus); null for the main thread (it has none) or no thread. */
+    fun status(t: ThreadInfo?): ProjectStatus? = t?.takeIf { !it.isMain }?.let { ProjectStatus.of(it) }
 
-    /** A project's run-state chip on the watch: a coloured dot and a short label, the reason as secondary text. */
-    data class RunChip(val label: String, val reason: String, val tone: RunStates.Tone)
-
-    /** The run-state chip for a project thread (core/RunStates), or null: not a project, no `run` (older
-     *  backends) or a state the app doesn't know (never guessed). */
-    fun runChip(t: ThreadInfo?): RunChip? {
-        if (t?.kind != "project") return null
-        val r = RunStates.valid(t.run) ?: return null
-        return RunChip(RunStates.word(r.state), r.reason, RunStates.tone(r.state))
-    }
-
-    /** Spoken words for the chip: "run state no compute: The desktop has no headroom." */
-    fun runWords(c: RunChip): String = "run state ${c.label}" + if (c.reason.isNotEmpty()) ": ${c.reason}" else ""
+    /** Spoken words for the tag: "blocked · budget: Weekly budget at pace." */
+    fun statusWords(s: ProjectStatus): String = "${s.label}: ${s.detail}"
 
     /** The thread list after a live `run_state` event (the same list for any other event or no change). */
     fun withRunEvent(threads: List<ThreadInfo>, e: Event): List<ThreadInfo> {

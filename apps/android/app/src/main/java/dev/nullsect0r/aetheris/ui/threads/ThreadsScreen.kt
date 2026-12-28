@@ -46,7 +46,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -56,14 +55,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nullsect0r.aetheris.core.Folders
 import dev.nullsect0r.aetheris.core.Format
-import dev.nullsect0r.aetheris.core.RunStates
+import dev.nullsect0r.aetheris.core.ProjectStatus
 import dev.nullsect0r.aetheris.core.SystemEvents
 import dev.nullsect0r.aetheris.core.WorkerStatus
-import dev.nullsect0r.aetheris.core.WorkerWords
 import dev.nullsect0r.aetheris.data.Conn
 import dev.nullsect0r.aetheris.data.Repo
 import dev.nullsect0r.aetheris.net.ThreadInfo
-import dev.nullsect0r.aetheris.net.RunInfo
 import dev.nullsect0r.aetheris.ui.theme.Ae
 import dev.nullsect0r.aetheris.ui.theme.AeIcons
 import dev.nullsect0r.aetheris.ui.theme.AeType
@@ -246,58 +243,21 @@ private fun ConnLine(conn: Conn) {
 }
 
 @Composable
-fun stateColor(state: String?): Color = when (state) {
-    "running" -> Ae.c.accentBright
-    "background" -> Ae.c.paper
-    "idle" -> Ae.c.ok
-    "paused", "suspended" -> Ae.c.paper
-    "exited", "stopped" -> Ae.c.danger
-    else -> Ae.c.label
-}
-
-/** A state's chip: running pulses in the bright accent; background is calm (paper text, a slow accent dot). */
-@Composable
-fun StateChip(state: String, pulse: Boolean = true) {
-    val dot = if (state == "background") Ae.c.accent else stateColor(state)
-    Chip(WorkerWords.state(state), color = stateColor(state), dot = dot, pulse = pulse && (state == "running" || state == "background"), slow = state == "background")
-}
-
-@Composable
-fun runColor(state: String): Color = when (RunStates.tone(state)) {
-    RunStates.Tone.OK -> Ae.c.ok
-    RunStates.Tone.INFO -> Ae.c.accentBright
-    RunStates.Tone.WARN -> Ae.c.warn
-    RunStates.Tone.IDLE -> Ae.c.paper
-    RunStates.Tone.MUTED -> Ae.c.muted
-    RunStates.Tone.DANGER -> Ae.c.danger
-}
-
-/** A project's run state (core/RunStates): a small chip; its reason is the spoken description. Nothing when absent. */
-@Composable
-fun RunChip(run: RunInfo?, modifier: Modifier = Modifier) {
-    val r = RunStates.valid(run) ?: return
-    val c = runColor(r.state)
-    Chip(RunStates.word(r.state), modifier.semantics { contentDescription = "Run state ${RunStates.word(r.state)}${if (r.reason.isNotEmpty()) ": ${r.reason}" else ""}" }, color = c, dot = c)
-}
-
-@Composable
 private fun ThreadRow(t: ThreadInfo, now: Long, indent: Dp = 0.dp, onStop: (() -> Unit)? = null, onClick: () -> Unit) {
     val title = if (t.isMain) "Aetheris" else t.title.ifBlank { t.project ?: t.id }
-    val state = t.chipState
-    val run = if (t.kind == "project") RunStates.valid(t.run) else null
+    // the project's one status tag (core/ProjectStatus); the main thread has none
+    val status = if (t.isMain) null else ProjectStatus.of(t)
     val time = t.last?.ts?.let { Format.relative(it, now) }.orEmpty()
-    // Running or in the background: what it's doing, in place of the last message.
-    val status = if (t.isMain || t.archived || t.paused) null else WorkerStatus.rowLine(t.worker, now / 1000.0)
-    val preview = status
+    // A turn in flight: what it's doing, in place of the last message (the tag carries the state itself).
+    val doing = if (status?.kind == ProjectStatus.Kind.WORKING) WorkerStatus.plain(t.worker?.activity).ifEmpty { null } else null
+    val preview = doing
         ?: SystemEvents.listPreview(t.last?.preview)?.takeIf { it.isNotBlank() }
         ?: t.worker?.activity?.takeIf { it.isNotBlank() }
         ?: if (t.isMain) "Your conversation with Aetheris" else "No messages yet"
     val spoken = buildString {
         append(title)
-        if (!t.isMain && state != null) append(", ${WorkerWords.state(state)}")
-        run?.let { append(", run state ${RunStates.word(it.state)}"); if (it.reason.isNotEmpty()) append(": ${it.reason}") }
+        status?.let { append(", ${it.label}: ${it.detail}") }
         if (t.sharedWith.isNotEmpty()) append(", shared with ${t.sharedWith.joinToString()}")
-        if (t.pendingQuestions > 0) append(", ${t.pendingQuestions} question${if (t.pendingQuestions == 1) "" else "s"} waiting")
         if (time.isNotEmpty()) append(", $time")
         append(". $preview")
     }
@@ -316,36 +276,19 @@ private fun ThreadRow(t: ThreadInfo, now: Long, indent: Dp = 0.dp, onStop: (() -
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                         Text(title, style = AeType.name, color = Ae.c.bone, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        if (!t.isMain && state != null) {
+                        if (status != null) {
                             Spacer(Modifier.width(8.dp))
-                            StateChip(state)
-                        }
-                        if (run != null) {
-                            Spacer(Modifier.width(6.dp))
-                            RunChip(run)
+                            StatusTag(status)
                         }
                     }
                     if (time.isNotEmpty()) { Spacer(Modifier.width(8.dp)); Text(time, style = AeType.monoSmall, color = Ae.c.label) }
                 }
                 Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        preview.lineSequence().firstOrNull().orEmpty(), style = AeType.small,
-                        color = when (state) { "running" -> if (status != null) Ae.c.accentBright else Ae.c.paper; "background" -> if (status != null) Ae.c.label else Ae.c.paper; else -> Ae.c.paper },
-                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                    )
-                    if (t.pendingQuestions > 0) {
-                        Spacer(Modifier.width(10.dp))
-                        Box(Modifier.background(Ae.c.accent).padding(horizontal = 7.dp, vertical = 2.dp)) {
-                            Text("${t.pendingQuestions}?", style = AeType.labelBold, color = Ae.c.ink)
-                        }
-                    }
-                }
-                // why it isn't running (compute, budget, paused, held, a violation): the run state's reason, under the preview
-                if (run != null && run.reason.isNotEmpty() && run.state != "running" && run.state != "archived") {
-                    Spacer(Modifier.height(2.dp))
-                    Text(run.reason, style = AeType.monoSmall, color = runColor(run.state), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+                Text(
+                    preview.lineSequence().firstOrNull().orEmpty(), style = AeType.small,
+                    color = if (doing != null) Ae.c.accentBright else Ae.c.paper,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         // a running agent: its own Stop on the row

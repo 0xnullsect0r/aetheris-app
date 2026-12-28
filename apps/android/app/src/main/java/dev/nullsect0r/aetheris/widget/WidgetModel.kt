@@ -7,7 +7,7 @@ import dev.nullsect0r.aetheris.core.Event
 import dev.nullsect0r.aetheris.core.Item
 import dev.nullsect0r.aetheris.core.QuestionItem
 import dev.nullsect0r.aetheris.core.Quotes
-import dev.nullsect0r.aetheris.core.RunStates
+import dev.nullsect0r.aetheris.core.ProjectStatus
 import dev.nullsect0r.aetheris.net.ThreadInfo
 import kotlinx.serialization.Serializable
 
@@ -25,7 +25,7 @@ data class WidgetData(
     val updatedAt: Long = 0,
     /** Which thread state [newest] was read for ("<thread>#<pending>#<last event>"): re-read only when it changes. */
     val newestFor: String? = null,
-    /** How many live projects are in each run state (core/RunStates); empty on older backends. */
+    /** How many live projects are blocked or in alert (core/ProjectStatus: "blocked", "alert"); running ones are [running]. */
     val runs: Map<String, Int> = emptyMap(),
 )
 
@@ -51,20 +51,23 @@ object WidgetModel {
         return WidgetData(
             paired = true,
             questions = live.sumOf { it.pendingQuestions },
-            // Working: a turn in flight or background work (docs/protocol.md, worker.state).
-            running = live.filter { it.working }.map { it.title.ifBlank { it.project ?: it.id.removePrefix("project:") } },
+            // Running: a project's one status says working, between turns or restarting (core/ProjectStatus); the main
+            // thread has no status and counts while its worker is busy.
+            running = live.filter { if (it.isMain) it.working else ProjectStatus.of(it).running }.map { it.title.ifBlank { it.project ?: it.id.removePrefix("project:") } },
             newest = newest.takeIf { live.any { it.pendingQuestions > 0 } },
             updatedAt = now,
             newestFor = newestFor,
-            runs = live.filter { it.kind == "project" }.mapNotNull { RunStates.valid(it.run)?.state }.groupingBy { it }.eachCount(),
+            runs = live.filter { !it.isMain }.map { ProjectStatus.of(it).kind }
+                .mapNotNull { when (it) { ProjectStatus.Kind.BLOCKED -> "blocked"; ProjectStatus.Kind.ALERT -> "alert"; else -> null } }
+                .groupingBy { it }.eachCount(),
         )
     }
 
-    private val RUN_ORDER = listOf("running", "starting", "compute", "budget", "violation", "held", "paused", "archived")
+    private val RUN_ORDER = listOf("blocked", "alert")
 
-    /** "3 running · 1 no compute" from the projects' run states; null when no project has one (an older backend). */
+    /** "1 blocked · 2 alert": the projects that aren't running; null when every project runs. */
     fun runSummary(d: WidgetData): String? =
-        RUN_ORDER.mapNotNull { s -> d.runs[s]?.takeIf { it > 0 }?.let { "$it ${RunStates.word(s)}" } }.joinToString(" · ").ifEmpty { null }
+        RUN_ORDER.mapNotNull { s -> d.runs[s]?.takeIf { it > 0 }?.let { "$it $s" } }.joinToString(" · ").ifEmpty { null }
 
     /** "1 question", "3 questions", "No questions". */
     fun questions(d: WidgetData) = when (d.questions) {
@@ -73,11 +76,11 @@ object WidgetModel {
         else -> "${d.questions} questions"
     }
 
-    /** "2 working · lapboard, aetheris-app", "Nothing running". */
+    /** "2 running · lapboard, aetheris-app", "Nothing running". */
     fun running(d: WidgetData, names: Boolean = true) = when {
         d.running.isEmpty() -> "Nothing running"
-        !names -> "${d.running.size} working"
-        else -> "${d.running.size} working · " + d.running.take(3).joinToString(", ") + if (d.running.size > 3) " +${d.running.size - 3}" else ""
+        !names -> "${d.running.size} running"
+        else -> "${d.running.size} running · " + d.running.take(3).joinToString(", ") + if (d.running.size > 3) " +${d.running.size - 3}" else ""
     }
 
     fun encode(d: WidgetData): String = Event.json.encodeToString(WidgetData.serializer(), d)
