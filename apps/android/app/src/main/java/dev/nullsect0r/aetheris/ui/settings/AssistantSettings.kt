@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.nullsect0r.aetheris.assistant.AetherisVoiceService
 import dev.nullsect0r.aetheris.assistant.AssistActivity
+import dev.nullsect0r.aetheris.core.assistant.Closing
+import dev.nullsect0r.aetheris.assistant.Conversation as AssistConversation
 import dev.nullsect0r.aetheris.ui.theme.Ae
 import dev.nullsect0r.aetheris.ui.theme.AeType
 import dev.nullsect0r.aetheris.ui.theme.SecondaryButton
@@ -110,6 +112,10 @@ fun AssistantSettings(demo: Boolean) {
             }, Modifier.fillMaxWidth())
         }
         PauseChoice()
+        FollowUpChoice()
+        CueSwitches()
+        ClosingPhrases()
+        VoicePicker()
         PhonePermissions()
         Spacer(Modifier.height(12.dp))
         // What the assistant did and why a conversation ended, to send to Aetheris when something goes wrong.
@@ -163,6 +169,83 @@ private fun PauseChoice() {
                 pause = ms; dev.nullsect0r.aetheris.data.Repo.prefs.assistantPauseMs = ms
             }, Modifier.weight(1f), color = if (on) Ae.c.accentBright else Ae.c.label)
         }
+    }
+}
+
+/** How long it keeps listening after it answers before the conversation ends by itself (5 s more after a question). */
+@Composable
+private fun FollowUpChoice() {
+    var ms by remember { mutableStateOf(dev.nullsect0r.aetheris.data.Repo.prefs.assistantFollowUpMs) }
+    Spacer(Modifier.height(16.dp))
+    Text("Keep listening after it answers", style = AeType.bodyStrong, color = Ae.c.bone)
+    Text("How long Aetheris waits for you to say something else before it closes. After a question it waits ${AssistConversation.ASKED_EXTRA_MS / 1000} s longer.", style = AeType.small, color = Ae.c.paper)
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        AssistConversation.FOLLOW_UPS.forEach { (v, label) ->
+            val on = ms == v
+            TextAction("${if (on) "● " else ""}$label (${v / 1000} s)", {
+                ms = v; dev.nullsect0r.aetheris.data.Repo.prefs.assistantFollowUpMs = v
+            }, Modifier.weight(1f), color = if (on) Ae.c.accentBright else Ae.c.label)
+        }
+    }
+}
+
+/** The chimes and the vibrations on listening, heard and closed. */
+@Composable
+private fun CueSwitches() {
+    val prefs = dev.nullsect0r.aetheris.data.Repo.prefs
+    var sounds by remember { mutableStateOf(prefs.assistantSounds) }
+    var haptics by remember { mutableStateOf(prefs.assistantHaptics) }
+    Spacer(Modifier.height(8.dp))
+    dev.nullsect0r.aetheris.ui.theme.SwitchRow("Sounds", "A short chime when it starts listening, hears you, and closes.", sounds, { sounds = it; prefs.assistantSounds = it })
+    dev.nullsect0r.aetheris.ui.theme.SwitchRow("Haptics", "A light vibration at the same moments (follows the phone's touch feedback setting).", haptics, { haptics = it; prefs.assistantHaptics = it })
+}
+
+/** The phrases that end a conversation on their own: the built-in ones (each can be turned off) and your own. */
+@Composable
+private fun ClosingPhrases() {
+    val prefs = dev.nullsect0r.aetheris.data.Repo.prefs
+    var custom by remember { mutableStateOf(prefs.closingCustom) }
+    var off by remember { mutableStateOf(prefs.closingOff) }
+    var showDefaults by remember { mutableStateOf(false) }
+    Spacer(Modifier.height(16.dp))
+    Text("Closing phrases", style = AeType.bodyStrong, color = Ae.c.bone)
+    Text("Saying one of these on its own (\"that's all\", \"thanks\") ends the conversation.", style = AeType.small, color = Ae.c.paper)
+    Spacer(Modifier.height(8.dp))
+    dev.nullsect0r.aetheris.ui.theme.AeTextField("Your own phrases", custom, { custom = it; prefs.closingCustom = it },
+        Modifier.fillMaxWidth(), hint = "Separate them with commas or new lines.", placeholder = "over and out, ta")
+    TextAction(if (showDefaults) "Hide built-in phrases" else "Built-in phrases (${Closing.DEFAULTS.size - off.size} of ${Closing.DEFAULTS.size} on)", { showDefaults = !showDefaults })
+    if (showDefaults) Closing.DEFAULTS.forEach { p ->
+        dev.nullsect0r.aetheris.ui.theme.SwitchRow("“$p”", null, p !in off, { on ->
+            off = if (on) off - p else off + p; prefs.closingOff = off
+        })
+    }
+}
+
+/**
+ * The assistant's voice, from the brain's `GET voices` (docs/PLAN-ASSISTANT.md, M4). Until the brain lists voices
+ * this says the voice is set on the server.
+ */
+@Composable
+private fun VoicePicker() {
+    val prefs = dev.nullsect0r.aetheris.data.Repo.prefs
+    var list by remember { mutableStateOf<dev.nullsect0r.aetheris.core.assistant.Voices.List?>(null) }
+    var picked by remember { mutableStateOf(prefs.assistantVoice) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.nullsect0r.aetheris.data.Repo.voiceApi(false)?.voices() }
+    }
+    Spacer(Modifier.height(16.dp))
+    Text("Voice", style = AeType.bodyStrong, color = Ae.c.bone)
+    val l = list
+    if (l == null) { Text("Set on the server.", style = AeType.small, color = Ae.c.paper); return }
+    val current = picked.ifBlank { l.current.orEmpty() }
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        l.voices.forEach { v ->
+            val on = v.id == current
+            TextAction("${if (on) "● " else ""}${v.name}${v.provider?.let { " ($it)" } ?: ""}", {
+                picked = v.id; prefs.assistantVoice = v.id
+            }, color = if (on) Ae.c.accentBright else Ae.c.label)
+        }
+        if (picked.isNotBlank()) TextAction("Use the server's default", { picked = ""; prefs.assistantVoice = "" }, color = Ae.c.label)
     }
 }
 

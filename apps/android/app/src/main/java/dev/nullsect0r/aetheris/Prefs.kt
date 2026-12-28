@@ -106,6 +106,36 @@ class Prefs(context: Context) {
         get() = p.getInt("assistantPauseMs", dev.nullsect0r.aetheris.core.assistant.Endpointer.DEFAULT_PAUSE_MS)
         set(v) = p.edit().putInt("assistantPauseMs", v).apply()
 
+    /** Settings → Voice → Haptics: a short vibration when it starts listening, hears you, and closes. */
+    var assistantHaptics: Boolean
+        get() = p.getBoolean("assistantHaptics", true)
+        set(v) = p.edit().putBoolean("assistantHaptics", v).apply()
+
+    /** Settings → Voice → Sounds: the listening / heard / closed chimes. */
+    var assistantSounds: Boolean
+        get() = p.getBoolean("assistantSounds", true)
+        set(v) = p.edit().putBoolean("assistantSounds", v).apply()
+
+    /** Settings → Voice → Keep listening after it answers (ms); after a question it waits FOLLOW_UP_ASKED_EXTRA_MS more. */
+    var assistantFollowUpMs: Int
+        get() = p.getInt("assistantFollowUpMs", dev.nullsect0r.aetheris.assistant.Conversation.FOLLOW_UP_MS)
+        set(v) = p.edit().putInt("assistantFollowUpMs", v).apply()
+
+    /** Settings → Voice → Closing phrases: the user's own (comma- or line-separated text). */
+    var closingCustom: String
+        get() = p.getString("closingCustom", "") ?: ""
+        set(v) = p.edit().putString("closingCustom", v).apply()
+
+    /** Settings → Voice → Closing phrases: the built-in phrases turned off. */
+    var closingOff: Set<String>
+        get() = p.getStringSet("closingOff", null)?.toSet() ?: emptySet()
+        set(v) = p.edit().putStringSet("closingOff", v.toSet()).apply()
+
+    /** Settings → Voice → Voice: the assistant voice id picked from GET voices ("" = the brain's own choice). */
+    var assistantVoice: String
+        get() = p.getString("assistantVoice", "") ?: ""
+        set(v) = p.edit().putString("assistantVoice", v).apply()
+
     /** The first-run "Which projects matter most?" card: hidden until this time (ms) after "Not now". */
     var priorityNudgeHiddenUntil: Long
         get() = p.getLong("priorityNudgeHiddenUntil", 0)

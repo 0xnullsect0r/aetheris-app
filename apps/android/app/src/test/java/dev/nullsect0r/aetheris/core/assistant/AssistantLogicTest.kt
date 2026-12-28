@@ -336,3 +336,14 @@ class WakeNameTest {
         assertFalse(WakeName.isOnlyName(""))
     }
 }
+
+class FollowUpWindowTest {
+    @Test fun questionAddsFiveSeconds() {
+        val c = dev.nullsect0r.aetheris.assistant.Conversation
+        assertEquals(7_000, c.followUpMs(asked = false, setting = 7_000))
+        assertEquals(12_000, c.followUpMs(asked = true, setting = 7_000))
+        assertEquals(9_000, c.followUpMs(asked = true, setting = 4_000))
+        assertEquals(2_000, c.followUpMs(asked = false, setting = 0))    // a bad stored value can't make it hang up at once
+        assertTrue(c.FOLLOW_UPS.any { it.first == c.FOLLOW_UP_MS })
+    }
+}

@@ -3,7 +3,7 @@
 > Ari asked for this plan as `docs/PLAN-ASSISTANT.md` (moved here from `PLAN.md` by the builder's first commit).
 > Status: **APPROVED, BUILDING** (Ari's go 2026-12-22 19:14). M0 done (results below); M1 shipped in v0.5.8-v0.5.11;
 > M2 hands-free "Aetheris" in v0.5.12-v0.5.13 (GitHub build); the wake model is being retrained on Ari's voice. Ari answered the questions (see "Ari's answers" at the end).
-> M3 phone actions shipped. M4 is partly done: see "M4 status (audited 2026-12-27)" under Milestones for what is
+> M3 phone actions shipped. M4 is done on the app side (the voice picker waits on a brain endpoint; Play items are owner-only): see "M4 status (audited 2026-12-27)" under Milestones for what is
 > in the code and what is still open. Hands-free stays GitHub-build-only for now (decision there).
 > The build starts on Ari's go with **M0 (the spike on his real phone)**. M1 onward goes ahead as planned
 > unless the spike report changes a decision. Wake-word results can only change M2, never the others.
@@ -340,19 +340,28 @@ Checked against the code. Paths are under `apps/android/app/src/` unless they st
 
 | M4 item | State | Where |
 |---|---|---|
-| Earcons | **Partly.** Three system tones (listening, heard, closed); real earcon sounds still **open**. | `main/java/…/assistant/Earcons.kt` |
-| Haptics | **Open.** The assistant doesn't vibrate on listening/heard/closed (the only vibration in the app is in the chat screen). | — |
+| Earcons | **Done** (2026-12-28). Chimes synthesized in code (two-note sine, soft attack, decay to silence; rising = listening, one note = heard, falling = closed), static `AudioTrack` on `USAGE_ASSISTANCE_SONIFICATION`; setting "Sounds" (default on). Synthesis is a pure function with unit tests. | `main/java/…/assistant/Earcons.kt`, `apps/android/shared/src/main/kotlin/…/core/assistant/EarconSynth.kt`, `apps/android/shared/src/test/kotlin/…/core/assistant/AssistantM4Test.kt` |
+| Haptics | **Done** (2026-12-28). `EFFECT_TICK` on listening, `EFFECT_CLICK` on heard, `EFFECT_DOUBLE_CLICK` on closed; setting "Haptics" (default on); silent when the system's touch feedback is off. `VIBRATE` in the main manifest. | `main/java/…/assistant/Haptics.kt`, `Conversation.kt`, `main/AndroidManifest.xml` |
 | Orb animation | **Done.** Ring follows the mic level while listening, breathes while thinking, glows while speaking. | `main/java/…/assistant/AssistUi.kt` (`Orb`) |
 | Quick Settings tile | **Done** (2026-12-27). Phone tile "Aetheris": tap starts a voice turn (overlay or voice sheet, also over the lock screen); lit while hands-free is on (GitHub build); Play build: "Tap to talk", never lit; not paired / demo: opens the app (after unlock). State logic is a pure function with unit tests. | `main/java/…/assistant/VoiceTile.kt`, `main/AndroidManifest.xml` (`VoiceTileService`), `test/java/…/core/assistant/VoiceTileStateTest.kt` |
 | "Fallback voice" indicator | **Done.** The brain's `fallback` flag (or the phone speaking itself) sets the sheet's note "Fallback voice". | `main/java/…/assistant/SpeechOut.kt` (`fallbackVoice`), `Conversation.kt` |
-| Settings: assistant voice picker (ElevenLabs voices from the brain) | **Open.** No picker in the app and no voices endpoint used; the voice is the brain's config (George by default). Needs a brain endpoint listing voices + a profile setter first. | — |
-| Settings: follow-up window | **Open** as a setting. Fixed at 7 s (12 s after a question): `FOLLOW_UP_MS` / `ASKED_FOLLOW_UP_MS` in `Conversation.kt`. The related "Pause before it answers" (0.9/1.3/2 s) is a setting. | `main/java/…/ui/settings/AssistantSettings.kt` (`PauseChoice`) |
-| Settings: closing phrases | **Open** as a setting. Fixed list in the shared matcher. | `apps/android/shared/src/main/kotlin/…/core/assistant/Closing.kt` |
+| Settings: assistant voice picker (ElevenLabs voices from the brain) | **App side done** (2026-12-28); **needs the brain's `GET /app/v1/voices` and the tts `voice` field.** Settings → Voice → Voice asks `GET /api/a/voices` (web proxy allowlist: `voices`, GET, `status` scope); on any failure it shows "Set on the server". A picked id is sent as `"voice"` in every `POST tts` body. Parsing unit-tested. Spec below. | `apps/android/shared/src/main/kotlin/…/core/assistant/Voices.kt`, `apps/android/shared/src/main/kotlin/…/net/Api.kt` (`voices`, `ttsProfile`), `main/java/…/ui/settings/AssistantSettings.kt` (`VoicePicker`), `main/java/…/assistant/SpeechOut.kt`, `apps/web/lib/backend.ts` |
+| Settings: follow-up window | **Done** (2026-12-28). "Keep listening after it answers": 4 / 7 / 12 s (7 default); 5 s more after a question (`ASKED_EXTRA_MS`). Pure `followUpMs` with a unit test. | `main/java/…/ui/settings/AssistantSettings.kt` (`FollowUpChoice`), `main/java/…/assistant/Conversation.kt` (`FOLLOW_UPS`, `followUpMs`), `main/java/…/Prefs.kt` |
+| Settings: closing phrases | **Done** (2026-12-28). The fixed list is `Closing.DEFAULTS`; Settings → Voice → Closing phrases adds your own (comma- or line-separated) and turns single defaults off; the matcher takes `Closing.effective(custom, off)`. Unit tests with custom phrases. | `apps/android/shared/src/main/kotlin/…/core/assistant/Closing.kt`, `main/java/…/ui/settings/AssistantSettings.kt` (`ClosingPhrases`), `apps/android/shared/src/test/kotlin/…/core/assistant/AssistantM4Test.kt` |
 | Play: data safety update | **Open, owner-only** (Play Console). | — |
 | Play: microphone FGS declaration + demo video | **Deferred** (decision below): the Play build has no wake word. | `play/AndroidManifest.xml`, `play/java/…/assistant/wake/WakeWord.kt` |
 | Play: `READ_CONTACTS` / `CALL_PHONE` declarations | **Open, owner-only** if Play asks for them in review. SMS sending is GitHub-only (Play opens Messages pre-filled). | `github/java/…/assistant/actions/Sms.kt`, `play/…/Sms.kt` |
 | Release through the closed test (`alpha`) | Ongoing: every `v*` tag goes to `alpha` (the Play build without hands-free). | CI |
 | `docs/assistant.md`, protocol docs, README | **Done.** | `docs/assistant.md`, `docs/wakeword.md`, `docs/protocol.md` ("Voice assistant", "Surfaces", "Device channel"), `README.md` |
+
+**Brain side still open: voices.** Spec for the backend (the phone already speaks it):
+
+- `GET /app/v1/voices` (proxied as `GET /api/a/voices`, `status` scope) →
+  `{"voices": [{"id": "JBFqnCBsd6RMkjVDRZzb", "name": "George", "provider": "elevenlabs"}, …], "current": "JBFqnCBsd6RMkjVDRZzb"}`.
+  `id` is what the provider needs; `name` is shown; `provider` optional; `current` = the assistant profile's voice
+  today. 404 or an empty list = no picker on the phone.
+- `POST /app/v1/tts` accepts an optional `"voice": id` next to `text` and `profile`: speak this turn in that
+  voice if it is one of the listed ones, else ignore it (never an error). The fallback chain is unchanged.
 
 **Decision (2026-12-27): hands-free stays GitHub-build-only for now.** An always-on wake word needs a
 `microphone` foreground service, and Google Play requires a foreground-service declaration for it in the Play

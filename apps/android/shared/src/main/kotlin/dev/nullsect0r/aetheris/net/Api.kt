@@ -226,14 +226,20 @@ class Api(private val server: String, private val token: String = "", private va
      * POST tts with a voice profile (docs/protocol.md, "Voice assistant"): the assistant's own voice. The answer
      * says which provider spoke and whether it was the fallback.
      */
-    fun ttsProfile(text: String, profile: String = "assistant"): SpokenAudio {
-        val r = req(url("api", "a", "tts")).header("accept", "audio/mpeg, audio/ogg").post(body(buildJsonObject { put("text", text); put("profile", profile) })).build()
+    fun ttsProfile(text: String, profile: String = "assistant", voice: String? = null): SpokenAudio {
+        val r = req(url("api", "a", "tts")).header("accept", "audio/mpeg, audio/ogg").post(body(buildJsonObject {
+            put("text", text); put("profile", profile); if (!voice.isNullOrBlank()) put("voice", voice)
+        })).build()
         client.newCall(r).execute().use { res ->
             if (!res.isSuccessful) throw error(res.code, res.body?.string().orEmpty())
             return SpokenAudio(res.body?.bytes() ?: ByteArray(0), res.header("content-type") ?: "audio/mpeg",
                 res.header("x-aetheris-voice-provider").orEmpty(), res.header("x-aetheris-voice-fallback") == "1" || res.header("x-aetheris-voice-fallback") == "true")
         }
     }
+
+    /** GET voices: the assistant's voices to pick from, or null when the brain doesn't list them (yet). */
+    fun voices(): dev.nullsect0r.aetheris.core.assistant.Voices.List? =
+        runCatching { dev.nullsect0r.aetheris.core.assistant.Voices.parse(text(req(url("api", "a", "voices")).get().build())) }.getOrNull()
 
     /** POST stt?profile=… with a clip (WAV from the assistant) → the transcript. */
     fun sttRequest(audio: ByteArray, mime: String = "audio/wav", profile: String? = "assistant"): Request =

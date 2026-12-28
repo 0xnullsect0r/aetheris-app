@@ -12,6 +12,8 @@ describe("only the app protocol is forwarded", () => {
     expect(forwardPath(["threads", "main", "messages"], "POST")).toBe("threads/main/messages");
     expect(forwardPath(["questions", "q1", "answer"], "POST")).toBe("questions/q1/answer");
     expect(forwardPath(["stream"], "GET")).toBe("stream");
+    expect(forwardPath(["voices"], "GET")).toBe("voices");
+    expect(forwardPath(["voices"], "POST")).toBe(null);
   });
   it("refuses other methods, paths and traversal", () => {
     expect(forwardPath(["threads", "main", "messages"], "GET")).toBeNull();

@@ -62,6 +62,8 @@ const ROUTES: [RegExp, string, Scope | "device"][] = [
   [/^questions\/[^/]+\/answer$/, "POST", "chat"],
   [/^stream$/, "GET", "status"],
   [/^tts$/, "POST", "chat"],
+  // The assistant's voices to pick from (docs/PLAN-ASSISTANT.md, M4): the phone's voice picker.
+  [/^voices$/, "GET", "status"],
   [/^stt$/, "POST", "chat"],
   [/^attachments$/, "POST", "chat"],
   [/^attachments\/att_[0-9a-f]{8,64}$/, "GET", "status"],

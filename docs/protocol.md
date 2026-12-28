@@ -394,7 +394,7 @@ Agents attaching images:
 ### Voice
 
 `POST tts` `{"text": "…"}` → `audio/ogg` (Opus; clients should also accept `audio/mpeg`), using the backend's configured voice
-(ElevenLabs or local). `404` when voice is off on the backend. Clients only call it when the
+(ElevenLabs or local). Optional `"voice": id` (one from `GET voices`, planned: docs/PLAN-ASSISTANT.md, M4) asks for that voice; unknown ids are ignored. `404` when voice is off on the backend. Clients only call it when the
 owner turned voice replies on in the app's settings (off by default).
 
 With `"profile": "assistant"` (the voice assistant) the backend speaks in the assistant's own voice
@@ -508,7 +508,7 @@ token is not owner power: it carries **scopes**, checked by the web server on ev
 
 | Scope | Allows | Default |
 |---|---|---|
-| `status` | `info`, `status`, `threads`, `threads/{id}/events`, `search`, `stream`, `usage` (GET), `attachments/{id}` (GET), `GET /api/settings` | yes |
+| `status` | `info`, `status`, `threads`, `threads/{id}/events`, `search`, `stream`, `usage` (GET), `attachments/{id}` (GET), `voices` (GET), `GET /api/settings` | yes |
 | `chat` | `threads/{id}/messages`, `threads/{id}/control`, `questions/{id}/answer`, `attachments` (POST), `tts`, `stt`, `usage` (POST), `usage/priority`, `PUT /api/settings`, `/api/device/pair-code` | yes |
 | `notify` | `/api/device/push`; `notify` requests on the device channel | yes |
 | `exec` | `exec` and `open_url` requests on the device channel | **no**: granted per device |

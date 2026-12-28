@@ -40,11 +40,23 @@ actions, switch on **Phone actions** for the phone on the website (**Settings �
    by playback position for the brain's voice and by the phone voice's word callbacks otherwise, a whole word at a
    time (`core/assistant/Reveal.kt`). Nothing shows before the voice starts, and the text stops where the voice
    stops (talking over it, closing).
-7. **Follow-up.** After the reply it listens again for 7 s, or 12 s with a short tone if the reply ended with a
-   question, using the room level it measured before (right after the reply the room still echoes). Silence,
+7. **Follow-up.** After the reply it listens again for 7 s (**Settings → Voice → Keep listening after it answers**:
+   4, 7 or 12 s), 5 s longer with the listening chime if the reply ended with a question, using the room level it measured before (right after the reply the room still echoes). Silence,
    "that's all" / "thanks" / "never mind" / "stop" / "goodbye", the brain's `voice end`, or a tap outside the sheet
-   (not in its first 1.5 s) close it. "Open in app" (or the brain's `voice open_thread`) unlocks if needed and opens
+   (not in its first 1.5 s) close it. The closing phrases are **Settings → Voice → Closing phrases**: the built-in
+   ones (each can be turned off) plus your own, comma- or line-separated (`core/assistant/Closing.kt`). "Open in app" (or the brain's `voice open_thread`) unlocks if needed and opens
    the thread.
+
+**Cues and settings** (Settings → Voice, `ui/settings/AssistantSettings.kt`):
+
+- **Sounds** (on by default): chimes synthesized on the phone (`core/assistant/EarconSynth.kt`, played by
+  `assistant/Earcons.kt` on the sonification usage): rising when it starts listening, one soft note when it heard
+  you, falling when it closes.
+- **Haptics** (on by default): a tick, a click and a double click at the same moments (`assistant/Haptics.kt`);
+  nothing when the phone's touch feedback is off.
+- **Pause before it answers**, **Keep listening after it answers** and **Closing phrases** (above).
+- **Voice**: when the brain lists voices (`GET /api/a/voices`), pick one; the phone sends it as `"voice"` in each
+  `POST tts`. Until then it reads "Set on the server".
 
 Failures stay on the sheet with the reason and **Try again** (speech recognition failed, couldn't send it…). A turn
 with no reply for 25 s says it will notify you, and the reply arrives as a normal notification.
