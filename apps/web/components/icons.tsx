@@ -26,3 +26,4 @@ export const ImageIcon = svg(<><rect {...P} x="3" y="5" width="18" height="14" /
 export const DownloadIcon = svg(<path {...P} d="M12 4v11M7 10l5 5 5-5M5 20h14" />);
 export const XIcon = svg(<path {...P} d="M6 6l12 12M18 6L6 18" />);
 export const ArchiveIcon = svg(<><rect {...P} x="3" y="4" width="18" height="4" /><path {...P} d="M5 8v12h14V8M10 12h4" /></>);
+export const ActivityIcon = svg(<path {...P} d="M3 12h4l3-7 4 14 3-7h4" />);

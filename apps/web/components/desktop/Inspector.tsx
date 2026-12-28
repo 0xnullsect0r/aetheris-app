@@ -14,6 +14,7 @@ import { interruptible, titleOf } from "@/components/desktop/Pane";
 import { OutputLines } from "@/components/desktop/Transcript";
 import { AgentStop, OwnerPanel } from "@/components/chat/Controls";
 import { StatusTag } from "@/components/chat/StatusTag";
+import { ActivityList } from "@/components/chat/ActivityFeed";
 import { ArchiveIcon, CopyIcon, InterruptIcon, PauseIcon, PlayIcon, XIcon } from "@/components/icons";
 import { bashCommand } from "@/lib/timeline";
 import { backgroundLine, plainActivity, waitingOn } from "@/lib/worker-status";
@@ -204,6 +205,10 @@ export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: {
             ) : info?.kind === "main" ? (
               <>
               <OwnerPanel threads={app.threads} />
+              <div className="dk-sec">
+                <div className="dk-sec__head"><span>Activity · {app.states[thread]?.activity?.length ?? 0}</span></div>
+                <div className="dk-feed"><ActivityList entries={app.states[thread]?.activity ?? []} /></div>
+              </div>
               <div className="dk-sec">
                 <div className="dk-sec__head"><span>Workers</span></div>
                 <ul className="dk-workers">

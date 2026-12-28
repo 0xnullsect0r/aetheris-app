@@ -17,6 +17,7 @@ import { DesktopApp } from "@/components/desktop/DesktopApp";
 import { ArchiveIcon, BackIcon, GearIcon, InterruptIcon, PauseIcon, PlayIcon, SpeakerIcon, StopIcon } from "@/components/icons";
 import { Mark } from "@/components/Mark";
 import { computeReceipts, entriesOf, type Receipt } from "@/lib/receipts";
+import { ActivityButton, ActivitySheet } from "@/components/chat/ActivityFeed";
 import type { AeEvent, GuestViewer, Item, ThreadState } from "@/lib/timeline";
 import { fromOthersFor, ownLabel, senderLabel, withoutAddressLine } from "@/lib/timeline";
 import { postJson } from "@/components/api";
@@ -250,6 +251,7 @@ function ThreadView({ info, state: rawState, app }: { info: ThreadInfo | null; i
   const settings = app.settings;
   const controls = useControls();
   const isMain = info?.kind === "main";
+  const [feedOpen, setFeedOpen] = useState(false);
 
   // Stay pinned to the bottom while new content arrives, unless the owner scrolled up.
   // Only new content scrolls (not opening a turn's timeline).
@@ -343,6 +345,7 @@ function ThreadView({ info, state: rawState, app }: { info: ThreadInfo | null; i
           </p>
         </div>
         <div className="bar__actions">
+          {isMain ? <ActivityButton state={state} open={feedOpen} onToggle={() => setFeedOpen((o) => !o)} /> : null}
           {isMain ? <OwnerControls c={controls} threads={app.threads} variant="phone" only="hold" noteTarget={barNote} /> : null}
           {speaking ? (
             <button type="button" className="icon-btn" onClick={() => { speaking.pause(); setSpeaking(null); }} aria-label="Stop reading aloud"><SpeakerIcon /> Stop</button>
@@ -367,6 +370,7 @@ function ThreadView({ info, state: rawState, app }: { info: ThreadInfo | null; i
         </div>
       </header>
       {isMain ? <div className="bar-note" ref={setBarNote} /> : null}
+      {isMain && feedOpen ? <ActivitySheet state={state} onClose={() => setFeedOpen(false)} /> : null}
       <HoldBanner c={controls} variant="phone" />
       <div className="scroll" ref={scroller} onScroll={onScroll}>
         <div className="convo">
