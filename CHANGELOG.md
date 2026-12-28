@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.61 (2026-12-27)
+
+- The project list no longer jumps while you scroll it: a status tick re-sorted the rows and moved the row you had clicked, and the browser scrolled back to it. Rows now keep a stable place in the page and only their shown order follows activity, in the desktop rail, the phone list, sidebar folders and the inspector's Workers list
+
 ## v0.5.60 (2026-12-27)
 
 - Android: Stop Aetheris and Stop all agents retry like the web app: every 5 s when the server can't be reached or times out (up to 12 tries, each allowed 40 s), saying so as they go, then plainly "did NOT get through … nothing was stopped"; a second tap joins the pending stop, and Stop Aetheris ends early once the hold shows up

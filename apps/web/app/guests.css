@@ -89,6 +89,7 @@
 .f-tree[open] > summary .f-tree__chev { transform: rotate(90deg); }
 .f-tree__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .f-tree__count { margin-left: auto; }
+.f-tree__body { display: flex; flex-direction: column; }
 .f-tree .f-tree { margin-left: var(--space-3); border-left: var(--border) solid var(--line); }
 .f-tree .f-tree > summary { padding-top: var(--space-2); }
 .f-tree[data-compact] > summary { justify-content: center; gap: 2px; padding: var(--space-2) 0 0; }

@@ -10,6 +10,7 @@ import { ImageStrip } from "@/components/chat/Images";
 import { Markdown } from "@/components/chat/Markdown";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { StatusTag } from "@/components/chat/StatusTag";
+import { stableOrder } from "@/lib/stable-order";
 import { clock, LiveWorkingRow, TurnBlock } from "@/components/chat/TurnBlock";
 import { useAetheris, type ThreadInfo } from "@/components/chat/useAetheris";
 import { usePresence } from "@/components/chat/usePresence";
@@ -116,7 +117,7 @@ function Rail({ threads, current, connected, usageAction, onStop }: { threads: T
               {flat.length > main.length ? <p className="eyebrow px-4 pt-4 pb-1">Projects</p> : null}
               {/* the owner's sidebar folders (docs/guests.md, "Sidebar folders"), then the agents in none */}
               <FolderTree roots={tree.roots} row={(t) => row(t)} itemKey={(t) => t.id} storageKey="aetheris.folders.owner" open={refChain(flat.find((t) => t.id === current)?.folder)} />
-              {tree.loose.map((t) => <div key={t.id}>{row(t)}</div>)}
+              <div className="rail__group">{stableOrder(tree.loose, (t) => t.id).map(({ item: t, key, order }) => <div key={key} style={{ order }}>{row(t)}</div>)}</div>
               {archived.length ? (
                 <details className="rail__archived" open={!!archived.find((t) => t.id === current)}>
                   <summary className="eyebrow">

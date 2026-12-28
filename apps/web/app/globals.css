@@ -58,6 +58,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
   letter-spacing: 0.02em;
 }
 .rail__list { flex: 1; overflow-y: auto; padding: var(--space-2) 0; }
+.rail__group { display: flex; flex-direction: column; }
 .rail__foot { border-top: var(--border) solid var(--line); padding: var(--space-2); display: flex; gap: var(--space-1); }
 
 .tlink {

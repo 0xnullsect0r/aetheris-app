@@ -14,6 +14,7 @@ import { useMode } from "@/components/desktop/mode";
 import { FolderTree } from "@/components/chat/FolderTree";
 import { groupByFolder, refChain } from "@/lib/folder-tree";
 import { StatusTag } from "@/components/chat/StatusTag";
+import { stableOrder } from "@/lib/stable-order";
 import { projectStatus } from "@/lib/project-status";
 
 const threadKey = (t: ThreadInfo) => t.id;
@@ -92,7 +93,7 @@ export function Rail({ threads, current, split, unread, open, onToggle, onPalett
         <div className="dk-rail__list" ref={list}>
           {main.map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact />)}
           <FolderTree roots={tree.roots} row={(t) => row(t, true)} itemKey={threadKey} storageKey={storageKey} open={openChain} compact />
-          {tree.loose.map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact />)}
+          <div className="dk-rail__group">{stableOrder(tree.loose, threadKey).map(({ item: t, key, order }) => <div key={key} style={{ order }}><Row t={t} current={current} split={split} unread={unread(t)} compact /></div>)}</div>
         </div>
       </nav>
     );
@@ -116,20 +117,20 @@ export function Rail({ threads, current, split, unread, open, onToggle, onPalett
             {mode.guest.notice ? <p className="g-pending" role="status">{mode.guest.notice}</p> : null}
             {live.length ? <p className="dk-rail__label">Your agents · {live.length}</p> : null}
             <FolderTree roots={tree.roots} row={(t) => row(t)} itemKey={threadKey} storageKey={storageKey} open={openChain} />
-            {tree.loose.map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact={false} />)}
+            <div className="dk-rail__group">{stableOrder(tree.loose, threadKey).map(({ item: t, key, order }) => <div key={key} style={{ order }}><Row t={t} current={current} split={split} unread={unread(t)} compact={false} /></div>)}</div>
           </>
         ) : (
           <>
             {main.map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact={false} />)}
             {live.length > main.length ? <p className="dk-rail__label">Projects · {live.filter((x) => x.kind === "project").length}</p> : null}
             <FolderTree roots={tree.roots} row={(t) => row(t)} itemKey={threadKey} storageKey={storageKey} open={openChain} />
-            {tree.loose.map((t) => <Row key={t.id} t={t} current={current} split={split} unread={unread(t)} compact={false} />)}
+            <div className="dk-rail__group">{stableOrder(tree.loose, threadKey).map(({ item: t, key, order }) => <div key={key} style={{ order }}><Row t={t} current={current} split={split} unread={unread(t)} compact={false} /></div>)}</div>
           </>
         )}
         {archived.length ? (
           <details className="dk-rail__archived" open={archived.some((t) => t.id === current)}>
             <summary className="dk-rail__label">Archived · {archived.length}</summary>
-            {archived.map((t) => <Row key={t.id} t={t} current={current} split={split} unread={false} compact={false} />)}
+            <div className="dk-rail__group">{stableOrder(archived, threadKey).map(({ item: t, key, order }) => <div key={key} style={{ order }}><Row t={t} current={current} split={split} unread={false} compact={false} /></div>)}</div>
           </details>
         ) : null}
       </div>

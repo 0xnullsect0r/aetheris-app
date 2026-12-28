@@ -14,6 +14,7 @@ import { interruptible, titleOf } from "@/components/desktop/Pane";
 import { OutputLines } from "@/components/desktop/Transcript";
 import { AgentStop, OwnerPanel } from "@/components/chat/Controls";
 import { StatusTag } from "@/components/chat/StatusTag";
+import { stableOrder } from "@/lib/stable-order";
 import { ArchiveIcon, CopyIcon, InterruptIcon, PauseIcon, PlayIcon, XIcon } from "@/components/icons";
 import { bashCommand } from "@/lib/timeline";
 import { backgroundLine, plainActivity, waitingOn } from "@/lib/worker-status";
@@ -207,9 +208,10 @@ export function Inspector({ app, thread, info, tab, setTab, onClose, corner }: {
               <div className="dk-sec">
                 <div className="dk-sec__head"><span>Workers</span></div>
                 <ul className="dk-workers">
-                  {(app.threads ?? []).filter((t) => t.kind === "project" && !t.archived).map((t) => {
+                  {/* stable DOM order, live order by CSS (lib/stable-order.ts): a status tick never moves a node */}
+                  {stableOrder((app.threads ?? []).filter((t) => t.kind === "project" && !t.archived), (t) => t.id).map(({ item: t, key, order }) => {
                     return (
-                      <li key={t.id}>
+                      <li key={key} style={{ order }}>
                         <Link href={href(t.id)}>
                           <span className="dk-workers__name">{t.title}</span>
                           <StatusTag t={t} />

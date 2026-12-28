@@ -107,6 +107,7 @@
 }
 .dk-jump:hover { border-color: var(--line-strong); color: var(--paper); }
 .dk-rail__list { flex: 1; overflow-y: auto; padding: var(--space-1) 0 var(--space-2); }
+.dk-rail__group { display: flex; flex-direction: column; }
 .dk-rail__label { font-family: var(--mono); font-size: 0.6875rem; letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--label); padding: var(--space-3) var(--space-3) var(--space-1); }
 .dk-rail__archived summary { cursor: pointer; list-style: none; }
 .dk-rail__archived summary::-webkit-details-marker { display: none; }

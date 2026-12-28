@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { branchCount, type FolderBranch } from "@/lib/folder-tree";
+import { stableOrder } from "@/lib/stable-order";
 
 /**
  * Sidebar folders as collapsible drop-downs (docs/guests.md, "Sidebar folders"): each folder a <details>, its agents
@@ -93,8 +94,9 @@ export function FolderTree<T>({ roots, row, itemKey, storageKey, open = [], comp
  * inside FolderTree it would be a new component type each render, so every poll would remount the tree (the rail
  * jumping back to the top, collapsed folders reopening).
  */
-function Folder<T>({ n, depth, row, itemKey, collapsed, setOpen, compact }: {
+function Folder<T>({ n, depth, row, itemKey, collapsed, setOpen, compact, order }: {
   n: FolderBranch<T>;
+  order?: number;
   depth: number;
   row: (t: T) => React.ReactNode;
   itemKey: (t: T) => string;
@@ -105,15 +107,16 @@ function Folder<T>({ n, depth, row, itemKey, collapsed, setOpen, compact }: {
   const isOpen = !collapsed.has(n.id);
   const count = branchCount(n);
   return (
-    <details className="f-tree" open={isOpen} data-depth={depth} data-folder={n.id} data-compact={compact || undefined}
+    <details className="f-tree" style={order != null ? { order } : undefined} open={isOpen} data-depth={depth} data-folder={n.id} data-compact={compact || undefined}
       onToggle={(e) => setOpen(n.id, (e.currentTarget as HTMLDetailsElement).open)}>
       <summary className="f-tree__head" title={compact ? `${n.name} · ${count}` : undefined}>
         <span className="f-tree__chev" aria-hidden>›</span>
         {compact ? <span className="f-tree__mono">{n.name.slice(0, 2)}</span> : <><span className="f-tree__name">{n.name}</span><span className="f-tree__count">{count}</span></>}
       </summary>
       <div className="f-tree__body">
-        {n.items.map((t) => <div key={itemKey(t)} className="f-tree__item">{row(t)}</div>)}
-        {n.children.map((c) => <Folder key={c.id} n={c} depth={depth + 1} row={row} itemKey={itemKey} collapsed={collapsed} setOpen={setOpen} compact={compact} />)}
+        {/* stable DOM order, live order by CSS (lib/stable-order.ts): a status tick never moves a node */}
+        {stableOrder(n.items, itemKey).map((r) => <div key={r.key} className="f-tree__item" style={{ order: r.order }}>{row(r.item)}</div>)}
+        {n.children.map((c, i) => <Folder key={c.id} order={n.items.length + i} n={c} depth={depth + 1} row={row} itemKey={itemKey} collapsed={collapsed} setOpen={setOpen} compact={compact} />)}
       </div>
     </details>
   );
