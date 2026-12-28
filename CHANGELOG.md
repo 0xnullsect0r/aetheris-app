@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.65 (2026-12-27)
+
+- Web: scrolled lists stay exactly where you left them while rows update: the browser no longer chases a row that moved in the live order (the rail, the phone list and the inspector)
+
 ## v0.5.64 (2026-12-27)
 
 - Android phone: a Quick Settings tile "Aetheris": tap to talk to the assistant (also from the lock screen); lit while hands-free is on in the GitHub build; the Play build talks on tap and never lights (no hands-free there). The assistant plan (docs/PLAN-ASSISTANT.md) now has an M4 status table against the code, the decision that hands-free stays GitHub-only for now with a draft Play microphone declaration, and an on-phone acceptance checklist
