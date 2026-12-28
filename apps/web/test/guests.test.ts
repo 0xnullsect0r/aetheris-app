@@ -109,6 +109,20 @@ describe("guest invites and sign-in", () => {
     expect((await import("@/lib/grants")).guestAgents(g.id)).toEqual([]);
   });
 
+  it("password sign-in: 10 failures against one name lock that name for a while, from any address", async () => {
+    await signedInGuest();
+    await (await import("@/app/api/g/auth/password/route")).POST(req("/api/g/auth/password", { password: "a long guest password" }));
+    jar.cookies = {};
+    const login = (await import("@/app/api/g/auth/login/route")).POST;
+    for (let i = 0; i < 10; i++) {
+      const r = await login(req("/api/g/auth/login", { name: "Guest A", password: "wrong" }, { "x-forwarded-for": `10.1.0.${i}` }));
+      expect(r.status).toBe(401);
+    }
+    // the right password from a fresh address is refused too while the name is locked; other names aren't
+    expect((await login(req("/api/g/auth/login", { name: "guest a", password: "a long guest password" }, { "x-forwarded-for": "10.2.0.1" }))).status).toBe(429);
+    expect((await login(req("/api/g/auth/login", { name: "Other", password: "wrong" }, { "x-forwarded-for": "10.2.0.2" }))).status).toBe(401);
+  }, 20_000);
+
   it("a guest's session isn't the owner's, and the owner's isn't a guest's", async () => {
     await signedInGuest();
     const { currentSession } = await import("@/lib/owner");

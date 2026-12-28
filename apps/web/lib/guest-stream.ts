@@ -45,18 +45,7 @@ export function filterEvent(e: GuestApiEvent, agents: Set<string>): string | nul
   if (e.kind === "reset") return `event: reset\ndata: {}\n\n`;
   const s = scrub(e);
   if (!s?.agent || !agents.has(s.agent)) return null;
-  if (!s) return null;
   return `${s.id != null ? `id: ${s.id}\n` : ""}event: ${s.kind}\ndata: ${JSON.stringify(s)}\n\n`;
-}
-
-/**
- * Where a (re)connect resumes: the later of `?after=` and Last-Event-ID. A browser's own reconnect keeps the URL it
- * first opened (with the old `after`) and sends Last-Event-ID with the newest id it saw; `after` alone would replay
- * everything in between again. Null = live only.
- */
-export function resumePoint(after: string | null, lastEventId: string | null): string | null {
-  const ids = [after, lastEventId].filter((v): v is string => !!v && /^\d+$/.test(v)).map(Number);
-  return ids.length ? String(Math.max(...ids)) : null;
 }
 
 /** The keep-alive frame: with `ping` (`?ping=1`) an `event: ping` an EventSource sees (lib/live-stream.ts stall check). */
@@ -69,20 +58,24 @@ export function guestStream(c: GuestCaller, since: string | null, signal: AbortS
   let timer: ReturnType<typeof setInterval> | null = null;
   const body = new ReadableStream<Uint8Array>({
     async start(out) {
+      let done = false;
+      // nothing is written once closed (the recheck may close it while the backend call or a read is pending)
+      let wrote = Date.now();
+      const send = (s: string) => {
+        if (done) return;
+        wrote = Date.now();
+        try {
+          out.enqueue(enc.encode(s));
+        } catch {
+          /* the client went away */
+        }
+      };
       const close = () => {
+        done = true;
         if (timer) clearInterval(timer);
         ctrl.abort();
         try {
           out.close();
-        } catch {
-          /* closed already */
-        }
-      };
-      let wrote = Date.now();
-      const send = (text: string) => {
-        wrote = Date.now();
-        try {
-          out.enqueue(enc.encode(text));
         } catch {
           /* closed already */
         }
@@ -96,6 +89,7 @@ export function guestStream(c: GuestCaller, since: string | null, signal: AbortS
         if (Date.now() - wrote >= PING_MS) send(keepAlive(ping));
       }, RECHECK_MS);
       const res = await guestBackendStream(c, since && /^\d+$/.test(since) ? since : null, ctrl.signal).catch(() => null);
+      if (done) return;
       if (!res?.ok || !res.body) {
         send(`event: error\ndata: {"error":"backend unreachable"}\n\n`);
         return close();
@@ -105,8 +99,9 @@ export function guestStream(c: GuestCaller, since: string | null, signal: AbortS
       let buf = "";
       try {
         for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
+          const r = await reader.read();
+          if (r.done || done) break;
+          const value = r.value;
           agents = allowed();
           if (!agents) break;
           const set = new Set(agents);

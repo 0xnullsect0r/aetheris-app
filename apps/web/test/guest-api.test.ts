@@ -24,7 +24,7 @@ const cookieOf = (res: Response, name: string) => new RegExp(`${name}=([^;]*)`).
 
 // A stand-in orchestrator recording what the web sends it; `old`: one without the guest API (404).
 const seen: { method: string; path: string; actor: unknown; body: unknown }[] = [];
-const backend: { old: boolean; events: unknown[] | null } = { old: false, events: null };
+const backend: { old: boolean; events: unknown[] | null; push: ((frame: string) => void) | null; message: unknown } = { old: false, events: null, push: null, message: null };
 let server: Server;
 beforeAll(async () => {
   server = createServer((r, s) => {
@@ -56,11 +56,13 @@ beforeAll(async () => {
         // a live stream that stays open (until the client goes, or 6 s)
         s.writeHead(200, { "content-type": "text/event-stream" });
         s.write(": hi\n\n");
+        backend.push = (f) => s.write(f);
         const t = setTimeout(() => s.end(), 6000);
-        r.socket.on("close", () => clearTimeout(t));
+        r.socket.on("close", () => { clearTimeout(t); backend.push = null; });
         return;
       }
       if (r.url === "/app/v1/threads") return json(200, { threads: [{ id: "project:infra", kind: "project", project: "infra", title: "Home Server" }] });
+      if (r.url === "/app/v1/guest/messages/6" && backend.message) return json(200, backend.message);
       if (r.url === "/app/v1/guest/messages/5") return json(200, { agent: "launcher", event: { id: 5, ts: 1, thread: "project:launcher", agent: "launcher", kind: "message", data: { text: "hi", sender_tag: "Launcher (agent)" } } });
       if (r.url === "/app/v1/guest/messages/77") return json(200, { agent: "secret", event: { id: 77, ts: 1, thread: "project:secret", kind: "message", data: { text: "no" } } });
       json(r.method === "POST" ? 202 : 200, { ok: true, event_id: 9 });
@@ -83,6 +85,8 @@ async function setup() {
   seen.length = 0;
   backend.old = false;
   backend.events = null;
+  backend.push = null;
+  backend.message = null;
   const grants = await import("@/lib/grants");
   const guests = await import("@/lib/guests");
   const g = guests.createGuest("Guest A");
@@ -481,4 +485,82 @@ describe("security review fixes (2026-12-25)", () => {
     expect(guests.stillActive(g.id, g.session_gen, "jti-1")).toBe(false);
     expect(guests.stillActive(g.id, g.session_gen, "jti-2")).toBe(true);
   });
+});
+
+describe("hardening (2026-12-27)", () => {
+  beforeEach(setup);
+
+  const ev = (id: number, agent: string, extra: Record<string, unknown> = {}) => ({ id, ts: id, thread: `project:${agent}`, agent, kind: "message", data: { text: `m${id}` }, ...extra });
+  const frame = (e: unknown) => `data: ${JSON.stringify(e)}\n\n`;
+  async function until(f: () => boolean) {
+    for (let i = 0; i < 100 && !f(); i++) await new Promise((ok) => setTimeout(ok, 20));
+  }
+
+  it("scrub: an event whose agent isn't its thread's (or a nested thread) is dropped, so no filter on agent passes it", async () => {
+    const { scrub } = await import("@/lib/guest-api");
+    const { filterEvent } = await import("@/lib/guest-stream");
+    const spoof = { id: 1, ts: 1, thread: "project:secret", agent: "launcher", kind: "message", data: { text: "x" } };
+    expect(scrub(spoof)).toBeNull();
+    expect(filterEvent(spoof, new Set(["launcher"]))).toBeNull();
+    expect(scrub({ id: 2, ts: 1, thread: "project:launcher/sub", kind: "message", data: {} })).toBeNull();
+    expect(scrub({ id: 3, ts: 1, thread: "project:", kind: "message", data: {} })).toBeNull();
+    expect(scrub({ id: 4, ts: 1, thread: "project:launcher", kind: "message", data: {} })?.agent).toBe("launcher");
+  });
+
+  it("history: events of another thread in the orchestrator's answer are dropped", async () => {
+    backend.events = [ev(5, "launcher"), ev(6, "secret"), { ...ev(7, "secret"), agent: "launcher" }, ev(8, "docker-stack")];
+    const body = await (await events("launcher")).json();
+    expect(body.events.map((e: { id: number }) => e.id)).toEqual([5]);
+  });
+
+  it("read_message: a message whose thread isn't the agent the orchestrator named is not found", async () => {
+    const { messageById } = await import("@/lib/guest-api");
+    const { guestCaller } = await import("@/lib/guest-auth");
+    const c = await guestCaller(req("/api/g/me"));
+    if (c instanceof Response) throw new Error("not a guest");
+    backend.message = { agent: "launcher", event: ev(6, "secret") };
+    expect(await messageById(c, 6)).toBeNull();
+    backend.message = { agent: "launcher", event: ev(6, "launcher") };
+    expect((await messageById(c, 6))?.event.id).toBe(6);
+  });
+
+  it("resume: the newer of ?after and Last-Event-ID (a browser reconnects to the same URL with a newer Last-Event-ID)", async () => {
+    const { resumeId } = await import("@/lib/guest-api");
+    expect(resumeId("5", "20")).toBe("20");
+    expect(resumeId("30", "20")).toBe("30");
+    expect(resumeId(null, "7")).toBe("7");
+    expect(resumeId("x", "1; DROP")).toBeNull();
+    expect(resumeId(null, null)).toBeNull();
+    const { GET } = await import("@/app/api/g/stream/route");
+    const res = await GET(req("/api/g/stream?after=5", undefined, { "last-event-id": "20" }));
+    await until(() => !!backend.push);
+    expect(seen.find((x) => x.path.startsWith("/app/v1/guest/stream"))?.path).toBe("/app/v1/guest/stream?since=20");
+    await res.body!.cancel();
+  }, 10_000);
+
+  it("a grant removed mid-stream: that agent's events stop at once, the others still come", async () => {
+    const { g, grants } = await setupGrants();
+    const { GET } = await import("@/app/api/g/stream/route");
+    const res = await GET(req("/api/g/stream"));
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    let got = "";
+    const read = async (want: string) => {
+      while (!got.includes(want)) got += dec.decode((await reader.read()).value);
+    };
+    await until(() => !!backend.push);
+    backend.push!(frame(ev(1, "launcher")));
+    await read('"id":1');
+    grants.setGuestAgents(g.id, ["docker-stack"]);
+    backend.push!(frame(ev(2, "launcher")) + frame(ev(3, "docker-stack")));
+    await read('"id":3');
+    expect(got).not.toContain('"id":2');
+    await reader.cancel();
+  }, 10_000);
+
+  async function setupGrants() {
+    const grants = await import("@/lib/grants");
+    const g = (await import("@/lib/guests")).listGuests()[0];
+    return { g, grants };
+  }
 });

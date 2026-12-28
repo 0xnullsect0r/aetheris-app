@@ -11,22 +11,8 @@ vi.mock("@/lib/guest-api", async (orig) => ({
   },
 }));
 
-import { guestStream, keepAlive, PING_MS, RECHECK_MS, resumePoint } from "@/lib/guest-stream";
+import { guestStream, keepAlive, PING_MS, RECHECK_MS } from "@/lib/guest-stream";
 import type { GuestCaller } from "@/lib/guest-auth";
-
-describe("resumePoint", () => {
-  it("takes the later of ?after= and Last-Event-ID (a browser reconnect keeps the old URL)", () => {
-    expect(resumePoint("10", "42")).toBe("42");
-    expect(resumePoint("42", "10")).toBe("42");
-    expect(resumePoint(null, "7")).toBe("7");
-    expect(resumePoint("7", null)).toBe("7");
-  });
-  it("ignores anything that is not an id", () => {
-    expect(resumePoint(null, null)).toBeNull();
-    expect(resumePoint("x", "")).toBeNull();
-    expect(resumePoint("5; drop", "9")).toBe("9");
-  });
-});
 
 describe("keepAlive", () => {
   it("is an event: ping frame with ?ping=1, a comment without", () => {
