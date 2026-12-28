@@ -125,3 +125,21 @@ describe("openLiveStream", () => {
     expect(made.length).toBe(1);
   });
 });
+
+describe("offline", () => {
+  it("reports not live at once, and live again when the reopened stream opens", async () => {
+    const { openLiveStream } = await import("@/lib/live-stream");
+    const states: boolean[] = [];
+    const made: { onopen: ((e: Event) => unknown) | null; onerror: ((e: Event) => unknown) | null; readyState: number; addEventListener(): void; close(): void }[] = [];
+    const s = openLiveStream({
+      url: () => "/s", kinds: [], onEvent: () => {}, onState: (v) => states.push(v),
+      create: () => { const x = { onopen: null, onerror: null, readyState: 0, addEventListener() {}, close() {} }; made.push(x); return x; },
+    });
+    made[0].onopen?.(new Event("open"));
+    s.offline();
+    s.reconnect();
+    made[1].onopen?.(new Event("open"));
+    s.close();
+    expect(states).toEqual([true, false, true]);
+  });
+});

@@ -44,6 +44,8 @@ export interface LiveStream {
   close(): void;
   /** Reopen now (the network came back, the tab shows again after a long time). */
   reconnect(): void;
+  /** The device went offline (window "offline"): not live until the stream opens again ("online" reconnects). */
+  offline(): void;
   lastId(): number;
   /** Close and reopen when nothing arrived for staleMs. Called on a timer; tests call it directly. */
   check(): void;
@@ -137,6 +139,7 @@ export function openLiveStream(o: LiveStreamOptions): LiveStream {
       drop();
     },
     reconnect: connect,
+    offline: () => o.onState(false),
     lastId: () => last,
     check,
   };

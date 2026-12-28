@@ -159,6 +159,8 @@ export function useGuestAetheris(agents: GuestAgent[]): App {
       stream?.check();
     };
     const online = () => stream?.reconnect();
+    // Offline: say so at once (a silent link otherwise reads "live" until the 40 s stall check)
+    const offline = () => stream?.offline();
     void (async () => {
       await backfill();
       if (closed) return;
@@ -179,11 +181,13 @@ export function useGuestAetheris(agents: GuestAgent[]): App {
     })();
     document.addEventListener("visibilitychange", vis);
     window.addEventListener("online", online);
+      window.addEventListener("offline", offline);
     return () => {
       closed = true;
       stream?.close();
       document.removeEventListener("visibilitychange", vis);
       window.removeEventListener("online", online);
+      window.removeEventListener("offline", offline);
     };
   }, [add, backfill]);
 

@@ -156,6 +156,8 @@ export function useAetheris() {
     // Back online, or the tab shows again: a stream the OS froze in the background reopens at once.
     const wake = () => stream?.check();
     const online = () => stream?.reconnect();
+    // Offline: say so at once (a silent link otherwise reads "live" until the 40 s stall check)
+    const offline = () => stream?.offline();
     void (async () => {
       const list = await loadThreads();
       void getJson<AppSettings>("/api/settings").then((s) => s && setSettings(s));
@@ -170,12 +172,14 @@ export function useAetheris() {
         onEvent: (msg) => (msg.type === "reset" ? reset() : on(msg)),
       });
       window.addEventListener("online", online);
+      window.addEventListener("offline", offline);
       document.addEventListener("visibilitychange", wake);
     })();
     return () => {
       stop = true;
       stream?.close();
       window.removeEventListener("online", online);
+      window.removeEventListener("offline", offline);
       document.removeEventListener("visibilitychange", wake);
     };
   }, [applyEvents, loadThreads, refetchSoon, bump]);
