@@ -1,4 +1,5 @@
-# Every push and pull request: brand pin, style guard, typecheck, unit tests, build, Android build + tests.
+# Every push and pull request: brand pin, style guard, typecheck, unit tests, build, Android build + tests,
+# the self-hosted updater loop against a fake docker.
 # Aetheris — SPDX-License-Identifier: AGPL-3.0-or-later (GNU Affero General Public License v3)
 name: ci
 
@@ -29,6 +30,13 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+
+  # The updater loop from docker-compose.yml with a fake docker and sleep on PATH (the runner has compose and jq).
+  updater:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/test-updater.sh
 
   android:
     runs-on: ubuntu-latest
