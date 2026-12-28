@@ -305,7 +305,7 @@ fun ChatScreen(threadId: String, onBack: () -> Unit) {
     var confirmHold by remember { mutableStateOf(false) }
     if (confirmHold) ConfirmDialog(
         "Stop Aetheris?", dev.nullsect0r.aetheris.ui.STOP_AETHERIS_TEXT,
-        "Stop Aetheris", { scope.launch { Repo.hold("stop").onSuccess(say).onFailure { say(Repo.describe(it)) } } }, { confirmHold = false },
+        "Stop Aetheris", { dev.nullsect0r.aetheris.ui.stopNow("stop", scope, say) }, { confirmHold = false },
     )
     val canHold = isMain && controlAvailable && controlState?.hold?.active != true
 

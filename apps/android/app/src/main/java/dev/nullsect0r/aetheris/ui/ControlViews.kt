@@ -29,7 +29,15 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.nullsect0r.aetheris.core.Control
+import dev.nullsect0r.aetheris.core.PendingStop
+import dev.nullsect0r.aetheris.core.StopOutcome
+import dev.nullsect0r.aetheris.core.joinStop
+import dev.nullsect0r.aetheris.core.stopErrorText
+import dev.nullsect0r.aetheris.core.stopGaveUpText
+import dev.nullsect0r.aetheris.core.stopWithRetry
 import dev.nullsect0r.aetheris.data.Repo
+import dev.nullsect0r.aetheris.net.Api
+import dev.nullsect0r.aetheris.net.ApiError
 import dev.nullsect0r.aetheris.net.ThreadInfo
 import dev.nullsect0r.aetheris.ui.theme.Ae
 import dev.nullsect0r.aetheris.ui.theme.AeIcons
@@ -37,7 +45,10 @@ import dev.nullsect0r.aetheris.ui.theme.AeType
 import dev.nullsect0r.aetheris.ui.theme.ConfirmDialog
 import dev.nullsect0r.aetheris.ui.theme.SecondaryButton
 import dev.nullsect0r.aetheris.ui.theme.TextAction
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /*
  * The owner's controls over Aetheris (docs/protocol.md, "Owner controls"; the web's components/chat/Controls.tsx):
@@ -69,6 +80,37 @@ fun HoldBanner(modifier: Modifier = Modifier, onResult: (String) -> Unit = {}) {
 /** The confirmation before Stop Aetheris (a hard kill of its running turn), shared by the list and the main thread. */
 const val STOP_AETHERIS_TEXT = "Kills Aetheris's current turn now, its tool calls too. Agents keep running; your next message starts it fresh."
 
+/** The HTTP status a failed control call stands for: an ApiError its code, a network failure or timeout 0. */
+fun stopStatus(e: Throwable): Int = when (e) { is ApiError -> e.code; is java.io.IOException -> 0; else -> -1 }
+
+/** The plain words for a stop the server refused: its own message when it sent one (not Api's generic fallback). */
+fun stopErrorFor(e: Throwable): String {
+    val msg = (e as? ApiError)?.message?.takeIf { it.isNotBlank() && it != Api.error(e.code, "").message }
+    return stopErrorText(stopStatus(e), buildJsonObject { if (msg != null) put("error", msg) })
+}
+
+private val pendingStops = mutableMapOf<String, PendingStop<String>>()
+
+/**
+ * Stop Aetheris ([what] "stop") or Stop all agents ("stop-agents"), confirmed already: retried every 5 s while it
+ * can't get through (each retry note goes to [say]), at most one per target (a second tap joins the pending one), and
+ * cancelled with [scope] (the screen went away). Stop Aetheris also ends once the hold shows it took effect.
+ */
+fun stopNow(what: String, scope: CoroutineScope, say: (String) -> Unit) {
+    val h0 = Repo.control.value?.hold
+    val done: (() -> Boolean)? = if (what != "stop") null else {
+        { Repo.control.value?.hold.let { h -> h?.active == true && (h0?.active != true || (h.since ?: 0.0) > (h0.since ?: 0.0)) } }
+    }
+    val result = joinStop(pendingStops, what, say, scope) { notify ->
+        when (val o = stopWithRetry(what, { if (what == "stop") Repo.hold("stop") else Repo.stopAgents() }, ::stopStatus, notify, done)) {
+            is StopOutcome.Answer -> o.result.fold({ it }, ::stopErrorFor)
+            is StopOutcome.GaveUp -> stopGaveUpText(what)
+            StopOutcome.Confirmed -> "Stopped: Aetheris is on hold (an earlier try got through)."
+        }
+    }
+    scope.launch { runCatching { result.await() }.onSuccess(say) }
+}
+
 /** The agents Stop all agents would end, from the thread list: live project workers, not archived. */
 fun runningAgents(threads: List<ThreadInfo>): List<ThreadInfo> = threads.filter { !it.isMain && it.kind == "project" && !it.archived && Control.stoppable(it.worker?.state) }
 
@@ -93,14 +135,14 @@ fun OwnerControls(threads: List<ThreadInfo>, modifier: Modifier = Modifier, onRe
     }
     if (askHold) ConfirmDialog(
         "Stop Aetheris?", STOP_AETHERIS_TEXT,
-        "Stop Aetheris", { scope.launch { Repo.hold("stop").onSuccess(onResult).onFailure { onResult(Repo.describe(it)) } } }, { askHold = false },
+        "Stop Aetheris", { stopNow("stop", scope, onResult) }, { askHold = false },
     )
     if (askAll) {
         val text = if (agents.isEmpty()) "No agent shows as running here; the server stops any it still has."
         else Control.stopAllText(agents.map { it.id }) { id -> agents.firstOrNull { it.id == id }?.let { it.title.ifBlank { it.project ?: it.id } } }
         ConfirmDialog(
             when (agents.size) { 0 -> "Stop all agents?"; 1 -> "Stop 1 agent?"; else -> "Stop ${agents.size} agents?" }, text, "Stop them",
-            { scope.launch { Repo.stopAgents().onSuccess(onResult).onFailure { onResult(Repo.describe(it)) } } }, { askAll = false },
+            { stopNow("stop-agents", scope, onResult) }, { askAll = false },
         )
     }
 }
