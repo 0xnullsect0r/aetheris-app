@@ -120,9 +120,21 @@ belong to no turn, including the `user`/`system` message that started it (it pre
 | `question` | yes | `qid`, `worker_id`, `project`, `question`, `options` (strings, may be empty), `urgency`. Sent to the project thread **and** to `main` (same `qid`), as is `question_answered`. Clients answer with `POST questions/<qid>/answer`: a tapped option sends its full text, a typed answer what was typed (never a lone character or bare punctuation), and a question without options offers "Use the recommendation" (`"Go with your recommendation."`). |
 | `question_answered` | yes | `qid`, `answer`, `by` (`owner` · `aetheris`) |
 | `worker_state` | yes | `worker_id`, `project`, `state`, `activity`, `background`, `last_activity` (as on the worker object, "Threads") |
-| `notice` | yes | `text`, `level`: `info` · `warn` · `error`; `source`: `worker_note` (a worker's milestone note via `tell_owner`, then also `urgency`: `low` · `normal` · `urgent` · `critical`), absent on the backend's own notices |
+| `notice` | yes | `text`, `level`: `info` · `warn` · `error`; `source`: `worker_note` (a worker's milestone note via `tell_owner`, then also `urgency`: `low` · `normal` · `urgent` · `critical`), `activity` (a system notice for the activity feed, below), absent on the backend's own notices |
 | `run_state` | — | `project`, `state`, `reason`, `at` (as the thread's `run`, "Threads"), on thread `project:<key>`: update that project's run state; never a chat item. A `threads_changed` follows. |
 | `threads_changed` | no | `{}`: refetch the thread list (sent with `thread: "main"`; it concerns all threads) |
+
+**Activity feed.** The orchestrator's system notices (archived X, resumed, a stuck or exited agent, a raw relay) are
+persisted `notice` events on thread `main` with `source: "activity"` and `{text, level, urgency, kind?, push?}`
+(`kind` names the notice, e.g. `archived`; `push: true` on `urgent` / `critical` ones, which also push). They are
+**never chat items**: clients drop them from the timeline and collect them, from the stream and from history paging of
+`main`, into an activity feed, newest first (the web keeps 200; web `lib/timeline.ts` `isActivity`, Android
+`core/Activity.kt`). Each entry shows its time and text, toned by `level` (warn, error) and `urgency` (urgent and
+critical read as errors). Where: the phone layout's main header has an **Activity** button (with a count of entries
+since the feed was last opened) that opens the list under the header; the desktop inspector for `main` has an
+Activity section; the Android app's main conversation has an Activity top-bar action opening a sheet; the watch only
+keeps them out of the chat. Internal notices (`kind: "background_turn"`, internal text) stay hidden, feed or not.
+Other notices (`worker_note`, the backend's own) are unchanged.
 
 Message sources in practice: the owner's own words are `user` with `app` / `discord` / `voice`.
 Aetheris's replies are `assistant`/`aetheris`; what it sends the owner outside a reply (notify, the
