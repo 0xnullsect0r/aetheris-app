@@ -57,8 +57,8 @@ class Api(private val server: String, private val token: String = "", private va
 
     private fun body(o: JsonObject) = json.encodeToString(JsonObject.serializer(), o).toRequestBody(jsonType)
 
-    private fun text(r: Request): String {
-        client.newCall(r).execute().use { res ->
+    private fun text(r: Request, via: OkHttpClient = client): String {
+        via.newCall(r).execute().use { res ->
             val text = res.body?.string().orEmpty()
             if (!res.isSuccessful) throw error(res.code, text)
             return text
@@ -180,7 +180,7 @@ class Api(private val server: String, private val token: String = "", private va
     override fun hold(action: String, reason: String?): dev.nullsect0r.aetheris.core.HoldReply {
         val o = json.parseToJsonElement(text(req(url("api", "a", "control", "hold")).post(body(buildJsonObject {
             put("action", action); if (!reason.isNullOrBlank()) put("reason", reason.trim())
-        })).build())).jsonObject
+        })).build(), controlClient)).jsonObject
         dev.nullsect0r.aetheris.core.Control.failure(o)?.let { throw ApiError(500, it) }
         val text = if (action == "stop") dev.nullsect0r.aetheris.core.Control.stopResult(o) else dev.nullsect0r.aetheris.core.Control.resumeResult(o)
         return dev.nullsect0r.aetheris.core.HoldReply(dev.nullsect0r.aetheris.core.Control.hold(o["hold"]), text)
@@ -188,7 +188,7 @@ class Api(private val server: String, private val token: String = "", private va
 
     override fun stopAgents(confirm: Boolean): dev.nullsect0r.aetheris.core.StopAgents {
         val r = req(url("api", "a", "control", "stop-agents")).post(body(buildJsonObject { if (confirm) put("confirm", true) })).build()
-        client.newCall(r).execute().use { res ->
+        controlClient.newCall(r).execute().use { res ->
             val t = res.body?.string().orEmpty()
             val o = runCatching { json.parseToJsonElement(t).jsonObject }.getOrNull() ?: JsonObject(emptyMap())
             // without confirm the backend answers 409 with who would stop
@@ -267,6 +267,12 @@ class Api(private val server: String, private val token: String = "", private va
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .build()
+
+        /**
+         * For hold and stop-agents: the control service may take up to ~30 s (a forced stop waits on the brain and
+         * SQLite), and the web server allows its control POSTs 32 s, so 30 s here would give up just before the answer.
+         */
+        val controlClient: OkHttpClient = client.newBuilder().readTimeout(40, TimeUnit.SECONDS).build()
 
         /** For the stream: pings come every 15 s, so 45 s of silence means the connection is gone. */
         val streamClient: OkHttpClient = client.newBuilder().readTimeout(45, TimeUnit.SECONDS).retryOnConnectionFailure(true).build()

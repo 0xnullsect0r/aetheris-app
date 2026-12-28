@@ -3,6 +3,7 @@
 
 package dev.nullsect0r.aetheris.core
 
+import kotlinx.coroutines.async
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -160,4 +161,102 @@ object Control {
 
     /** A worker a list row may offer Stop for: it has a live process. */
     fun stoppable(state: String?) = state == "running" || state == "background" || state == "idle"
+}
+
+/*
+ * A Stop that couldn't get through is retried on its own (the web's lib/control.ts, same rules and texts; Ari,
+ * 2026-12-26: "clicked Stop and nothing happened"). Retried: 0 (unreachable or timed out), 502 (a proxy couldn't reach
+ * it) and 504 (the control service was still working when the web server gave up: a repeated Stop is safe, it only
+ * re-asserts the hold). Not retried: real answers (ok false, 401, 403, 409, 422) and 503 (no backend token).
+ * [what] is "stop" (Stop Aetheris) or "stop-agents" (Stop all agents).
+ */
+const val STOP_RETRIES = 12
+const val STOP_RETRY_MS = 5_000L
+
+fun retryableStop(status: Int) = status == 0 || status == 502 || status == 504
+
+private fun stopName(what: String) = if (what == "stop") "Stop Aetheris" else "Stop all agents"
+
+/** What the owner sees between attempts: plain about what failed, and that it is trying again. */
+fun stopRetryText(what: String, status: Int, attempt: Int, max: Int = STOP_RETRIES): String {
+    val why = when (status) { 504 -> "the control service didn't finish in time"; 502 -> "the server couldn't reach Aetheris"; else -> "couldn't reach the server" }
+    return "${stopName(what)} didn't get through ($why). Trying again in ${STOP_RETRY_MS / 1000} s (attempt ${attempt + 1} of $max)…"
+}
+
+fun stopGaveUpText(what: String, max: Int = STOP_RETRIES) =
+    "${stopName(what)} did NOT get through after $max tries: nothing was stopped. Use the out-of-band stop: scripts/stop-aetheris on the workstation (or ssh to the VM and run .venv/bin/python -m aetheris.control_service stop)."
+
+/** What a stop that got a real "no" says: the server's `text` / `error` when it sent one, else plain words for the status. */
+fun stopErrorText(status: Int, data: JsonObject): String {
+    fun s(k: String) = (data[k] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim().orEmpty()
+    if (status == 401) return "You're signed out, so nothing was stopped. Sign in again, then Stop."
+    if (status == 403) return s("error").takeIf { it.isNotEmpty() }?.let { "Not allowed: $it. Nothing was stopped." } ?: "Not allowed to stop from here. Nothing was stopped."
+    s("text").takeIf { it.isNotEmpty() }?.let { return it }
+    s("error").takeIf { it.isNotEmpty() }?.let { return it }
+    if (status == 0) return "Couldn't reach the server. Nothing was stopped."
+    if (status >= 500) return "The server answered $status. Nothing was confirmed stopped."
+    return "That didn't work."
+}
+
+sealed class StopOutcome<out T> {
+    /** The server answered (not a retryable failure): [result] is the send's own result, success or a real "no". */
+    data class Answer<T>(val result: Result<T>) : StopOutcome<T>()
+    data class GaveUp(val status: Int) : StopOutcome<Nothing>()
+    /** The hold showed the stop took effect while a retry was pending. */
+    data object Confirmed : StopOutcome<Nothing>()
+}
+
+/**
+ * Send a stop; when it can't get through ([statusOf] the failure is retryable) say so via [onRetry] and try again every
+ * [retryMs], up to [retries] attempts. Ends early, with no further request, when [done] says the stop already took
+ * effect. Cancelling the calling coroutine (the screen went away) cancels the wait and ends the loop. Pure: tests pass
+ * a fake send and sleep.
+ */
+suspend fun <T> stopWithRetry(
+    what: String,
+    send: suspend () -> Result<T>,
+    statusOf: (Throwable) -> Int,
+    onRetry: (String) -> Unit = {},
+    done: (() -> Boolean)? = null,
+    sleep: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    retries: Int = STOP_RETRIES,
+    retryMs: Long = STOP_RETRY_MS,
+): StopOutcome<T> {
+    var attempt = 1
+    while (true) {
+        val r = send()
+        val status = r.exceptionOrNull()?.let { if (it is kotlin.coroutines.cancellation.CancellationException) throw it else statusOf(it) }
+        if (status == null || !retryableStop(status)) return StopOutcome.Answer(r)
+        if (done?.invoke() == true) return StopOutcome.Confirmed
+        if (attempt >= retries) return StopOutcome.GaveUp(status)
+        onRetry(stopRetryText(what, status, attempt, retries))
+        sleep(retryMs)
+        if (done?.invoke() == true) return StopOutcome.Confirmed
+        attempt++
+    }
+}
+
+/** A stop in flight for one target, and who wants its retry notes. */
+class PendingStop<T>(val result: kotlinx.coroutines.Deferred<T>, val listeners: MutableSet<(String) -> Unit>)
+
+/**
+ * One stop per target at a time: a second Stop for a target whose stop is still pending (a double tap, the list's and
+ * the main thread's buttons) joins it, gets its result and its retry notes, instead of starting a second retry loop.
+ * [start] runs in [scope] (cancelled with it); the entry is removed when the stop settles.
+ */
+fun <T> joinStop(
+    pending: MutableMap<String, PendingStop<T>>, key: String, onRetry: ((String) -> Unit)?,
+    scope: kotlinx.coroutines.CoroutineScope, start: suspend (notify: (String) -> Unit) -> T,
+): kotlinx.coroutines.Deferred<T> = synchronized(pending) {
+    pending[key]?.let { cur ->
+        if (onRetry != null) synchronized(cur.listeners) { cur.listeners.add(onRetry) }
+        return cur.result
+    }
+    val listeners = mutableSetOf<(String) -> Unit>().apply { if (onRetry != null) add(onRetry) }
+    val notify: (String) -> Unit = { t -> synchronized(listeners) { listeners.toList() }.forEach { it(t) } }
+    val result = scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) { start(notify) }
+    pending[key] = PendingStop(result, listeners)
+    result.invokeOnCompletion { synchronized(pending) { if (pending[key]?.result === result) pending.remove(key) } }
+    result.start()
+    result
 }
