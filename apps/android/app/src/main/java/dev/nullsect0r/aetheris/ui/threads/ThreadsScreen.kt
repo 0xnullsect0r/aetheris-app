@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -38,6 +39,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -102,7 +104,14 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
         if (next !== collapsed) { collapsed = next; Repo.prefs.collapsedFolders = next }
     }
     val folderTree = remember(split.projects) { Folders.group(split.projects) { it.folder } }
-    val folderRows = remember(folderTree, collapsed) { Folders.rows(folderTree, collapsed) { it.id } }
+    val liveRows = remember(folderTree, collapsed) { Folders.rows(folderTree, collapsed) { it.id } }
+    // Scrolled away from the top: keep the order on screen (core/StableOrder.kt), so a status tick doesn't move the list
+    val listState = rememberLazyListState()
+    val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 && !listState.isScrollInProgress } }
+    var frozenOrder by remember { mutableStateOf<List<String>?>(null) }
+    val folderRows = remember(liveRows, atTop, frozenOrder) { dev.nullsect0r.aetheris.core.StableOrder.keep(liveRows, { it.key }, if (atTop) null else frozenOrder) }
+    val shownKeys = folderRows.map { it.key }
+    LaunchedEffect(shownKeys) { frozenOrder = shownKeys }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     val usage = remember(threads) { dev.nullsect0r.aetheris.core.Usage.of(threads) }
     var usageOpen by rememberSaveable { mutableStateOf(false) }
@@ -138,7 +147,7 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
             onRefresh = { scope.launch { refreshing = true; Repo.refreshThreads(); refreshing = false } },
             modifier = Modifier.fillMaxSize(),
         ) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
                 if (authLost) item("auth") {
                     Notice(
                         "This phone was removed from your instance's devices. Unpair and pair again.",
