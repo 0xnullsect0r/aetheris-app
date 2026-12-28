@@ -96,6 +96,8 @@ services:
       - .:/srv/aetheris:ro
     environment:
       UPDATE_INTERVAL: ${UPDATE_INTERVAL:-300}
+      # Seconds a recreated service gets to report healthy before it is rolled back.
+      UPDATE_HEALTH_TIMEOUT: ${UPDATE_HEALTH_TIMEOUT:-180}
     # Inline on purpose: installs download only this file. Tested by scripts/test-updater.sh.
     # No `set -e`: a failed docker call skips this round, it never ends the loop.
     entrypoint: ["/bin/sh", "-c"]
@@ -104,6 +106,30 @@ services:
         case "$${UPDATE_INTERVAL}" in
           ''|[!0-9]*|*[!0-9smhd]*) echo "updater: UPDATE_INTERVAL '$${UPDATE_INTERVAL}' is not a number of seconds, using 300"; UPDATE_INTERVAL=300 ;;
         esac
+        case "$${UPDATE_HEALTH_TIMEOUT}" in
+          ''|*[!0-9]*) echo "updater: UPDATE_HEALTH_TIMEOUT '$${UPDATE_HEALTH_TIMEOUT}' is not a number of seconds, using 180"; UPDATE_HEALTH_TIMEOUT=180 ;;
+        esac
+        # "svc=image-id" pairs that came up unhealthy and were rolled back: not deployed again.
+        bad=""
+        # 0 once the service's new container is healthy (its HEALTHCHECK, or with none: running
+        # without a restart for 30 s), 1 if it is unhealthy, stopped or not healthy in time.
+        healthy() {
+          ncid="$$(dc ps -q "$$1" 2>/dev/null | head -n 1)"
+          [ -n "$$ncid" ] || return 1
+          t=0
+          while [ "$$t" -lt "$${UPDATE_HEALTH_TIMEOUT}" ]; do
+            st="$$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.State.Running}} {{.RestartCount}}' "$$ncid" 2>/dev/null)"
+            case "$$st" in
+              "healthy "*) return 0 ;;
+              "unhealthy "*|*" false "*) return 1 ;;
+              "none true 0") [ "$$t" -lt 30 ] || return 0 ;;
+              "none "*) return 1 ;;
+            esac
+            sleep 5
+            t=$$((t + 5))
+          done
+          return 1
+        }
         echo "updater: checking GHCR every $${UPDATE_INTERVAL}s for aetheris and web"
         while :; do
           sleep "$${UPDATE_INTERVAL}" || sleep 300
@@ -128,13 +154,26 @@ services:
             old="$$(docker inspect -f '{{.Image}}' "$$cid")" || continue
             new="$$(docker image inspect -f '{{.Id}}' "$$ref" 2>/dev/null)" || continue
             [ -n "$$new" ] && [ "$$old" != "$$new" ] || continue
-            echo "updater: new image for $$svc ($$ref $$(echo "$$old" | cut -c8-19) -> $$(echo "$$new" | cut -c8-19)), recreating"
-            if dc up -d --no-deps "$$svc"; then
-              echo "updater: $$svc is on the new image"
+            case " $$bad " in *" $$svc=$$new "*) continue ;; esac
+            o="$$(echo "$$old" | cut -c8-19)"; n="$$(echo "$$new" | cut -c8-19)"
+            echo "updater: new image for $$svc ($$ref $$o -> $$n), recreating"
+            if ! dc up -d --no-deps "$$svc"; then
+              echo "updater: recreating $$svc failed, will retry next check"
+              continue
+            fi
+            if healthy "$$svc"; then
+              echo "updater: $$svc is on the new image and healthy"
               # The old image is untagged now; drop it unless something still uses it.
               docker image rm "$$old" >/dev/null 2>&1 || true
+              continue
+            fi
+            # Unhealthy: point the tag back at the old image and recreate from it. The next pull
+            # moves the tag to the bad image again, so remember it and wait for a newer one.
+            bad="$$(printf '%s\n' $$bad | grep -v "^$$svc=" | tr '\n' ' ')$$svc=$$new"
+            if docker tag "$$old" "$$ref" && dc up -d --no-deps "$$svc"; then
+              echo "updater: rolled back $$svc to $$o; the new image $$n was unhealthy (not retried until a newer image is published)"
             else
-              echo "updater: recreating $$svc failed, will retry next check"
+              echo "updater: $$svc's new image $$n was unhealthy and rolling back to $$o failed; check docker compose ps and logs $$svc"
             fi
           done
         done

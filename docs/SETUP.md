@@ -26,6 +26,13 @@ Follow the README's [Run your own](../README.md#run-your-own): one compose file 
    and `/api/device/channel`: they're Server-Sent Events).
 4. Open `PUBLIC_URL`, create the owner on `/setup` (before the proxy is public, or set `SETUP_TOKEN`).
 
+The updater checks GHCR every `UPDATE_INTERVAL` seconds (300) and recreates `aetheris` or `web` when its image
+changed. It then waits up to `UPDATE_HEALTH_TIMEOUT` seconds (180) for the new container to be healthy (the web
+image's `HEALTHCHECK` on `/api/health`; the orchestrator image has none, so it must stay running without a restart
+for 30 s). If it isn't, the updater rolls back to the previous image and skips that release until a newer one is
+published; the old image is removed only after the new one is healthy. See
+[troubleshooting.md](troubleshooting.md#an-update-was-rolled-back).
+
 Optional on the brain: voice (`AETHERIS_VOICE`, `ELEVENLABS_API_KEY`; without ElevenLabs it falls back to local
 Kokoro speech and faster-whisper recognition). The voice assistant's voice and recogniser are runtime settings on the
 brain (`voice.assistant.*`, see [assistant.md](assistant.md#the-brain-side)).
