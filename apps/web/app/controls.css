@@ -88,3 +88,10 @@
 .ctl-panel__hint { margin: 0; font-family: var(--mono); font-size: 0.6875rem; line-height: 1.4; color: var(--label); }
 .ctl-panel__note[data-tone="err"], .ctl-bar__note[data-tone="err"] { color: var(--danger); border-left-color: var(--danger); }
 .ctl-panel__note { margin: 0; padding: 6px var(--space-2); border-left: 2px solid var(--line-strong); font-family: var(--mono); font-size: 0.75rem; color: var(--bone); overflow-wrap: anywhere; }
+/* The phone layout's three-dot menu (Stop Aetheris, Stop all agents): not in the top bar itself */
+.ctl-menu { position: relative; display: inline-flex; }
+.ctl-menu__list { position: absolute; z-index: 30; top: calc(100% + 4px); right: 0; display: flex; flex-direction: column; min-width: 14rem; background: var(--ink-2); border: var(--border) solid var(--line-strong); }
+.ctl-menu__list button { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); text-align: left; background: none; border: 0; color: var(--danger); font-family: inherit; font-size: inherit; cursor: pointer; }
+.ctl-menu__list button:hover, .ctl-menu__list button:focus-visible { background: var(--ink-3); }
+.ctl-menu__list button:disabled { opacity: 0.5; cursor: default; }
+.ctl-menu__note { position: absolute; z-index: 29; top: calc(100% + 4px); right: 0; width: max-content; max-width: 20rem; padding: var(--space-2); background: var(--ink-2); border: var(--border) solid var(--line-strong); }

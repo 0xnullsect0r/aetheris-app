@@ -16,8 +16,8 @@ import { plainActivity, waitingOn, type WorkerLike } from "@/lib/worker-status";
  * flight) › awaiting approval (run state approval) › scheduled (a timer-driven job) › alert (the run state says archived without the flag, a violation, a suspended worker) › restarting (starting, a worker that exited) › between turns (the brain says running, the worker
  * idles or waits on background work) › needs answer (open questions while nothing is in flight) › alert.
  */
-export type StatusKind = "working" | "between" | "restarting" | "awaiting" | "scheduled" | "blocked" | "archived" | "alert";
-export const STATUS_KINDS: readonly StatusKind[] = ["working", "between", "restarting", "awaiting", "scheduled", "blocked", "archived", "alert"];
+export type StatusKind = "working" | "reviewing" | "between" | "restarting" | "awaiting" | "scheduled" | "blocked" | "archived" | "alert";
+export const STATUS_KINDS: readonly StatusKind[] = ["working", "reviewing", "between", "restarting", "awaiting", "scheduled", "blocked", "archived", "alert"];
 export type StatusTone = "ok" | "info" | "warn" | "muted" | "danger";
 export interface ProjectStatus {
   kind: StatusKind;
@@ -38,7 +38,7 @@ export interface StatusInput {
   status?: unknown;
 }
 
-const TONE: Record<StatusKind, StatusTone> = { working: "ok", between: "info", restarting: "info", awaiting: "info", scheduled: "info", blocked: "warn", archived: "muted", alert: "danger" };
+const TONE: Record<StatusKind, StatusTone> = { working: "ok", reviewing: "info", between: "info", restarting: "info", awaiting: "info", scheduled: "info", blocked: "warn", archived: "muted", alert: "danger" };
 const BLOCKERS: Record<string, string> = { paused: "paused", held: "on hold", compute: "no compute", budget: "budget" };
 
 const make = (kind: StatusKind, label: string, detail: string): ProjectStatus => ({ kind, label, detail, tone: TONE[kind] });
@@ -95,8 +95,8 @@ export function localStatus(t: StatusInput): ProjectStatus {
   return make("alert", `alert · ${what}`, `The brain reports ${what === "no worker" ? "no worker" : `the worker ${what}`} and no run state; a project should be running or archived.`);
 }
 
-const ORDER: StatusKind[] = ["working", "between", "restarting", "awaiting", "scheduled", "blocked", "alert"];
-const COUNT_WORD: Record<StatusKind, string> = { working: "working", between: "between turns", restarting: "restarting", awaiting: "awaiting approval", scheduled: "scheduled", blocked: "blocked", archived: "archived", alert: "alert" };
+const ORDER: StatusKind[] = ["working", "reviewing", "between", "restarting", "awaiting", "scheduled", "blocked", "alert"];
+const COUNT_WORD: Record<StatusKind, string> = { working: "working", reviewing: "reviewing", between: "between turns", restarting: "restarting", awaiting: "awaiting approval", scheduled: "scheduled", blocked: "blocked", archived: "archived", alert: "alert" };
 
 /** The status bar's counts: active (not archived) projects by their one status, non-zero kinds only, in a fixed order. */
 export function statusCounts(projects: StatusInput[]): { kind: StatusKind; n: number; word: string }[] {
@@ -106,4 +106,18 @@ export function statusCounts(projects: StatusInput[]): { kind: StatusKind; n: nu
     if (k !== "archived") n.set(k, (n.get(k) ?? 0) + 1);
   }
   return ORDER.filter((k) => n.get(k)).map((k) => ({ kind: k, n: n.get(k)!, word: COUNT_WORD[k] }));
+}
+
+/**
+ * The Archived section's groups: "Done" and "Saved for later" (not finished; resumed later as low-priority work) when
+ * the backend says which (`archive`: "done" | "later"), else one unnamed group. Order inside a group is kept.
+ */
+export function archivedGroups<T extends { archive?: unknown }>(archived: T[]): { key: string; label: string | null; items: T[] }[] {
+  if (!archived.some((t) => t.archive === "done" || t.archive === "later")) return archived.length ? [{ key: "all", label: null, items: archived }] : [];
+  const later = archived.filter((t) => t.archive === "later");
+  const done = archived.filter((t) => t.archive !== "later");
+  return [
+    ...(done.length ? [{ key: "done", label: "Done", items: done }] : []),
+    ...(later.length ? [{ key: "later", label: "Saved for later", items: later }] : []),
+  ];
 }

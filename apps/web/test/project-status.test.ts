@@ -46,3 +46,19 @@ describe("statusCounts", () => {
     ]);
   });
 });
+
+describe("new states (12-28)", () => {
+  it("a backend 'reviewing' status is known, blue, and counted", async () => {
+    const { projectStatus, statusCounts } = await import("@/lib/project-status");
+    const t = { worker: { state: "idle" }, status: { kind: "reviewing", label: "reviewing", detail: "Aetheris is reviewing the result.", tone: "info", alert: false } };
+    expect(projectStatus(t)).toEqual({ kind: "reviewing", label: "reviewing", detail: "Aetheris is reviewing the result.", tone: "info" });
+    expect(statusCounts([t])).toEqual([{ kind: "reviewing", n: 1, word: "reviewing" }]);
+  });
+  it("archived projects group into Done and Saved for later when the backend says which", async () => {
+    const { archivedGroups } = await import("@/lib/project-status");
+    const a: { id: string; archive?: string }[] = [{ id: "a", archive: "done" }, { id: "b", archive: "later" }, { id: "c" }];
+    expect(archivedGroups(a).map((g) => [g.label, g.items.map((x) => x.id)])).toEqual([["Done", ["a", "c"]], ["Saved for later", ["b"]]]);
+    expect(archivedGroups<{ id: string; archive?: string }>([{ id: "x" }]).map((g) => g.label)).toEqual([null]);
+    expect(archivedGroups([])).toEqual([]);
+  });
+});

@@ -52,6 +52,8 @@ export interface ThreadInfo {
   run?: RunState | null;
   /** Project threads: the backend's own status tag {kind, label, detail, tone, alert} (lib/project-status.ts); newer backends. */
   status?: unknown;
+  /** Archived projects: "done" or "later" (saved for later, not finished); absent on older backends. */
+  archive?: string | null;
 }
 export interface AppSettings {
   voiceReplies: boolean;

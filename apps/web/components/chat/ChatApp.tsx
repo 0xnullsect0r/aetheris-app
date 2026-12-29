@@ -11,6 +11,7 @@ import { Markdown } from "@/components/chat/Markdown";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { StatusTag } from "@/components/chat/StatusTag";
 import { stableOrder } from "@/lib/stable-order";
+import { archivedGroups } from "@/lib/project-status";
 import { clock, LiveWorkingRow, TurnBlock } from "@/components/chat/TurnBlock";
 import { useAetheris, type ThreadInfo } from "@/components/chat/useAetheris";
 import { usePresence } from "@/components/chat/usePresence";
@@ -24,9 +25,8 @@ import { fromOthersFor, ownLabel, senderLabel, withoutAddressLine } from "@/lib/
 import { postJson } from "@/components/api";
 import { FolderTree } from "@/components/chat/FolderTree";
 import { groupByFolder, refChain } from "@/lib/folder-tree";
-import { HoldBanner, InboxBar, OwnerControls } from "@/components/chat/Controls";
+import { HoldBanner, InboxBar, OwnerMenu } from "@/components/chat/Controls";
 import { ControlContext, useControl, useControls } from "@/components/chat/useControl";
-import { stoppable } from "@/lib/control";
 import { toTag } from "@/lib/timeline";
 import { PriorityPicker, PriorityPrompt, UsagePanel, UsageWidget } from "@/components/usage/Usage";
 import { useQuiet } from "@/lib/quiet";
@@ -54,7 +54,7 @@ export function threadState(t: ThreadInfo): string {
 /** The state word on a badge: "background" reads "waiting" (it waits on background work). */
 export const stateWord = (st: string) => (st === "background" ? "waiting" : st);
 
-function Rail({ threads, current, connected, usageAction, onStop }: { threads: ThreadInfo[] | null; current: string | null; connected: boolean; usageAction: (a: UsageAction) => ReturnType<typeof postJson>; onStop: (t: ThreadInfo) => void }) {
+function Rail({ threads, current, connected, usageAction }: { threads: ThreadInfo[] | null; current: string | null; connected: boolean; usageAction: (a: UsageAction) => ReturnType<typeof postJson> }) {
   const controls = useControls();
   const usage = shownUsage(threads?.find((t) => t.kind === "main")?.usage);
   const [open, setOpen] = useState(false);
@@ -66,11 +66,11 @@ function Rail({ threads, current, connected, usageAction, onStop }: { threads: T
         <span>Aetheris</span>
         {usage ? <span className="ml-auto"><UsageWidget u={usage} variant="chip" open={open} onToggle={() => setOpen((o) => !o)} /></span> : null}
         <span className={`conn${usage ? "" : " ml-auto"}`} data-ok={connected} title={connected ? "Live" : "Reconnecting"}>{connected ? "live" : "offline"}</span>
+        <OwnerMenu c={controls} threads={threads} />
       </div>
       {usage && open ? <UsagePanel u={usage} threads={threads} act={usageAction} placement="sheet" onClose={() => setOpen(false)} onPriorities={() => (setOpen(false), setPicker("edit"))} /> : null}
       {usage && picker ? <PriorityPicker u={usage} threads={threads} act={usageAction} first={picker === "first"} onClose={() => setPicker(null)} /> : null}
       <HoldBanner c={controls} variant="phone" />
-      <OwnerControls c={controls} threads={threads} variant="phone" />
       <div className="rail__list">
         <PriorityPrompt u={usage} onChoose={() => setPicker("first")} />
         {threads == null ? <p className="eyebrow px-4 py-3">Loading…</p> : null}
@@ -104,13 +104,7 @@ function Rail({ threads, current, connected, usageAction, onStop }: { threads: T
                 ) : null}
               </Link>
             );
-            // a running agent gets its own Stop beside the row (a button can't sit inside the link)
-            return t.kind === "project" && !t.archived && stoppable(t.worker) ? (
-              <div className="row-ctl">
-                {link}
-                <button type="button" className="row-stop" onClick={() => onStop(t)} aria-label={`Stop ${t.title}`} title={`Stop ${t.title}`}><StopIcon /></button>
-              </div>
-            ) : link;
+            return link;
           };
           return (
             <>
@@ -125,11 +119,18 @@ function Rail({ threads, current, connected, usageAction, onStop }: { threads: T
                     <span>Archived ({archived.length})</span>
                     <span className="activity__chev" aria-hidden>›</span>
                   </summary>
-                  {archived.map((t) => (
-                    <Link key={t.id} className="tlink tlink--archived" href={`/chat/${encodeURIComponent(t.id)}`} aria-current={current === t.id ? "page" : undefined}>
-                      <span className="tlink__name">{t.title}</span>
-                      <span className="tlink__time">{t.last ? ago(t.last.ts) : ""}</span>
-                    </Link>
+                  {/* "Done" and "Saved for later" when the backend says which (lib/project-status.ts archivedGroups) */}
+                  {archivedGroups(archived).map((g) => (
+                    <div key={g.key}>
+                      {g.label ? <p className="eyebrow px-4 pt-2 pb-1">{g.label} ({g.items.length})</p> : null}
+                      {g.items.map((t) => (
+                        <Link key={t.id} className="tlink tlink--archived" href={`/chat/${encodeURIComponent(t.id)}`} aria-current={current === t.id ? "page" : undefined}>
+                          <span className="tlink__name">{t.title}</span>
+                          <span className="tlink__time">{t.last ? ago(t.last.ts) : ""}</span>
+                          <span className="tlink__meta"><StatusTag t={t} /></span>
+                        </Link>
+                      ))}
+                    </div>
                   ))}
                 </details>
               ) : null}
@@ -347,7 +348,7 @@ function ThreadView({ info, state: rawState, app }: { info: ThreadInfo | null; i
         </div>
         <div className="bar__actions">
           {isMain ? <ActivityButton state={state} open={feedOpen} onToggle={() => setFeedOpen((o) => !o)} /> : null}
-          {isMain ? <OwnerControls c={controls} threads={app.threads} variant="phone" only="hold" noteTarget={barNote} /> : null}
+          {isMain ? <OwnerMenu c={controls} threads={app.threads} noteTarget={barNote} /> : null}
           {speaking ? (
             <button type="button" className="icon-btn" onClick={() => { speaking.pause(); setSpeaking(null); }} aria-label="Stop reading aloud"><SpeakerIcon /> Stop</button>
           ) : null}
@@ -465,11 +466,7 @@ export function ChatApp() {
   return (
     <ControlContext.Provider value={controls}>
     <div className="app" data-view={current ? "thread" : "list"}>
-      <Rail threads={app.threads} current={shown} connected={app.connected} usageAction={app.usageAction} onStop={async (t) => {
-        if (!confirm(stopConfirm(t.title))) return;
-        const r = await app.control(t.id, "stop");
-        if (!r.ok) alert(String(r.data.error ?? "That didn't work."));
-      }} />
+      <Rail threads={app.threads} current={shown} connected={app.connected} usageAction={app.usageAction} />
       {app.backendDown && !app.threads ? (
         <section className="main">
           <div className="empty">

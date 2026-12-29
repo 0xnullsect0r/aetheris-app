@@ -15,7 +15,7 @@ import { FolderTree } from "@/components/chat/FolderTree";
 import { groupByFolder, refChain } from "@/lib/folder-tree";
 import { StatusTag } from "@/components/chat/StatusTag";
 import { stableOrder } from "@/lib/stable-order";
-import { projectStatus } from "@/lib/project-status";
+import { archivedGroups, projectStatus } from "@/lib/project-status";
 
 const threadKey = (t: ThreadInfo) => t.id;
 
@@ -130,7 +130,12 @@ export function Rail({ threads, current, split, unread, open, onToggle, onPalett
         {archived.length ? (
           <details className="dk-rail__archived" open={archived.some((t) => t.id === current)}>
             <summary className="dk-rail__label">Archived · {archived.length}</summary>
-            <div className="dk-rail__group">{stableOrder(archived, threadKey).map(({ item: t, key, order }) => <div key={key} style={{ order }}><Row t={t} current={current} split={split} unread={false} compact={false} /></div>)}</div>
+            {archivedGroups(archived).map((g) => (
+              <div key={g.key}>
+                {g.label ? <p className="dk-rail__label">{g.label} · {g.items.length}</p> : null}
+                <div className="dk-rail__group">{stableOrder(g.items, threadKey).map(({ item: t, key, order }) => <div key={key} style={{ order }}><Row t={t} current={current} split={split} unread={false} compact={false} /></div>)}</div>
+              </div>
+            ))}
           </details>
         ) : null}
       </div>

@@ -162,6 +162,40 @@ export function OwnerControls({ c, threads, variant, only, noteTarget }: { c: Co
   );
 }
 
+/**
+ * The phone layout's three-dot menu with Stop Aetheris and Stop all agents (Ari, 12-28: not in the top bar). The
+ * result note shows below the bar (or in `noteTarget`); the confirm dialog and the retries are the same as anywhere.
+ */
+export function OwnerMenu({ c, threads, noteTarget }: { c: Controls | null; threads: ThreadInfo[] | null; noteTarget?: HTMLElement | null }) {
+  const a = useOwnerActions(c, threads);
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => (document.removeEventListener("pointerdown", away), document.removeEventListener("keydown", esc));
+  }, [open]);
+  if (!c?.available) return null;
+  const note = a.note ? <span className="ctl-bar__note" role="status" data-tone={a.failed ? "err" : undefined}>{a.note}</span> : null;
+  const pick = (f: () => void) => () => (setOpen(false), f());
+  return (
+    <div className="ctl-menu" ref={box}>
+      <button type="button" className="icon-btn" aria-haspopup="menu" aria-expanded={open} aria-label="More" title="More" onClick={() => setOpen((o) => !o)}>⋯</button>
+      {open ? (
+        <div className="ctl-menu__list" role="menu">
+          <button type="button" role="menuitem" className="ctl-danger" data-tone="danger" disabled={c.busy != null} onClick={pick(a.stopAetheris)} title={STOP_TITLE}><StopIcon /> Stop Aetheris</button>
+          <button type="button" role="menuitem" className="ctl-danger" data-tone="danger" disabled={c.busy != null} onClick={pick(a.askStopAll)} title="End every running agent"><StopIcon /> Stop all agents{a.live ? ` (${a.live})` : ""}</button>
+        </div>
+      ) : null}
+      {note ? (noteTarget ? createPortal(note, noteTarget) : <div className="ctl-menu__note">{note}</div>) : null}
+      {a.dialog}
+    </div>
+  );
+}
+
 /** The desktop inspector's Aetheris section (the main thread's Thread tab): its state, Stop Aetheris, Stop all agents. */
 export function OwnerPanel({ threads }: { threads: ThreadInfo[] | null }) {
   const c = useControls();
