@@ -26,6 +26,10 @@ State of the app repo for the next agent. Updated 2026-12-28.
   - Reports go to `~/.cache/aetheris-app-watch/report-<date>.txt`. On a problem the unit exits non-zero, which
     shows in `systemctl --user status aetheris-app-watch` and the journal.
 
+- **Project status tag:** the brain computes it (`status` on each project thread, aetheris/appview.py) and the
+  clients show it as is. `apps/web/lib/project-status.ts` and Android `core/ProjectStatus.kt` keep the same rules
+  only for older backends. Any rule change goes into all three plus `spec/project-status-cases.json`.
+
 ## Rules learned the hard way
 
 - **Release batching:** tag at most **one release per 30 minutes** unless Ari asks. Every tag recreates the web
