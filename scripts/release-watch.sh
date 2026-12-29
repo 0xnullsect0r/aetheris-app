@@ -17,7 +17,12 @@ mkdir -p "$out"
 report="$out/report-$(date +%F).txt"
 problems=()
 
-rel=$(curl -fsS -m 20 "https://api.github.com/repos/$repo/releases/latest" 2>/dev/null)
+# GitHub's API: through gh when it is signed in (5000 requests/h), else anonymous (60/h per address, shared)
+gh_api() {
+    if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then gh api "$1" 2>/dev/null
+    else curl -fsS -m 20 "https://api.github.com/$1" 2>/dev/null; fi
+}
+rel=$(gh_api "repos/$repo/releases/latest")
 tag=$(printf '%s' "$rel" | jq -r '.tag_name // empty' 2>/dev/null)
 published=$(printf '%s' "$rel" | jq -r '.published_at // empty' 2>/dev/null)
 assets=$(printf '%s' "$rel" | jq -r '.assets[].name' 2>/dev/null)
@@ -47,7 +52,7 @@ if [ -n "$tag" ]; then
     done
 fi
 
-ci=$(curl -fsS -m 20 "https://api.github.com/repos/$repo/actions/workflows/ci.yml/runs?branch=main&per_page=1" 2>/dev/null |
+ci=$(gh_api "repos/$repo/actions/workflows/ci.yml/runs?branch=main&per_page=1" |
     jq -r '.workflow_runs[0] | "\(.status) \(.conclusion) \(.head_sha[0:7])"' 2>/dev/null)
 case "$ci" in
     "completed success "*|in_progress*|queued*) ;;
