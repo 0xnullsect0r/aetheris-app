@@ -7,6 +7,7 @@ import dev.nullsect0r.aetheris.net.ThreadInfo
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -53,5 +54,34 @@ class ProjectStatusTest {
         assertEquals(ProjectStatus.Tone.OK, ProjectStatus.of(false, false, 0, dev.nullsect0r.aetheris.net.WorkerInfo(state = "running"), null).tone)
         assertEquals(ProjectStatus.Tone.DANGER, ProjectStatus.of(false, false, 0, null, null).tone)
         assertEquals(ProjectStatus.Tone.MUTED, ProjectStatus.of(true, false, 0, null, null).tone)
+    }
+
+    @Test
+    fun reviewingIsKnownAndInfo() {
+        val s = ProjectStatus.backend(dev.nullsect0r.aetheris.net.StatusInfo(kind = "reviewing", label = "reviewing", detail = "Checking the work."))!!
+        assertEquals(ProjectStatus.Kind.REVIEWING, s.kind)
+        assertEquals(ProjectStatus.Tone.INFO, s.tone)
+        assertEquals("reviewing", s.label)
+    }
+
+    @Test
+    fun unknownBackendKindKeepsLabelAndTone() {
+        val s = ProjectStatus.backend(dev.nullsect0r.aetheris.net.StatusInfo(kind = "polishing", label = "polishing", detail = "d", tone = "warn"))!!
+        assertEquals("polishing", s.label)
+        assertEquals(ProjectStatus.Tone.WARN, s.tone)
+        val alert = ProjectStatus.backend(dev.nullsect0r.aetheris.net.StatusInfo(kind = "weird", label = "weird", alert = true))!!
+        assertEquals(ProjectStatus.Kind.ALERT, alert.kind)
+        assertEquals(ProjectStatus.Tone.DANGER, alert.tone)
+    }
+
+    @Test
+    fun archivedBackendLabelShownAsIs() {
+        val t = json.decodeFromString<ThreadInfo>(
+            """{"id":"project:a","archived":true,"archive":"later","status":{"kind":"archived","label":"archived · saved for later","detail":"x","tone":"muted"}}""",
+        )
+        assertEquals("later", t.archive)
+        val s = ProjectStatus.of(t)
+        assertEquals(ProjectStatus.Kind.ARCHIVED, s.kind)
+        assertEquals("archived · saved for later", s.label)
     }
 }

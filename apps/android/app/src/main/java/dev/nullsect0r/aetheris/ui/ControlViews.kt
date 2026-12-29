@@ -5,14 +5,17 @@ package dev.nullsect0r.aetheris.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,6 +27,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -43,7 +47,8 @@ import dev.nullsect0r.aetheris.ui.theme.Ae
 import dev.nullsect0r.aetheris.ui.theme.AeIcons
 import dev.nullsect0r.aetheris.ui.theme.AeType
 import dev.nullsect0r.aetheris.ui.theme.ConfirmDialog
-import dev.nullsect0r.aetheris.ui.theme.SecondaryButton
+import dev.nullsect0r.aetheris.ui.theme.IconAction
+import dev.nullsect0r.aetheris.ui.theme.Square
 import dev.nullsect0r.aetheris.ui.theme.TextAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -52,7 +57,7 @@ import kotlinx.serialization.json.put
 
 /*
  * The owner's controls over Aetheris (docs/protocol.md, "Owner controls"; the web's components/chat/Controls.tsx):
- * the hold banner with Resume, Stop Aetheris, Stop all agents (with who it will end) and "N messages waiting · Read
+ * the hold banner with Resume, Stop Aetheris and Stop all agents (with who it will end; the thread list's menu) and "N messages waiting · Read
  * now". Plain requests through Repo, polled every 10 s: they work while Aetheris's own turn is hung. Hidden while the
  * instance has no control routes (404) and in the demo.
  */
@@ -115,23 +120,29 @@ fun stopNow(what: String, scope: CoroutineScope, say: (String) -> Unit) {
 fun runningAgents(threads: List<ThreadInfo>): List<ThreadInfo> = threads.filter { !it.isMain && it.kind == "project" && !it.archived && Control.stoppable(it.worker?.state) }
 
 /**
- * Stop Aetheris and Stop all agents. Stop all agents asks first, listing the running agents from the thread list,
- * then sends confirm: true (asking the server without confirm would stop up to two agents unasked). [onResult]: a
- * line for a snackbar.
+ * The thread list's three-dot menu: Stop Aetheris and Stop all agents (while the instance has the control routes),
+ * then Settings. Stop all agents asks first, listing the running agents from the thread list, then sends confirm: true
+ * (asking the server without confirm would stop up to two agents unasked). [onResult]: a line for a snackbar.
  */
 @Composable
-fun OwnerControls(threads: List<ThreadInfo>, modifier: Modifier = Modifier, onResult: (String) -> Unit = {}) {
+fun OwnerMenu(threads: List<ThreadInfo>, onSettings: () -> Unit, onResult: (String) -> Unit = {}) {
     val available by Repo.controlAvailable.collectAsState()
     val state by Repo.control.collectAsState()
     val scope = rememberCoroutineScope()
+    var menu by remember { mutableStateOf(false) }
     var askHold by remember { mutableStateOf(false) }
     var askAll by remember { mutableStateOf(false) }
-    if (!available) return
     val agents = runningAgents(threads)
     val live = maxOf(agents.size, state?.live ?: 0)
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SecondaryButton("Stop Aetheris", { askHold = true }, Modifier.weight(1f), danger = true, icon = AeIcons.StopOutline)
-        SecondaryButton(if (live > 0) "Stop all agents ($live)" else "Stop all agents", { askAll = true }, Modifier.weight(1f), danger = true, icon = AeIcons.StopOutline)
+    Box {
+        IconAction(AeIcons.More, "More", { menu = true })
+        DropdownMenu(menu, { menu = false }, shape = Square, containerColor = Ae.c.ink2, modifier = Modifier.border(1.dp, Ae.c.lineStrong)) {
+            if (available) {
+                OverflowItem("Stop Aetheris…", AeIcons.StopOutline, danger = true) { menu = false; askHold = true }
+                OverflowItem(if (live > 0) "Stop all agents ($live)…" else "Stop all agents…", AeIcons.StopOutline, danger = true) { menu = false; askAll = true }
+            }
+            OverflowItem("Settings", AeIcons.Settings) { menu = false; onSettings() }
+        }
     }
     if (askHold) ConfirmDialog(
         "Stop Aetheris?", STOP_AETHERIS_TEXT,
@@ -145,6 +156,16 @@ fun OwnerControls(threads: List<ThreadInfo>, modifier: Modifier = Modifier, onRe
             { stopNow("stop-agents", scope, onResult) }, { askAll = false },
         )
     }
+}
+
+/** One item of a three-dot menu (a danger item in red). */
+@Composable
+fun OverflowItem(text: String, icon: ImageVector, danger: Boolean = false, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(text, style = AeType.small, color = if (danger) Ae.c.danger else Ae.c.bone) },
+        leadingIcon = { Icon(icon, null, Modifier.size(18.dp), tint = if (danger) Ae.c.danger else Ae.c.paper) },
+        onClick = onClick, modifier = Modifier.heightIn(min = 48.dp),
+    )
 }
 
 /** "3 messages waiting · Read now" (the main conversation), the newest live acknowledgement, and the brain's
