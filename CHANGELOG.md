@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.70 (2026-12-28)
+
+- Phone layout: the three-dot menu's Stop items have small icons and one-line labels
+
 ## v0.5.69 (2026-12-28)
 
 - Phone (web phone layout and Android): Stop Aetheris and Stop all agents move off the top bar into the three-dot menu; the little square stop button on project rows is gone (stop one agent from inside its project). Android rows now match the browser's: name, time, shared with, what it's doing while working or the last message, then the one status tag
