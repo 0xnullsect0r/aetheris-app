@@ -30,6 +30,17 @@ State of the app repo for the next agent. Updated 2026-12-28.
   clients show it as is. `apps/web/lib/project-status.ts` and Android `core/ProjectStatus.kt` keep the same rules
   only for older backends. Any rule change goes into all three plus `spec/project-status-cases.json`.
 
+- **States (backend contract, 2026-12-28):**
+  - working (ok), reviewing (info), awaiting / "awaiting approval" (info);
+  - archived, labelled "archived · done" or "archived · saved for later" (muted), with the thread's
+    `archive: "done"|"later"`;
+  - exceptions only: alert "alert · review overdue" (danger) and blocked "blocked · on hold" (warn).
+  - Clients show `status` as is and group the Archived section by `archive`.
+- **Native desktop view:** eDEX-DE's Aetheris view (`~/eDEX-DE`, owned by the edex-de agent, GPL; don't copy
+  code there). It mirrors this browser UI: same fixed tag colours, status bar and live stream.
+- **Phone:** Stop Aetheris and Stop all agents live in the three-dot menu (web phone layout and Android). There
+  are no per-row stop buttons; an agent is stopped from inside its project.
+
 ## Rules learned the hard way
 
 - **Release batching:** tag at most **one release per 30 minutes** unless Ari asks. Every tag recreates the web
