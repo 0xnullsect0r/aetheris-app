@@ -95,3 +95,5 @@
 .ctl-menu__list button:hover, .ctl-menu__list button:focus-visible { background: var(--ink-3); }
 .ctl-menu__list button:disabled { opacity: 0.5; cursor: default; }
 .ctl-menu__note { position: absolute; z-index: 29; top: calc(100% + 4px); right: 0; width: max-content; max-width: 20rem; padding: var(--space-2); background: var(--ink-2); border: var(--border) solid var(--line-strong); }
+.ctl-menu__list svg { flex: none; width: 14px; height: 14px; }
+.ctl-menu__list button { white-space: nowrap; }
