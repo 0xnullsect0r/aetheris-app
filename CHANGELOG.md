@@ -4,6 +4,11 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.69 (2026-12-28)
+
+- Phone (web phone layout and Android): Stop Aetheris and Stop all agents move off the top bar into the three-dot menu; the little square stop button on project rows is gone (stop one agent from inside its project). Android rows now match the browser's: name, time, shared with, what it's doing while working or the last message, then the one status tag
+- States: "reviewing" (while Aetheris reviews a result) is shown in blue like the other healthy states; archived projects are grouped into "Done" and "Saved for later" (not finished, picked up later when there is spare usage) when the server says which, each with its status tag
+
 ## v0.5.67 (2026-12-28)
 
 - The project status tag comes from the brain: each project's `status` (worked out by the orchestrator by the same rules) is shown as is on the web, the phone, the widget and the watch, so the app and the brain can't disagree; older backends still get the local rules. Two new legal states: "awaiting approval" (verified done, waiting for your approval) and "scheduled" (a timer-driven job), both blue, counted in the status bar and the widget, instead of a red "alert · idle"
