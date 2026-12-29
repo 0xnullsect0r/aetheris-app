@@ -78,17 +78,19 @@ or isn't running. `state`: `running` (an agent is working) · `starting` (the lo
 resumed it this tick) · `compute` (not running: the machines that run agents (desktop, home server, brain VM) lack headroom) ·
 `budget` (the weekly Claude budget is at or over pace) · `paused` (the owner paused it) · `held` (the
 owner's emergency hold) · `archived` (done and archived) · `violation` (none of the valid reasons apply;
-the loop is fixing it). `reason` is one plain sentence, `at` unix seconds. Clients fold it into the project's
+the loop is fixing it) · `approval` (verified done, waiting for the owner's approval) · `scheduled` (a timer-driven job; `reason` starts with its schedule). `reason` is one plain sentence, `at` unix seconds. Clients fold it into the project's
 one status tag (below), `reason` as the tag's detail; an absent `run` (older backends) or an unknown `state` adds
 nothing. The `run_state` event updates it live.
 
-**Project status.** Clients never show `run` and `worker.state` side by side: each project shows ONE status
+**Project status.** Each project thread carries `"status": {kind, label, detail, tone, alert}`, the brain's own
+verdict (aetheris/appview.py): clients show it as is. Older backends don't send it; clients then compute it
+locally by the same rules. Clients never show `run` and `worker.state` side by side: each project shows ONE status
 tag computed from `archived`, `paused`, `pending_questions`, `worker` and `run` by the same rules on every client
 (apps/web/lib/project-status.ts, Android core/ProjectStatus.kt; both pass the shared cases in
 spec/project-status-cases.json). Kinds: `working` (a turn in flight), `between` (the brain says running, the worker
 idles or waits on background work), `restarting` (starting, or the worker exited while running), `blocked`
 (paused, held, no compute, budget, or open questions while nothing is in flight: "blocked · your answer"),
-`archived` (the `archived` flag: approved; a `run` of `archived` without it is an alert), `alert` (anything else: a violation, a suspended worker, idle/waiting/no worker with no run
+`awaiting` ("awaiting approval": verified done, the owner is asked), `scheduled` (a timer-driven job), `archived` (the `archived` flag: approved; a `run` of `archived` without it is an alert), `alert` (anything else: a violation, a suspended worker, idle/waiting/no worker with no run
 state). A project is either archived or actively running, so idle, suspended and waiting are never resting states.
 The tag is a short label; a tap shows its detail.
 

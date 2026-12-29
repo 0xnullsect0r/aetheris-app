@@ -82,6 +82,8 @@ data class ThreadInfo(
     @SerialName("shared_with") val sharedWith: List<String> = emptyList(),
     /** Project threads: why it is or isn't running (core/RunStates); absent on older servers. */
     val run: RunInfo? = null,
+    /** Project threads: the backend's own status tag (newer backends, core/ProjectStatus): wins over the local rules. */
+    val status: StatusInfo? = null,
 ) {
     val isMain get() = id == "main"
     val running get() = worker?.state == "running"
@@ -93,6 +95,10 @@ data class ThreadInfo(
 
 /** A project's run state (docs/protocol.md, "Run state"): `state` one of core/RunStates.STATES, `reason` one plain
  *  sentence, `at` unix seconds. */
+/** The backend's status tag of a project (docs/protocol.md, "Project status"). */
+@Serializable
+data class StatusInfo(val kind: String = "", val label: String = "", val detail: String = "", val tone: String = "", val alert: Boolean = false)
+
 @Serializable
 data class RunInfo(val state: String = "", val reason: String = "", val at: Double = 0.0)
 

@@ -9,11 +9,15 @@ import { plainActivity, waitingOn, type WorkerLike } from "@/lib/worker-status";
  * the data says (idle, suspended, waiting, a violation, no worker) is an alert. The same rules are in Android
  * (core/ProjectStatus.kt) and both run the shared cases in spec/project-status-cases.json.
  *
+ * The backend computes the same status itself (the thread object's `status`, aetheris/appview.py, the same cases):
+ * when present it is THE status and is shown as is; the rules below only serve older backends.
+ *
  * Precedence: archived (the archived flag: approved) › blocked (paused, held, compute, budget) › working (a turn in
- * flight) › alert (the run state says archived without the flag, a violation, a suspended worker) › restarting (starting, a worker that exited) › between turns (the brain says running, the worker
+ * flight) › awaiting approval (run state approval) › scheduled (a timer-driven job) › alert (the run state says archived without the flag, a violation, a suspended worker) › restarting (starting, a worker that exited) › between turns (the brain says running, the worker
  * idles or waits on background work) › needs answer (open questions while nothing is in flight) › alert.
  */
-export type StatusKind = "working" | "between" | "restarting" | "blocked" | "archived" | "alert";
+export type StatusKind = "working" | "between" | "restarting" | "awaiting" | "scheduled" | "blocked" | "archived" | "alert";
+export const STATUS_KINDS: readonly StatusKind[] = ["working", "between", "restarting", "awaiting", "scheduled", "blocked", "archived", "alert"];
 export type StatusTone = "ok" | "info" | "warn" | "muted" | "danger";
 export interface ProjectStatus {
   kind: StatusKind;
@@ -30,15 +34,36 @@ export interface StatusInput {
   pending_questions?: number | null;
   worker?: WorkerLike | null;
   run?: unknown;
+  /** The backend's own verdict (newer backends): wins over the local rules. */
+  status?: unknown;
 }
 
-const TONE: Record<StatusKind, StatusTone> = { working: "ok", between: "info", restarting: "info", blocked: "warn", archived: "muted", alert: "danger" };
+const TONE: Record<StatusKind, StatusTone> = { working: "ok", between: "info", restarting: "info", awaiting: "info", scheduled: "info", blocked: "warn", archived: "muted", alert: "danger" };
 const BLOCKERS: Record<string, string> = { paused: "paused", held: "on hold", compute: "no compute", budget: "budget" };
 
 const make = (kind: StatusKind, label: string, detail: string): ProjectStatus => ({ kind, label, detail, tone: TONE[kind] });
 const q = (n: number) => (n > 0 ? ` ${n} open ${n === 1 ? "question" : "questions"} for you.` : "");
 
+const TONES: readonly StatusTone[] = ["ok", "info", "warn", "muted", "danger"];
+
+/** The backend's `status` ({kind, label, detail, tone, alert}), or null when absent or malformed. A kind this client
+ * doesn't know yet keeps its label and tone (an alert flag reads as danger). */
+export function backendStatus(x: unknown): ProjectStatus | null {
+  if (!x || typeof x !== "object") return null;
+  const s = x as Record<string, unknown>;
+  if (typeof s.label !== "string" || !s.label.trim()) return null;
+  const known = typeof s.kind === "string" && (STATUS_KINDS as readonly string[]).includes(s.kind);
+  const kind = (known ? s.kind : s.alert === true ? "alert" : "between") as StatusKind;
+  const tone = typeof s.tone === "string" && (TONES as readonly string[]).includes(s.tone) ? (s.tone as StatusTone) : s.alert === true ? "danger" : TONE[kind];
+  return { kind, label: s.label.trim(), detail: typeof s.detail === "string" ? s.detail.trim() : "", tone };
+}
+
 export function projectStatus(t: StatusInput): ProjectStatus {
+  return backendStatus(t.status) ?? localStatus(t);
+}
+
+/** The rules for backends that don't send `status` (and the shared cases both clients pass). */
+export function localStatus(t: StatusInput): ProjectStatus {
   const run = parseRun(t.run);
   const reason = run?.reason ?? "";
   const w = t.worker ?? null;
@@ -50,6 +75,8 @@ export function projectStatus(t: StatusInput): ProjectStatus {
   const blocker = t.paused ? "paused" : run && BLOCKERS[run.state] ? run.state : null;
   if (blocker) return make("blocked", `blocked · ${BLOCKERS[blocker]}`, say(reason || (blocker === "paused" ? "You paused this project." : `Blocked: ${BLOCKERS[blocker]}.`)));
   if (ws === "running") return make("working", "working", say(plainActivity(w?.activity) || "A turn is in flight."));
+  if (run?.state === "approval") return make("awaiting", "awaiting approval", say(reason || "Verified done: waiting for your 'Do you approve this as done?'"));
+  if (run?.state === "scheduled") return make("scheduled", reason.startsWith("scheduled") ? reason.split(",")[0] : "scheduled", say(reason || "A timer-driven job: it runs on its schedule."));
   // the loop counts it done, but it isn't archived (approved): neither resting nor running
   if (run?.state === "archived") return make("alert", "alert · not archived", say("The brain counts it done and archived, but it isn't archived (approved) here: approve the archive or give it a next step."));
   if (run?.state === "violation") return make("alert", "alert · not running", say(reason || "Not running and no valid reason applies; the loop is fixing it."));
@@ -68,8 +95,8 @@ export function projectStatus(t: StatusInput): ProjectStatus {
   return make("alert", `alert · ${what}`, `The brain reports ${what === "no worker" ? "no worker" : `the worker ${what}`} and no run state; a project should be running or archived.`);
 }
 
-const ORDER: StatusKind[] = ["working", "between", "restarting", "blocked", "alert"];
-const COUNT_WORD: Record<StatusKind, string> = { working: "working", between: "between turns", restarting: "restarting", blocked: "blocked", archived: "archived", alert: "alert" };
+const ORDER: StatusKind[] = ["working", "between", "restarting", "awaiting", "scheduled", "blocked", "alert"];
+const COUNT_WORD: Record<StatusKind, string> = { working: "working", between: "between turns", restarting: "restarting", awaiting: "awaiting approval", scheduled: "scheduled", blocked: "blocked", archived: "archived", alert: "alert" };
 
 /** The status bar's counts: active (not archived) projects by their one status, non-zero kinds only, in a fixed order. */
 export function statusCounts(projects: StatusInput[]): { kind: StatusKind; n: number; word: string }[] {

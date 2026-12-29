@@ -6,7 +6,7 @@
  * `run: {state, reason, at}`, and the stream's `run_state` event (thread "project:<key>", data {project, state, reason,
  * at}) updates it live. Older backends send neither: nothing is shown then.
  */
-export const RUN_STATES = ["running", "archived", "paused", "held", "compute", "budget", "starting", "violation"] as const;
+export const RUN_STATES = ["running", "archived", "paused", "held", "compute", "budget", "starting", "violation", "approval", "scheduled"] as const;
 export type RunStateName = (typeof RUN_STATES)[number];
 export interface RunState {
   state: RunStateName;
@@ -25,6 +25,8 @@ const WORDS: Record<RunStateName, string> = {
   held: "held",
   archived: "archived",
   violation: "violation",
+  approval: "awaiting approval",
+  scheduled: "scheduled",
 };
 
 /** The chip's colour group: running green, starting blue, compute/budget amber, paused/held grey, archived muted, violation red. */
@@ -38,6 +40,8 @@ const TONES: Record<RunStateName, RunTone> = {
   held: "idle",
   archived: "muted",
   violation: "danger",
+  approval: "info",
+  scheduled: "info",
 };
 
 export const runWord = (s: RunStateName) => WORDS[s];
@@ -65,7 +69,7 @@ export function runFromEvent(e: { kind: string; thread?: string; data?: Record<s
 }
 
 /** The thread list with that project's run state replaced (the same array when no thread matched or nothing changed). */
-export function withRun<T extends { id: string; kind: string; project?: string; run?: RunState | null }>(threads: T[] | null, project: string, run: RunState): T[] | null {
+export function withRun<T extends { id: string; kind: string; project?: string; run?: RunState | null; status?: unknown }>(threads: T[] | null, project: string, run: RunState): T[] | null {
   if (!threads) return threads;
   let changed = false;
   const out = threads.map((t) => {
@@ -75,7 +79,9 @@ export function withRun<T extends { id: string; kind: string; project?: string; 
     // an event older than what the list already holds doesn't win
     if (cur && cur.at > run.at) return t;
     changed = true;
-    return { ...t, run };
+    // the backend's status was computed from the old run state: drop it until the list is read again (the same rules
+    // run locally meanwhile, lib/project-status.ts)
+    return { ...t, run, status: undefined };
   });
   return changed ? out : threads;
 }

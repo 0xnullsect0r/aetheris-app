@@ -50,6 +50,8 @@ export interface ThreadInfo {
   usage?: Usage | null;
   /** Project threads: why it is or isn't running (lib/run-state.ts); absent on older backends. */
   run?: RunState | null;
+  /** Project threads: the backend's own status tag {kind, label, detail, tone, alert} (lib/project-status.ts); newer backends. */
+  status?: unknown;
 }
 export interface AppSettings {
   voiceReplies: boolean;

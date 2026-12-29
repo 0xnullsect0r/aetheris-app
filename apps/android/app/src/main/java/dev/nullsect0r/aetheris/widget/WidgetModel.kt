@@ -58,12 +58,12 @@ object WidgetModel {
             updatedAt = now,
             newestFor = newestFor,
             runs = live.filter { !it.isMain }.map { ProjectStatus.of(it).kind }
-                .mapNotNull { when (it) { ProjectStatus.Kind.BLOCKED -> "blocked"; ProjectStatus.Kind.ALERT -> "alert"; else -> null } }
+                .mapNotNull { when (it) { ProjectStatus.Kind.AWAITING -> "awaiting approval"; ProjectStatus.Kind.SCHEDULED -> "scheduled"; ProjectStatus.Kind.BLOCKED -> "blocked"; ProjectStatus.Kind.ALERT -> "alert"; else -> null } }
                 .groupingBy { it }.eachCount(),
         )
     }
 
-    private val RUN_ORDER = listOf("blocked", "alert")
+    private val RUN_ORDER = listOf("awaiting approval", "scheduled", "blocked", "alert")
 
     /** "1 blocked · 2 alert": the projects that aren't running; null when every project runs. */
     fun runSummary(d: WidgetData): String? =

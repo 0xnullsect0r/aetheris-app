@@ -4,6 +4,10 @@ Every release of the Aetheris app (Android phone and watch, and the web app), ne
 the signed APK, the Play bundles and the `aetheris-web` image (see the README, "Releases"). Items are the commits in
 the release, as written when they were made; see `docs/` for how each feature works.
 
+## v0.5.67 (2026-12-28)
+
+- The project status tag comes from the brain: each project's `status` (worked out by the orchestrator by the same rules) is shown as is on the web, the phone, the widget and the watch, so the app and the brain can't disagree; older backends still get the local rules. Two new legal states: "awaiting approval" (verified done, waiting for your approval) and "scheduled" (a timer-driven job), both blue, counted in the status bar and the widget, instead of a red "alert · idle"
+
 ## v0.5.66 (2026-12-28)
 
 - Voice assistant (Android): haptics (a tick when it listens, a click when it heard you, a double click when it closes; follows the phone's touch-feedback setting) and real chimes instead of system tones (rising, soft, falling; synthesized, no assets), each with its own setting; "Keep listening after it answers" (4 / 7 / 12 s, 5 s more after a question); your own closing phrases, and built-in ones can be turned off; a voice picker that appears once the server lists voices (GET voices; the choice is sent with each spoken reply)

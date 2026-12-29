@@ -12,7 +12,7 @@ import dev.nullsect0r.aetheris.net.ThreadInfo
  * nothing is shown then. Mirrors the web app's lib/run-state.ts.
  */
 object RunStates {
-    val STATES = listOf("running", "archived", "paused", "held", "compute", "budget", "starting", "violation")
+    val STATES = listOf("running", "archived", "paused", "held", "compute", "budget", "starting", "violation", "approval", "scheduled")
 
     /** The chip's colour group: running ok (green), starting info (blue), compute/budget warn (amber), paused/held
      *  idle (grey), archived muted, violation danger (red). */
@@ -20,14 +20,14 @@ object RunStates {
 
     fun tone(state: String): Tone = when (state) {
         "running" -> Tone.OK
-        "starting" -> Tone.INFO
+        "starting", "approval", "scheduled" -> Tone.INFO
         "compute", "budget" -> Tone.WARN
         "paused", "held" -> Tone.IDLE
         "archived" -> Tone.MUTED
         else -> Tone.DANGER
     }
 
-    fun word(state: String): String = if (state == "compute") "no compute" else state
+    fun word(state: String): String = when (state) { "compute" -> "no compute"; "approval" -> "awaiting approval"; else -> state }
 
     /** The run state to show: null when absent or an unknown state (never guessed). */
     fun valid(run: RunInfo?): RunInfo? = run?.takeIf { it.state in STATES }?.let { it.copy(reason = it.reason.trim()) }
@@ -47,7 +47,8 @@ object RunStates {
         val out = threads.map { t ->
             if (t.kind != "project" || (t.id != "project:$project" && t.project != project)) t
             else if (t.run == run || (t.run != null && t.run.at > run.at)) t
-            else { changed = true; t.copy(run = run) }
+            // the backend's status was computed from the old run state: dropped until the list is read again
+            else { changed = true; t.copy(run = run, status = null) }
         }
         return if (changed) out else threads
     }
