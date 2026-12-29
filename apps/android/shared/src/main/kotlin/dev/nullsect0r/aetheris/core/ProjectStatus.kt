@@ -21,7 +21,8 @@ import dev.nullsect0r.aetheris.net.WorkerInfo
  * idles or waits on background work) › needs answer (open questions while nothing is in flight) › alert.
  */
 data class ProjectStatus(val kind: Kind, val label: String, val detail: String, val tone: Tone) {
-    enum class Kind { WORKING, BETWEEN, RESTARTING, AWAITING, SCHEDULED, BLOCKED, ARCHIVED, ALERT }
+    /** REVIEWING: the backend's own kind (a done step under review); the local rules never produce it. */
+    enum class Kind { WORKING, BETWEEN, RESTARTING, AWAITING, SCHEDULED, REVIEWING, BLOCKED, ARCHIVED, ALERT }
     enum class Tone { OK, INFO, WARN, MUTED, DANGER }
 
     /** Counts as running in summaries (a turn in flight, between turns, or restarting). */
@@ -32,7 +33,7 @@ data class ProjectStatus(val kind: Kind, val label: String, val detail: String, 
 
         private fun tone(kind: Kind) = when (kind) {
             Kind.WORKING -> Tone.OK
-            Kind.BETWEEN, Kind.RESTARTING, Kind.AWAITING, Kind.SCHEDULED -> Tone.INFO
+            Kind.BETWEEN, Kind.RESTARTING, Kind.AWAITING, Kind.SCHEDULED, Kind.REVIEWING -> Tone.INFO
             Kind.BLOCKED -> Tone.WARN
             Kind.ARCHIVED -> Tone.MUTED
             Kind.ALERT -> Tone.DANGER

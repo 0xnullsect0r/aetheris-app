@@ -8,9 +8,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -51,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -66,7 +65,6 @@ import dev.nullsect0r.aetheris.net.ThreadInfo
 import dev.nullsect0r.aetheris.ui.theme.Ae
 import dev.nullsect0r.aetheris.ui.theme.AeIcons
 import dev.nullsect0r.aetheris.ui.theme.AeType
-import dev.nullsect0r.aetheris.ui.theme.Chip
 import dev.nullsect0r.aetheris.ui.theme.Hairline
 import dev.nullsect0r.aetheris.ui.theme.IconAction
 import dev.nullsect0r.aetheris.ui.theme.LabelRule
@@ -117,16 +115,11 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
     var usageOpen by rememberSaveable { mutableStateOf(false) }
     var prioritiesOpen by rememberSaveable { mutableStateOf(false) }
     var nudgeHidden by remember { mutableStateOf(Repo.prefs.priorityNudgeHiddenUntil > System.currentTimeMillis()) }
-    // the owner's controls (ui/ControlViews.kt): results as a snackbar; a row's Stop asks first
+    // the owner's controls (ui/ControlViews.kt, in the top bar's menu): results as a snackbar. One agent is stopped
+    // from inside its project (the chat screen's menu).
     val snack = remember { androidx.compose.material3.SnackbarHostState() }
     val say: (String) -> Unit = { m -> scope.launch { snack.showSnackbar(m) } }
-    var askStop by remember { mutableStateOf<ThreadInfo?>(null) }
-    askStop?.let { t ->
-        dev.nullsect0r.aetheris.ui.theme.ConfirmDialog(
-            "Stop ${t.title.ifBlank { t.project ?: t.id }}?", "This ends the agent now; whatever it was doing stops.",
-            "Stop", { scope.launch { Repo.control(t.id, "stop").onSuccess(say).onFailure { say(Repo.describe(it)) } } }, { askStop = null },
-        )
-    }
+    val archivedGroups = remember(split.archived) { ThreadLists.archivedGroups(split.archived) }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -139,7 +132,7 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
             }
             if (usage != null) UsageChip(usage) { usageOpen = true }
             IconAction(AeIcons.Search, "Jump to thread", { dev.nullsect0r.aetheris.ui.AppEvents.switcher.value = true })
-            IconAction(AeIcons.Settings, "Settings", onSettings)
+            dev.nullsect0r.aetheris.ui.OwnerMenu(threads, onSettings, onResult = say)
         }
         Hairline(color = Ae.c.lineStrong)
         PullToRefreshBox(
@@ -159,12 +152,8 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
                         Notice(err, Modifier.padding(16.dp), error = true, action = "Retry", onAction = { scope.launch { Repo.refreshThreads() } })
                     }
                 }
-                item("controls") {
-                    Column(Modifier.padding(horizontal = 16.dp).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        dev.nullsect0r.aetheris.ui.HoldBanner(onResult = say)
-                        dev.nullsect0r.aetheris.ui.OwnerControls(threads, onResult = say)
-                    }
-                }
+                // an active hold stays in sight (Stop Aetheris itself is in the top bar's menu)
+                item("hold") { dev.nullsect0r.aetheris.ui.HoldBanner(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), onResult = say) }
                 if (usage != null && !usage.priorityChosen && !nudgeHidden) item("priority-nudge") {
                     PriorityNudge(
                         onChoose = { prioritiesOpen = true },
@@ -192,7 +181,7 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
                             }
                             is Folders.Row.Item -> {
                                 val t = r.item
-                                ThreadRow(t, now, indent = FOLDER_INDENT * r.depth, onStop = if (!t.archived && dev.nullsect0r.aetheris.core.Control.stoppable(t.worker?.state)) ({ askStop = t }) else null) { onOpen(t.id) }
+                                ThreadRow(t, now, indent = FOLDER_INDENT * r.depth) { onOpen(t.id) }
                             }
                         }
                     }
@@ -204,13 +193,14 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
                         )
                     }
                 }
-                // Archived projects (done): one row at the bottom that opens the list.
+                // Archived projects: one row at the bottom, shut by default, that opens the list ("Done" and
+                // "Saved for later" when the backend says which, core ThreadLists.archivedGroups).
                 if (split.archived.isNotEmpty()) {
                     item("archived") {
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 56.dp)
                                 .clickable(role = Role.Button, onClickLabel = if (showArchived) "Hide archived" else "Show archived") { showArchived = !showArchived }
-                                .padding(horizontal = 20.dp).padding(top = 16.dp),
+                                .padding(horizontal = 20.dp).padding(top = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(AeIcons.Archive, null, Modifier.size(18.dp), tint = Ae.c.label)
@@ -219,8 +209,16 @@ fun ThreadsScreen(onOpen: (String) -> Unit, onSettings: () -> Unit) {
                             Icon(AeIcons.ChevronDown, null, Modifier.size(18.dp).rotate(if (showArchived) 180f else 0f), tint = Ae.c.label)
                         }
                     }
-                    if (showArchived) items(split.archived, key = { it.id }) { t ->
-                        Box(Modifier.alpha(0.72f)) { ThreadRow(t, now) { onOpen(t.id) } }
+                    if (showArchived) for (g in archivedGroups) {
+                        if (g.title != null) item("archived-${g.title}") {
+                            Text(
+                                "${g.title} (${g.threads.size})".uppercase(), style = AeType.label, color = Ae.c.label,
+                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
+                            )
+                        }
+                        items(g.threads, key = { it.id }) { t ->
+                            Box(Modifier.alpha(0.72f)) { ThreadRow(t, now) { onOpen(t.id) } }
+                        }
                     }
                 }
                 if (!list.loadedOnce && list.loading) item("loading") {
@@ -251,58 +249,49 @@ private fun ConnLine(conn: Conn) {
     }
 }
 
+/**
+ * One thread in the list, laid out like the browser's phone list: name and time, "shared with …", what a turn in
+ * flight is doing (else the last message), then the project's ONE status tag (core/ProjectStatus); the main thread
+ * has no tag.
+ */
 @Composable
-private fun ThreadRow(t: ThreadInfo, now: Long, indent: Dp = 0.dp, onStop: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun ThreadRow(t: ThreadInfo, now: Long, indent: Dp = 0.dp, onClick: () -> Unit) {
     val title = if (t.isMain) "Aetheris" else t.title.ifBlank { t.project ?: t.id }
-    // the project's one status tag (core/ProjectStatus); the main thread has none
     val status = if (t.isMain) null else ProjectStatus.of(t)
     val time = t.last?.ts?.let { Format.relative(it, now) }.orEmpty()
+    val shared = t.sharedWith.takeIf { it.isNotEmpty() }?.let { "shared with ${it.joinToString()}" }
     // A turn in flight: what it's doing, in place of the last message (the tag carries the state itself).
     val doing = if (status?.kind == ProjectStatus.Kind.WORKING) WorkerStatus.plain(t.worker?.activity).ifEmpty { null } else null
     val preview = doing
         ?: SystemEvents.listPreview(t.last?.preview)?.takeIf { it.isNotBlank() }
-        ?: t.worker?.activity?.takeIf { it.isNotBlank() }
-        ?: if (t.isMain) "Your conversation with Aetheris" else "No messages yet"
+        ?: if (t.isMain) "Your conversation with Aetheris" else null
     val spoken = buildString {
         append(title)
-        status?.let { append(", ${it.label}: ${it.detail}") }
-        if (t.sharedWith.isNotEmpty()) append(", shared with ${t.sharedWith.joinToString()}")
         if (time.isNotEmpty()) append(", $time")
-        append(". $preview")
+        shared?.let { append(", $it") }
+        preview?.let { append(". ${it.lineSequence().firstOrNull().orEmpty()}") }
+        status?.let { append(". Status ${it.label}: ${it.detail}") }
     }
     Column(Modifier.fillMaxWidth().then(if (t.isMain) Modifier.background(Ae.c.ink2) else Modifier)) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f)
+        Column(
+            Modifier.fillMaxWidth()
                 .clickable(role = Role.Button, onClickLabel = "Open") { onClick() }
                 .clearAndSetSemantics { contentDescription = spoken }
-                .padding(start = 20.dp + indent, end = if (onStop != null) 4.dp else 20.dp, top = 14.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.Top,
+                .padding(start = 20.dp + indent, end = 20.dp, top = 12.dp, bottom = 12.dp),
         ) {
-            Avatar(t)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(title, style = AeType.name, color = Ae.c.bone, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        if (status != null) {
-                            Spacer(Modifier.width(8.dp))
-                            StatusTag(status)
-                        }
-                    }
-                    if (time.isNotEmpty()) { Spacer(Modifier.width(8.dp)); Text(time, style = AeType.monoSmall, color = Ae.c.label) }
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    preview.lineSequence().firstOrNull().orEmpty(), style = AeType.small,
-                    color = if (doing != null) Ae.c.accentBright else Ae.c.paper,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = AeType.name, color = Ae.c.bone, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (time.isNotEmpty()) { Spacer(Modifier.width(8.dp)); Text(time, style = AeType.monoSmall, color = Ae.c.label) }
             }
+            if (shared != null) Text(shared, style = AeType.label, color = Ae.c.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            if (preview != null) Text(
+                preview.lineSequence().firstOrNull().orEmpty(), style = AeType.small,
+                color = if (doing != null) Ae.c.accentBright else Ae.c.paper,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
+            )
+            // the tag takes its own tap (it explains itself); the rest of the row opens the thread
+            if (status != null) StatusTag(status, Modifier.padding(top = 8.dp))
         }
-        // a running agent: its own Stop on the row
-        if (onStop != null) IconAction(AeIcons.StopOutline, "Stop $title", onStop, Modifier.padding(end = 8.dp), tint = Ae.c.danger)
-      }
         Hairline()
     }
 }
@@ -332,16 +321,3 @@ private fun FolderRow(name: String, count: Int, depth: Int, open: Boolean, onTog
         Hairline()
     }
 }
-
-@Composable
-private fun Avatar(t: ThreadInfo) {
-    if (t.isMain) {
-        Box(Modifier.size(40.dp).border(1.dp, Ae.c.lineStrong).background(Ae.c.ink), contentAlignment = Alignment.Center) { Mark(26.dp) }
-    } else {
-        val letter = (t.project ?: t.title).firstOrNull()?.uppercaseChar() ?: '#'
-        Box(Modifier.size(40.dp).border(1.dp, Ae.c.line).background(Ae.c.ink3), contentAlignment = Alignment.Center) {
-            Text(letter.toString(), style = AeType.name, color = Ae.c.paper)
-        }
-    }
-}
-

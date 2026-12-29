@@ -422,7 +422,7 @@ private fun TopBar(
     askStop: () -> Unit,
     askArchive: () -> Unit,
     onSearch: () -> Unit,
-    /** Stop Aetheris (the main conversation, when the instance has the control routes). */
+    /** Stop Aetheris (the main conversation's menu, when the instance has the control routes). */
     askHold: (() -> Unit)? = null,
     /** Opens the activity feed (the main conversation). */
     onActivity: (() -> Unit)? = null,
@@ -455,13 +455,12 @@ private fun TopBar(
             )
         }
         IconAction(AeIcons.Search, "Search this conversation", onSearch, tint = Ae.c.paper)
-        if (askHold != null) IconAction(AeIcons.StopOutline, "Stop Aetheris", askHold, tint = Ae.c.danger)
-        if (!isMain && info?.archived != true && dev.nullsect0r.aetheris.core.Control.stoppable(info?.worker?.state)) IconAction(AeIcons.StopOutline, "Stop $title", askStop, tint = Ae.c.danger)
         if (isMain) {
             Box {
                 IconAction(AeIcons.More, "More", { menu = true })
                 DropdownMenu(menu, { menu = false }, shape = Square, containerColor = Ae.c.ink2, modifier = Modifier.border(1.dp, Ae.c.lineStrong)) {
                     MenuItem("Jump to thread…", AeIcons.Search) { menu = false; AppEvents.switcher.value = true }
+                    if (askHold != null) MenuItem("Stop Aetheris…", AeIcons.StopOutline, danger = true) { menu = false; askHold() }
                 }
             }
         }
@@ -474,7 +473,7 @@ private fun TopBar(
                     if (info?.running == true) MenuItem("Interrupt turn", AeIcons.Interrupt) { menu = false; control("interrupt") }
                     if (info?.paused == true) MenuItem("Resume project", AeIcons.Play) { menu = false; control("resume") }
                     else MenuItem("Pause project", AeIcons.Pause) { menu = false; control("pause") }
-                    MenuItem("Stop agent…", AeIcons.StopOutline, danger = true) { menu = false; askStop() }
+                    MenuItem("Stop this agent…", AeIcons.StopOutline, danger = true) { menu = false; askStop() }
                     if (info?.archived == true) MenuItem("Restore project", AeIcons.Restore) { menu = false; control("unarchive") }
                     else MenuItem("Archive project…", AeIcons.Archive) { menu = false; askArchive() }
                 }

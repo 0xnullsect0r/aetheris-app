@@ -84,6 +84,8 @@ data class ThreadInfo(
     val run: RunInfo? = null,
     /** Project threads: the backend's own status tag (newer backends, core/ProjectStatus): wins over the local rules. */
     val status: StatusInfo? = null,
+    /** Archived projects: why ("done" or "later", saved for later); absent on older backends. */
+    val archive: String? = null,
 ) {
     val isMain get() = id == "main"
     val running get() = worker?.state == "running"
@@ -111,6 +113,23 @@ object ThreadLists {
         projects = all.filter { !it.isMain && !it.archived },
         archived = all.filter { !it.isMain && it.archived },
     )
+
+    /** A group of the Archived section: [title] null when the backend sends no `archive` field (one plain list). */
+    data class ArchivedGroup(val title: String?, val threads: List<ThreadInfo>)
+
+    /**
+     * The Archived section's groups: "Done" and "Saved for later" when any thread carries `archive`, in that order,
+     * empty groups left out (an unknown or missing value counts as done); else one untitled list.
+     */
+    fun archivedGroups(archived: List<ThreadInfo>): List<ArchivedGroup> {
+        if (archived.isEmpty()) return emptyList()
+        if (archived.none { it.archive != null }) return listOf(ArchivedGroup(null, archived))
+        val (later, done) = archived.partition { it.archive.equals("later", ignoreCase = true) }
+        return listOfNotNull(
+            done.takeIf { it.isNotEmpty() }?.let { ArchivedGroup("Done", it) },
+            later.takeIf { it.isNotEmpty() }?.let { ArchivedGroup("Saved for later", it) },
+        )
+    }
 }
 
 /** usage.queue[]: work held back by the budget. */
