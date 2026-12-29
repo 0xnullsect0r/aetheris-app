@@ -27,7 +27,8 @@ health=$(curl -fsS -m 15 "$site/api/health" 2>/dev/null)
 live=$(printf '%s' "$health" | jq -r 'select(.ok == true) | .version // empty' 2>/dev/null)
 if [ -z "$live" ]; then
     problems+=("site: $site/api/health is not ok (${health:-no answer})")
-elif [ -n "$tag" ] && [ "$live" != "$tag" ]; then
+elif [ -n "$tag" ] && [ "$live" != "$tag" ] && [ "$(printf '%s\n%s\n' "$live" "$tag" | sort -V | head -n 1)" = "$live" ]; then
+    # behind the newest release (ahead is fine: a release's image goes live before its GitHub release is published)
     age=$(( ($(date +%s) - $(date -d "$published" +%s 2>/dev/null || date +%s)) / 60 ))
     [ "$age" -lt "$grace" ] || problems+=("site runs $live but $tag was released $age min ago (web host updater: ari-update.timer on web)")
 fi
